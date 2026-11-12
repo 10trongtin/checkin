@@ -1,0 +1,1040 @@
+import { db } from "@/lib/db";
+import * as schema from "@/db/schema";
+import { eq, and, sql, desc, or, ilike } from "drizzle-orm";
+import { EVENT_PRESETS, DEFAULT_ATTENDEE_TYPES } from "@/lib/presets";
+import { resolveBranding } from "@/lib/registration/service";
+import * as XLSX from "xlsx";
+
+export interface CreateEventInput {
+  name: string;
+  slug?: string;
+  description?: string;
+  presetKey?: "LE_MO_BAN" | "THAM_QUAN_NHA_MAU" | "SU_KIEN_MO";
+  startsAt: string;
+  endsAt: string;
+  registrationDeadline?: string;
+  location: string;
+  capacity?: number | null;
+  ticketPrefix?: string;
+  coverImageUrl?: string | null;
+  brandOverride?: any;
+  landingConfig?: any;
+  registrationMode?: "OPEN" | "APPROVAL" | "INVITE_ONLY";
+  slotsEnabled?: boolean;
+  companionsEnabled?: boolean;
+  reminderConfig?: any;
+  embedConfig?: any;
+  formConfig?: any;
+  invitationConfig?: any;
+  agencies?: string[];
+}
+
+export interface CloneEventInput {
+  name: string;
+  startsAt: string;
+  endsAt: string;
+  registrationDeadline: string;
+  slug?: string;
+  ticketPrefix?: string;
+}
+
+export interface UpdateEventInput {
+  name?: string;
+  slug?: string;
+  description?: string;
+  startsAt?: string;
+  endsAt?: string;
+  registrationDeadline?: string;
+  location?: string;
+  capacity?: number | null;
+  ticketPrefix?: string;
+  coverImageUrl?: string | null;
+  brandOverride?: any;
+  landingConfig?: any;
+  formConfig?: any;
+  invitationConfig?: any;
+  lcdConfig?: any;
+  status?: "DRAFT" | "OPEN" | "CLOSED" | "ARCHIVED";
+  registrationMode?: "OPEN" | "APPROVAL" | "INVITE_ONLY";
+  slotsEnabled?: boolean;
+  companionsEnabled?: boolean;
+  reminderConfig?: any;
+  embedConfig?: any;
+  notifyOnRejection?: boolean;
+  confirmImportLater?: boolean;
+}
+
+/**
+ * Generates a clean URL slug from Vietnamese string.
+ */
+export function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * List events for the specified tenant with attendee counts (§10.4).
+ */
+export async function listAdminEvents(
+  tenantId: string,
+  options?: { search?: string; status?: string }
+) {
+  let conditions: any[] = [eq(schema.events.tenantId, tenantId)];
+
+  if (options?.status) {
+    conditions.push(eq(schema.events.status, options.status as any));
+  }
+
+  if (options?.search) {
+    const term = `%${options.search.trim()}%`;
+    conditions.push(
+      or(ilike(schema.events.name, term), ilike(schema.events.location, term))
+    );
+  }
+
+  const eventList = await db
+    .select()
+    .from(schema.events)
+    .where(and(...conditions))
+    .orderBy(desc(schema.events.createdAt));
+
+  // Augment each event with registration counts
+  const results = [];
+  for (const ev of eventList) {
+    const regStats = await db
+      .select({
+        total: sql<number>`count(*)`,
+        registered: sql<number>`count(*) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN'))`,
+        checkedIn: sql<number>`count(*) filter (where ${schema.registrations.status} = 'CHECKED_IN')`,
+        pendingApproval: sql<number>`count(*) filter (where ${schema.registrations.status} = 'PENDING_APPROVAL')`,
+      })
+      .from(schema.registrations)
+      .where(
+        and(
+          eq(schema.registrations.tenantId, tenantId),
+          eq(schema.registrations.eventId, ev.id)
+        )
+      );
+
+    const stats = regStats[0] || { total: 0, registered: 0, checkedIn: 0, pendingApproval: 0 };
+
+    results.push({
+      ...ev,
+      stats: {
+        total: Number(stats.total) || 0,
+        registered: Number(stats.registered) || 0,
+        checkedIn: Number(stats.checkedIn) || 0,
+        pendingApproval: Number(stats.pendingApproval) || 0,
+      },
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Get detailed event configuration including branding, attendee types, time slots, and agencies.
+ */
+export async function getAdminEvent(tenantId: string, eventId: string) {
+  const eventList = await db
+    .select()
+    .from(schema.events)
+    .where(and(eq(schema.events.id, eventId), eq(schema.events.tenantId, tenantId)))
+    .limit(1);
+
+  if (eventList.length === 0) {
+    return null;
+  }
+
+  const event = eventList[0];
+
+  // Tenant branding
+  const tenantList = await db
+    .select()
+    .from(schema.tenants)
+    .where(eq(schema.tenants.id, tenantId))
+    .limit(1);
+
+  const tenant = tenantList[0];
+  const branding = resolveBranding(event.brandOverride, tenant?.brandConfig);
+
+  // Template key
+  let invitationTemplateKey = "navy-sang-trong";
+  const invConfig = (event.invitationConfig as any) || {};
+  if (invConfig.templateId) {
+    const tmpl = await db
+      .select({ key: schema.invitationTemplates.key })
+      .from(schema.invitationTemplates)
+      .where(eq(schema.invitationTemplates.id, invConfig.templateId))
+      .limit(1);
+    if (tmpl.length > 0) {
+      invitationTemplateKey = tmpl[0].key;
+    }
+  }
+
+  // Agencies
+  const agencyList = await db
+    .select()
+    .from(schema.agencies)
+    .where(
+      and(
+        eq(schema.agencies.tenantId, tenantId),
+        eq(schema.agencies.eventId, eventId),
+        eq(schema.agencies.isActive, true)
+      )
+    );
+
+  // Attendee Types
+  const attendeeTypeList = await db
+    .select()
+    .from(schema.attendeeTypes)
+    .where(
+      and(
+        eq(schema.attendeeTypes.tenantId, tenantId),
+        eq(schema.attendeeTypes.eventId, eventId)
+      )
+    )
+    .orderBy(schema.attendeeTypes.sortOrder);
+
+  // Time Slots
+  const slotList = await db
+    .select()
+    .from(schema.eventTimeSlots)
+    .where(
+      and(
+        eq(schema.eventTimeSlots.tenantId, tenantId),
+        eq(schema.eventTimeSlots.eventId, eventId)
+      )
+    )
+    .orderBy(schema.eventTimeSlots.sortOrder);
+
+  return {
+    event,
+    branding,
+    invitationTemplateKey,
+    agencies: agencyList,
+    attendeeTypes: attendeeTypeList,
+    timeSlots: slotList,
+  };
+}
+
+/**
+ * Creates a new event with preset application (§10.3, §25.1, §25.2).
+ */
+export async function createAdminEvent(
+  tenantId: string,
+  userId: string,
+  input: CreateEventInput
+) {
+  // Validate dates
+  const startsAt = new Date(input.startsAt);
+  const endsAt = new Date(input.endsAt);
+  if (isNaN(startsAt.getTime()) || isNaN(endsAt.getTime())) {
+    const error: any = new Error("Thời gian bắt đầu hoặc kết thúc không hợp lệ");
+    error.statusCode = 422;
+    error.code = "INVALID_DATE";
+    throw error;
+  }
+
+  if (endsAt.getTime() <= startsAt.getTime()) {
+    const error: any = new Error("Thời gian kết thúc phải diễn ra sau thời gian bắt đầu");
+    error.statusCode = 422;
+    error.code = "INVALID_DATE_RANGE";
+    throw error;
+  }
+
+  const deadline = input.registrationDeadline
+    ? new Date(input.registrationDeadline)
+    : startsAt;
+
+  // Preset configuration resolution (§25.1)
+  const presetKey = input.presetKey || "SU_KIEN_MO";
+  const preset = EVENT_PRESETS[presetKey] || EVENT_PRESETS.SU_KIEN_MO;
+
+  // Slug generation with collision avoidance
+  let slug = input.slug ? slugify(input.slug) : slugify(input.name);
+  if (!slug) slug = `su-kien-${Date.now()}`;
+
+  const existingSlug = await db
+    .select({ id: schema.events.id })
+    .from(schema.events)
+    .where(eq(schema.events.slug, slug))
+    .limit(1);
+
+  if (existingSlug.length > 0) {
+    slug = `${slug}-${Math.floor(1000 + Math.random() * 9000)}`;
+  }
+
+  // Default ticket prefix
+  const ticketPrefix = (
+    input.ticketPrefix ||
+    input.name.slice(0, 3).toUpperCase().replace(/[^A-Z]/g, "") ||
+    "PCT"
+  ).slice(0, 5);
+
+  // Default invitation template
+  const defaultTemplate = await db
+    .select({ id: schema.invitationTemplates.id })
+    .from(schema.invitationTemplates)
+    .where(eq(schema.invitationTemplates.key, "navy-sang-trong"))
+    .limit(1);
+
+  const invitationConfig = input.invitationConfig || {
+    templateId: defaultTemplate[0]?.id || null,
+    textColor: "#0A2969",
+    qrPosition: "bottom-center",
+  };
+
+  // Transaction to create event + default attendee types + agencies
+  return await db.transaction(async (tx) => {
+    const [createdEvent] = await tx
+      .insert(schema.events)
+      .values({
+        tenantId,
+        createdBy: userId,
+        name: input.name,
+        slug,
+        description: input.description || null,
+        presetKey: preset.presetKey,
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
+        registrationDeadline: deadline.toISOString(),
+        location: input.location,
+        capacity: input.capacity ?? null,
+        ticketPrefix,
+        coverImageUrl: input.coverImageUrl ?? null,
+        status: "DRAFT",
+        registrationMode: input.registrationMode ?? preset.registrationMode,
+        slotsEnabled: input.slotsEnabled ?? preset.slotsEnabled,
+        companionsEnabled: input.companionsEnabled ?? preset.companionsEnabled,
+        reminderConfig: input.reminderConfig ?? preset.reminderConfig,
+        formConfig: input.formConfig ?? preset.formConfig,
+        embedConfig: input.embedConfig ?? preset.embedConfig,
+        consentConfig: preset.consentConfig,
+        invitationConfig,
+        landingConfig: input.landingConfig ?? {
+          heroTitle: input.name,
+          heroSubtitle: `Diễn ra tại ${input.location}`,
+          enableCountdown: true,
+          aboutHtml: input.description || `Chào mừng Quý khách tham dự ${input.name}`,
+          mapEmbedUrl: "",
+        },
+        brandOverride: input.brandOverride ?? null,
+        lcdConfig: {
+          welcomeDurationSeconds: 10,
+          standbyMessage: `Chào mừng Quý khách đến với ${input.name}`,
+        },
+      })
+      .returning();
+
+    // 1. Seed 5 default attendee types (§25.2)
+    for (const at of DEFAULT_ATTENDEE_TYPES) {
+      await tx.insert(schema.attendeeTypes).values({
+        tenantId,
+        eventId: createdEvent.id,
+        code: at.code,
+        name: at.name,
+        colorHex: at.colorHex,
+        quota: at.quota,
+        publicSelectable: at.publicSelectable,
+        receptionNote: at.receptionNote,
+        sortOrder: at.sortOrder,
+        isActive: true,
+      });
+    }
+
+    // 2. Seed default agencies if provided or create basic set
+    const agencyNames =
+      input.agencies && input.agencies.length > 0
+        ? input.agencies
+        : ["Sàn Picity Miền Nam", "Sàn Picity Miền Bắc", "Khách hàng Tự do"];
+
+    for (const agName of agencyNames) {
+      await tx.insert(schema.agencies).values({
+        tenantId,
+        eventId: createdEvent.id,
+        name: agName,
+        isActive: true,
+      });
+    }
+
+    return createdEvent;
+  });
+}
+
+/**
+ * Clones an existing event without copying registrations (§10.3, §15).
+ */
+export async function cloneAdminEvent(
+  tenantId: string,
+  userId: string,
+  sourceEventId: string,
+  input: CloneEventInput
+) {
+  const sourceList = await db
+    .select()
+    .from(schema.events)
+    .where(and(eq(schema.events.id, sourceEventId), eq(schema.events.tenantId, tenantId)))
+    .limit(1);
+
+  if (sourceList.length === 0) {
+    const error: any = new Error("Sự kiện nguồn không tồn tại");
+    error.statusCode = 404;
+    error.code = "EVENT_NOT_FOUND";
+    throw error;
+  }
+
+  const src = sourceList[0];
+
+  const startsAt = new Date(input.startsAt);
+  const endsAt = new Date(input.endsAt);
+  const deadline = new Date(input.registrationDeadline);
+
+  if (endsAt.getTime() <= startsAt.getTime()) {
+    const error: any = new Error("Thời gian kết thúc phải diễn ra sau thời gian bắt đầu");
+    error.statusCode = 422;
+    error.code = "INVALID_DATE_RANGE";
+    throw error;
+  }
+
+  // Slug generation
+  let slug = input.slug ? slugify(input.slug) : slugify(input.name);
+  if (!slug) slug = `${src.slug}-copy-${Date.now()}`;
+
+  const existingSlug = await db
+    .select({ id: schema.events.id })
+    .from(schema.events)
+    .where(eq(schema.events.slug, slug))
+    .limit(1);
+
+  if (existingSlug.length > 0) {
+    slug = `${slug}-${Math.floor(1000 + Math.random() * 9000)}`;
+  }
+
+  const ticketPrefix = input.ticketPrefix || src.ticketPrefix;
+
+  return await db.transaction(async (tx) => {
+    // 1. Create cloned event
+    const [clonedEvent] = await tx
+      .insert(schema.events)
+      .values({
+        tenantId,
+        createdBy: userId,
+        name: input.name,
+        slug,
+        description: src.description,
+        presetKey: src.presetKey,
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
+        registrationDeadline: deadline.toISOString(),
+        location: src.location,
+        capacity: src.capacity,
+        ticketPrefix,
+        coverImageUrl: src.coverImageUrl,
+        status: "DRAFT",
+        formConfig: src.formConfig,
+        invitationConfig: src.invitationConfig,
+        landingConfig: src.landingConfig,
+        brandOverride: src.brandOverride,
+        lcdConfig: src.lcdConfig,
+        registrationMode: src.registrationMode,
+        slotsEnabled: src.slotsEnabled,
+        companionsEnabled: src.companionsEnabled,
+        reminderConfig: src.reminderConfig,
+        notifyOnRejection: src.notifyOnRejection,
+        consentConfig: src.consentConfig,
+        embedConfig: src.embedConfig,
+      })
+      .returning();
+
+    // 2. Copy agencies
+    const sourceAgencies = await tx
+      .select()
+      .from(schema.agencies)
+      .where(
+        and(
+          eq(schema.agencies.tenantId, tenantId),
+          eq(schema.agencies.eventId, sourceEventId)
+        )
+      );
+
+    for (const ag of sourceAgencies) {
+      await tx.insert(schema.agencies).values({
+        tenantId,
+        eventId: clonedEvent.id,
+        name: ag.name,
+        quota: ag.quota,
+        isActive: ag.isActive,
+      });
+    }
+
+    // 3. Copy attendee types
+    const sourceAttendeeTypes = await tx
+      .select()
+      .from(schema.attendeeTypes)
+      .where(
+        and(
+          eq(schema.attendeeTypes.tenantId, tenantId),
+          eq(schema.attendeeTypes.eventId, sourceEventId)
+        )
+      );
+
+    for (const at of sourceAttendeeTypes) {
+      await tx.insert(schema.attendeeTypes).values({
+        tenantId,
+        eventId: clonedEvent.id,
+        code: at.code,
+        name: at.name,
+        colorHex: at.colorHex,
+        quota: at.quota,
+        publicSelectable: at.publicSelectable,
+        receptionNote: at.receptionNote,
+        sortOrder: at.sortOrder,
+        isActive: at.isActive,
+      });
+    }
+
+    // 4. Copy time slots if any
+    const sourceSlots = await tx
+      .select()
+      .from(schema.eventTimeSlots)
+      .where(
+        and(
+          eq(schema.eventTimeSlots.tenantId, tenantId),
+          eq(schema.eventTimeSlots.eventId, sourceEventId)
+        )
+      );
+
+    for (const sl of sourceSlots) {
+      await tx.insert(schema.eventTimeSlots).values({
+        tenantId,
+        eventId: clonedEvent.id,
+        label: sl.label,
+        startsAt: sl.startsAt,
+        endsAt: sl.endsAt,
+        capacity: sl.capacity,
+        sortOrder: sl.sortOrder,
+        isActive: sl.isActive,
+      });
+    }
+
+    // NOTE: Registrations, Invites, and Deliveries are deliberately NOT copied (§10.3, §15)
+
+    return clonedEvent;
+  });
+}
+
+/**
+ * Updates an event with validation and lock checks (§10.3, §19.2, §15).
+ */
+export async function updateAdminEvent(
+  tenantId: string,
+  userId: string,
+  eventId: string,
+  input: UpdateEventInput
+) {
+  const existingList = await db
+    .select()
+    .from(schema.events)
+    .where(and(eq(schema.events.id, eventId), eq(schema.events.tenantId, tenantId)))
+    .limit(1);
+
+  if (existingList.length === 0) {
+    const error: any = new Error("Sự kiện không tồn tại");
+    error.statusCode = 404;
+    error.code = "EVENT_NOT_FOUND";
+    throw error;
+  }
+
+  const existing = existingList[0];
+
+  // Count registrations
+  const regCount = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(schema.registrations)
+    .where(
+      and(
+        eq(schema.registrations.tenantId, tenantId),
+        eq(schema.registrations.eventId, eventId)
+      )
+    );
+  const totalRegistrations = Number(regCount[0]?.count) || 0;
+
+  // RULE §19.2, §15: Template Lock check when event is OPEN and has registrations
+  if (existing.status === "OPEN" && totalRegistrations > 0) {
+    const oldTemplateId = (existing.invitationConfig as any)?.templateId;
+    const newTemplateId = (input.invitationConfig as any)?.templateId;
+    if (newTemplateId && oldTemplateId && newTemplateId !== oldTemplateId) {
+      const error: any = new Error(
+        "Mẫu thiệp đã bị khoá vì sự kiện đã mở đăng ký và có người đăng ký. Vui lòng dùng luồng đổi mẫu có tạo lại thiệp và gửi lại email."
+      );
+      error.statusCode = 422;
+      error.code = "TEMPLATE_LOCKED";
+      throw error;
+    }
+
+    // Slug and ticket prefix cannot be changed once OPEN (§10.3)
+    if (input.slug && input.slug !== existing.slug) {
+      const error: any = new Error("Không thể thay đổi slug khi sự kiện đã mở đăng ký");
+      error.statusCode = 422;
+      error.code = "EVENT_LOCKED_FIELD";
+      throw error;
+    }
+
+    if (input.ticketPrefix && input.ticketPrefix !== existing.ticketPrefix) {
+      const error: any = new Error("Không thể thay đổi tiền tố mã vé khi sự kiện đã mở đăng ký");
+      error.statusCode = 422;
+      error.code = "EVENT_LOCKED_FIELD";
+      throw error;
+    }
+  }
+
+  // Check when moving from DRAFT to OPEN (§10.3)
+  if (input.status === "OPEN" && existing.status === "DRAFT") {
+    // Check at least 1 active agency
+    const activeAgencies = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(schema.agencies)
+      .where(
+        and(
+          eq(schema.agencies.tenantId, tenantId),
+          eq(schema.agencies.eventId, eventId),
+          eq(schema.agencies.isActive, true)
+        )
+      );
+
+    if (Number(activeAgencies[0]?.count || 0) === 0) {
+      const error: any = new Error("Sự kiện phải có ít nhất 1 Sàn đang hoạt động để mở đăng ký");
+      error.statusCode = 422;
+      error.code = "MISSING_REQUIRED_AGENCY";
+      throw error;
+    }
+
+    // Check time slots if slotsEnabled
+    const isSlotsEnabled =
+      input.slotsEnabled !== undefined ? input.slotsEnabled : existing.slotsEnabled;
+    if (isSlotsEnabled) {
+      const activeSlots = await db
+        .select({ count: sql<number>`count(*)` })
+        .from(schema.eventTimeSlots)
+        .where(
+          and(
+            eq(schema.eventTimeSlots.tenantId, tenantId),
+            eq(schema.eventTimeSlots.eventId, eventId),
+            eq(schema.eventTimeSlots.isActive, true)
+          )
+        );
+      if (Number(activeSlots[0]?.count || 0) === 0) {
+        const error: any = new Error("Sự kiện bật khung giờ phải có ít nhất 1 khung giờ hoạt động");
+        error.statusCode = 422;
+        error.code = "MISSING_TIME_SLOT";
+        throw error;
+      }
+    }
+
+    // Check invite list if INVITE_ONLY
+    const regMode = input.registrationMode || existing.registrationMode;
+    if (regMode === "INVITE_ONLY" && !input.confirmImportLater) {
+      const invites = await db
+        .select({ count: sql<number>`count(*)` })
+        .from(schema.inviteListEntries)
+        .where(
+          and(
+            eq(schema.inviteListEntries.tenantId, tenantId),
+            eq(schema.inviteListEntries.eventId, eventId)
+          )
+        );
+      if (Number(invites[0]?.count || 0) === 0) {
+        const error: any = new Error(
+          "Chế độ chỉ khách trong danh sách mời yêu cầu nhập danh sách mời hoặc xác nhận sẽ nhập sau"
+        );
+        error.statusCode = 422;
+        error.code = "INVITE_LIST_REQUIRED";
+        throw error;
+      }
+    }
+  }
+
+  // Update object
+  const updateData: any = {
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (input.name !== undefined) updateData.name = input.name;
+  if (input.slug !== undefined) updateData.slug = slugify(input.slug);
+  if (input.description !== undefined) updateData.description = input.description;
+  if (input.startsAt !== undefined) updateData.startsAt = new Date(input.startsAt).toISOString();
+  if (input.endsAt !== undefined) updateData.endsAt = new Date(input.endsAt).toISOString();
+  if (input.registrationDeadline !== undefined)
+    updateData.registrationDeadline = new Date(input.registrationDeadline).toISOString();
+  if (input.location !== undefined) updateData.location = input.location;
+  if (input.capacity !== undefined) updateData.capacity = input.capacity;
+  if (input.ticketPrefix !== undefined) updateData.ticketPrefix = input.ticketPrefix;
+  if (input.coverImageUrl !== undefined) updateData.coverImageUrl = input.coverImageUrl;
+  if (input.brandOverride !== undefined) updateData.brandOverride = input.brandOverride;
+  if (input.landingConfig !== undefined) updateData.landingConfig = input.landingConfig;
+  if (input.formConfig !== undefined) updateData.formConfig = input.formConfig;
+  if (input.invitationConfig !== undefined) updateData.invitationConfig = input.invitationConfig;
+  if (input.lcdConfig !== undefined) updateData.lcdConfig = input.lcdConfig;
+  if (input.status !== undefined) updateData.status = input.status;
+  if (input.registrationMode !== undefined) updateData.registrationMode = input.registrationMode;
+  if (input.slotsEnabled !== undefined) updateData.slotsEnabled = input.slotsEnabled;
+  if (input.companionsEnabled !== undefined) updateData.companionsEnabled = input.companionsEnabled;
+  if (input.reminderConfig !== undefined) updateData.reminderConfig = input.reminderConfig;
+  if (input.embedConfig !== undefined) updateData.embedConfig = input.embedConfig;
+  if (input.notifyOnRejection !== undefined) updateData.notifyOnRejection = input.notifyOnRejection;
+
+  const [updatedEvent] = await db
+    .update(schema.events)
+    .set(updateData)
+    .where(and(eq(schema.events.id, eventId), eq(schema.events.tenantId, tenantId)))
+    .returning();
+
+  return updatedEvent;
+}
+
+/**
+ * Calculates Dashboard and KPI statistics (§10.4, §18.10).
+ * Implements 3 big numbers: Đã đăng ký / Đã đến / Chưa đến, plus detailed breakdowns.
+ */
+export async function getAdminEventStats(tenantId: string, eventId: string) {
+  const eventList = await db
+    .select()
+    .from(schema.events)
+    .where(and(eq(schema.events.id, eventId), eq(schema.events.tenantId, tenantId)))
+    .limit(1);
+
+  if (eventList.length === 0) {
+    return null;
+  }
+
+  const event = eventList[0];
+
+  // 1. Overall registration and check-in counts (§10.4)
+  // Đã đăng ký = REGISTERED hoặc CHECKED_IN (không tính PENDING_APPROVAL, REJECTED, CANCELLED, EXPIRED)
+  const regCounts = await db
+    .select({
+      registered: sql<number>`count(*) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN'))`,
+      checkedIn: sql<number>`count(*) filter (where ${schema.registrations.status} = 'CHECKED_IN')`,
+      pendingApproval: sql<number>`count(*) filter (where ${schema.registrations.status} = 'PENDING_APPROVAL')`,
+      rejected: sql<number>`count(*) filter (where ${schema.registrations.status} = 'REJECTED')`,
+      totalCheckedInParty: sql<number>`coalesce(sum(${schema.registrations.checkedInPartySize}) filter (where ${schema.registrations.status} = 'CHECKED_IN'), 0)`,
+    })
+    .from(schema.registrations)
+    .where(
+      and(
+        eq(schema.registrations.tenantId, tenantId),
+        eq(schema.registrations.eventId, eventId)
+      )
+    );
+
+  const stats = regCounts[0] || {
+    registered: 0,
+    checkedIn: 0,
+    pendingApproval: 0,
+    rejected: 0,
+    totalCheckedInParty: 0,
+  };
+
+  const registered = Number(stats.registered) || 0;
+  const checkedIn = Number(stats.checkedIn) || 0;
+  const notArrived = registered - checkedIn;
+  const attendanceRatePct =
+    registered > 0 ? Math.round((checkedIn / registered) * 1000) / 10 : null;
+  const checkedInPeople = Number(stats.totalCheckedInParty) || checkedIn;
+
+  // 2. By Agency Report (§10.4, §15)
+  // A table, each agency 1 row: Sàn | Đã đăng ký | Đã đến | Tỉ lệ đến (%)
+  // Đã đăng ký = REGISTERED hoặc CHECKED_IN.
+  // Tỉ lệ = Đã đến / Đã đăng ký * 100 (1 decimal), null khi Đã đăng ký = 0 (hiển thị '—')
+  const agencyList = await db
+    .select()
+    .from(schema.agencies)
+    .where(
+      and(
+        eq(schema.agencies.tenantId, tenantId),
+        eq(schema.agencies.eventId, eventId)
+      )
+    )
+    .orderBy(schema.agencies.name);
+
+  const byAgency = [];
+  for (const ag of agencyList) {
+    const agStats = await db
+      .select({
+        registered: sql<number>`count(*) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN'))`,
+        checkedIn: sql<number>`count(*) filter (where ${schema.registrations.status} = 'CHECKED_IN')`,
+      })
+      .from(schema.registrations)
+      .where(
+        and(
+          eq(schema.registrations.tenantId, tenantId),
+          eq(schema.registrations.eventId, eventId),
+          eq(schema.registrations.agencyId, ag.id)
+        )
+      );
+
+    const agReg = Number(agStats[0]?.registered) || 0;
+    const agCheck = Number(agStats[0]?.checkedIn) || 0;
+    const agRate = agReg > 0 ? Math.round((agCheck / agReg) * 1000) / 10 : null;
+
+    byAgency.push({
+      agencyId: ag.id,
+      agencyName: ag.name,
+      registered: agReg,
+      checkedIn: agCheck,
+      attendanceRatePct: agRate,
+    });
+  }
+
+  // 3. By Attendee Type
+  const attendeeTypeList = await db
+    .select()
+    .from(schema.attendeeTypes)
+    .where(
+      and(
+        eq(schema.attendeeTypes.tenantId, tenantId),
+        eq(schema.attendeeTypes.eventId, eventId)
+      )
+    )
+    .orderBy(schema.attendeeTypes.sortOrder);
+
+  const byAttendeeType = [];
+  for (const at of attendeeTypeList) {
+    const atStats = await db
+      .select({
+        registered: sql<number>`count(*) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN'))`,
+        checkedIn: sql<number>`count(*) filter (where ${schema.registrations.status} = 'CHECKED_IN')`,
+      })
+      .from(schema.registrations)
+      .where(
+        and(
+          eq(schema.registrations.tenantId, tenantId),
+          eq(schema.registrations.eventId, eventId),
+          eq(schema.registrations.attendeeTypeId, at.id)
+        )
+      );
+
+    byAttendeeType.push({
+      id: at.id,
+      code: at.code,
+      name: at.name,
+      colorHex: at.colorHex,
+      quota: at.quota,
+      registered: Number(atStats[0]?.registered) || 0,
+      checkedIn: Number(atStats[0]?.checkedIn) || 0,
+    });
+  }
+
+  // 4. By Time Slot
+  const slotList = await db
+    .select()
+    .from(schema.eventTimeSlots)
+    .where(
+      and(
+        eq(schema.eventTimeSlots.tenantId, tenantId),
+        eq(schema.eventTimeSlots.eventId, eventId)
+      )
+    )
+    .orderBy(schema.eventTimeSlots.sortOrder);
+
+  const byTimeSlot = [];
+  for (const sl of slotList) {
+    const slStats = await db
+      .select({
+        registered: sql<number>`count(*) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN'))`,
+        checkedIn: sql<number>`count(*) filter (where ${schema.registrations.status} = 'CHECKED_IN')`,
+      })
+      .from(schema.registrations)
+      .where(
+        and(
+          eq(schema.registrations.tenantId, tenantId),
+          eq(schema.registrations.eventId, eventId),
+          eq(schema.registrations.timeSlotId, sl.id)
+        )
+      );
+
+    byTimeSlot.push({
+      id: sl.id,
+      label: sl.label,
+      capacity: sl.capacity,
+      registered: Number(slStats[0]?.registered) || 0,
+      checkedIn: Number(slStats[0]?.checkedIn) || 0,
+    });
+  }
+
+  // 5. Email Logs stats
+  const emailLogStats = await db
+    .select({
+      total: sql<number>`count(*)`,
+      sent: sql<number>`count(*) filter (where ${schema.emailLogs.status} = 'SENT')`,
+      failed: sql<number>`count(*) filter (where ${schema.emailLogs.status} = 'FAILED')`,
+      bounced: sql<number>`count(*) filter (where ${schema.emailLogs.status} = 'BOUNCED')`,
+    })
+    .from(schema.emailLogs)
+    .where(
+      and(
+        eq(schema.emailLogs.tenantId, tenantId),
+        eq(schema.emailLogs.eventId, eventId)
+      )
+    );
+
+  const emailStats = {
+    total: Number(emailLogStats[0]?.total) || 0,
+    sent: Number(emailLogStats[0]?.sent) || 0,
+    failed: Number(emailLogStats[0]?.failed) || 0,
+    bounced: Number(emailLogStats[0]?.bounced) || 0,
+  };
+
+  return {
+    registered,
+    checkedIn,
+    notArrived,
+    attendanceRatePct,
+    checkedInPeople,
+    pendingApprovals: Number(stats.pendingApproval) || 0,
+    rejected: Number(stats.rejected) || 0,
+    byAgency,
+    byAttendeeType,
+    byTimeSlot,
+    emailStats,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Builds an Excel file with 2 sheets per §10.4:
+ * Sheet 1: "Đăng ký"
+ * Sheet 2: "Báo cáo theo Sàn"
+ */
+export async function exportEventExcelBuffer(tenantId: string, eventId: string): Promise<Buffer> {
+  const eventList = await db
+    .select()
+    .from(schema.events)
+    .where(and(eq(schema.events.id, eventId), eq(schema.events.tenantId, tenantId)))
+    .limit(1);
+
+  if (eventList.length === 0) {
+    throw new Error("Sự kiện không tồn tại");
+  }
+
+  const event = eventList[0];
+
+  // Fetch all registrations with joined tables
+  const rows = await db
+    .select({
+      id: schema.registrations.id,
+      ticketCode: schema.registrations.ticketCode,
+      fullName: schema.registrations.fullName,
+      phone: schema.registrations.phone,
+      email: schema.registrations.email,
+      status: schema.registrations.status,
+      registrationSource: schema.registrations.registrationSource,
+      plannedGuestCount: schema.registrations.plannedGuestCount,
+      actualGuestCount: schema.registrations.actualGuestCount,
+      checkedInPartySize: schema.registrations.checkedInPartySize,
+      checkinMethod: schema.registrations.checkinMethod,
+      checkedInAt: schema.registrations.checkedInAt,
+      approvedAt: schema.registrations.approvedAt,
+      createdAt: schema.registrations.createdAt,
+      agencyName: schema.agencies.name,
+      attendeeTypeName: schema.attendeeTypes.name,
+      timeSlotLabel: schema.eventTimeSlots.label,
+    })
+    .from(schema.registrations)
+    .leftJoin(schema.agencies, eq(schema.registrations.agencyId, schema.agencies.id))
+    .leftJoin(schema.attendeeTypes, eq(schema.registrations.attendeeTypeId, schema.attendeeTypes.id))
+    .leftJoin(schema.eventTimeSlots, eq(schema.registrations.timeSlotId, schema.eventTimeSlots.id))
+    .where(
+      and(
+        eq(schema.registrations.tenantId, tenantId),
+        eq(schema.registrations.eventId, eventId)
+      )
+    )
+    .orderBy(schema.registrations.createdAt);
+
+  // Status mapping to clear Vietnamese text (§18.2)
+  const statusLabels: Record<string, string> = {
+    REGISTERED: "Đã có vé",
+    CHECKED_IN: "Đã check-in",
+    PENDING_APPROVAL: "Chờ duyệt",
+    REJECTED: "Đã từ chối",
+    CANCELLED: "Đã huỷ",
+    EXPIRED: "Hết hạn",
+  };
+
+  const sourceLabels: Record<string, string> = {
+    PUBLIC: "Công khai",
+    WALK_IN: "Tại quầy",
+    ADMIN_IMPORT: "Danh sách mời",
+  };
+
+  // Sheet 1: "Đăng ký"
+  const sheet1Data = rows.map((r, idx) => ({
+    STT: idx + 1,
+    "Mã vé": r.ticketCode || "—",
+    "Họ tên": r.fullName,
+    "Số điện thoại": r.phone,
+    Email: r.email || "—",
+    Sàn: r.agencyName || "Khách tự do",
+    "Loại người tham dự": r.attendeeTypeName || "Khách",
+    "Khung giờ": r.timeSlotLabel || "—",
+    "Người đi cùng dự kiến": r.plannedGuestCount ?? 0,
+    "Người đi cùng thực vào": r.actualGuestCount ?? "—",
+    "Tổng số người thực vào": r.checkedInPartySize ?? "—",
+    "Trạng thái": statusLabels[r.status] || r.status,
+    "Nguồn đăng ký": sourceLabels[r.registrationSource] || r.registrationSource,
+    "Giờ đăng ký": r.createdAt ? new Date(r.createdAt).toLocaleString("vi-VN") : "—",
+    "Giờ duyệt": r.approvedAt ? new Date(r.approvedAt).toLocaleString("vi-VN") : "—",
+    "Giờ check-in": r.checkedInAt ? new Date(r.checkedInAt).toLocaleString("vi-VN") : "—",
+    "Kênh check-in": r.checkinMethod ? (r.checkinMethod === "QR" ? "Quét mã QR" : "Thủ công") : "—",
+  }));
+
+  // Sheet 2: "Báo cáo theo Sàn" (§10.4, §15)
+  // Sàn | Đã đăng ký | Đã đến | Tỉ lệ đến (%)
+  const stats = await getAdminEventStats(tenantId, eventId);
+  const byAgency = stats?.byAgency || [];
+
+  let totalRegistered = 0;
+  let totalCheckedIn = 0;
+
+  const sheet2Data = byAgency.map((item) => {
+    totalRegistered += item.registered;
+    totalCheckedIn += item.checkedIn;
+    return {
+      Sàn: item.agencyName,
+      "Đã đăng ký": item.registered,
+      "Đã đến": item.checkedIn,
+      "Tỉ lệ đến (%)": item.attendanceRatePct !== null ? `${item.attendanceRatePct}%` : "—",
+    };
+  });
+
+  const totalRatePct =
+    totalRegistered > 0
+      ? `${Math.round((totalCheckedIn / totalRegistered) * 1000) / 10}%`
+      : "—";
+
+  sheet2Data.push({
+    Sàn: "Tổng",
+    "Đã đăng ký": totalRegistered,
+    "Đã đến": totalCheckedIn,
+    "Tỉ lệ đến (%)": totalRatePct,
+  });
+
+  // Create workbook with SheetJS
+  const workbook = XLSX.utils.book_new();
+
+  const ws1 = XLSX.utils.json_to_sheet(sheet1Data);
+  XLSX.utils.book_append_sheet(workbook, ws1, "Đăng ký");
+
+  const ws2 = XLSX.utils.json_to_sheet(sheet2Data);
+  XLSX.utils.book_append_sheet(workbook, ws2, "Báo cáo theo Sàn");
+
+  const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+  return buffer;
+}

@@ -317,7 +317,7 @@ export async function checkInvitePhone(slug: string, rawPhone: string) {
 export async function registerAttendee(
   slug: string,
   input: RegistrationInput,
-  options?: { isWalkIn?: boolean; skipApproval?: boolean }
+  options?: { isWalkIn?: boolean; skipApproval?: boolean; isTest?: boolean }
 ): Promise<RegistrationSubmitResult> {
   const cleanSlug = slug.trim().toLowerCase();
 
@@ -352,7 +352,7 @@ export async function registerAttendee(
     const event = eventQuery[0];
 
     // Status and deadline check (§6.2, §6.6)
-    if (!options?.isWalkIn) {
+    if (!options?.isWalkIn && !options?.isTest) {
       if (event.status !== "OPEN") {
         return {
           success: false,

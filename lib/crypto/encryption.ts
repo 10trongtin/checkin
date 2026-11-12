@@ -56,3 +56,7 @@ export function decryptSecret(encryptedPayload: string): string {
     return encryptedPayload;
   }
 }
+
+export const encryptString = encryptSecret;
+export const decryptString = decryptSecret;
+

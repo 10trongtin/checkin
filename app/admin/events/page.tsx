@@ -1,0 +1,399 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+
+interface EventItem {
+  id: string;
+  name: string;
+  slug: string;
+  location: string;
+  startsAt: string;
+  endsAt: string;
+  status: "DRAFT" | "OPEN" | "CLOSED" | "ARCHIVED";
+  presetKey: string | null;
+  registrationMode: string;
+  stats: {
+    total: number;
+    registered: number;
+    checkedIn: number;
+    pendingApproval: number;
+  };
+}
+
+export default function AdminEventsPage() {
+  const router = useRouter();
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [search, setSearch] = useState("");
+  const [cloneModalOpen, setCloneModalOpen] = useState(false);
+  const [cloningEvent, setCloningEvent] = useState<EventItem | null>(null);
+  const [cloneName, setCloneName] = useState("");
+  const [cloneStartsAt, setCloneStartsAt] = useState("");
+  const [cloneEndsAt, setCloneEndsAt] = useState("");
+  const [cloneLoading, setCloneLoading] = useState(false);
+
+  async function loadEvents() {
+    try {
+      setLoading(true);
+      setError(null);
+      let url = "/api/admin/events";
+      const params = new URLSearchParams();
+      if (statusFilter !== "ALL") params.append("status", statusFilter);
+      if (search.trim()) params.append("search", search.trim());
+      if (params.toString()) url += `?${params.toString()}`;
+
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || "Không thể tải danh sách sự kiện");
+      }
+      setEvents(data.events || []);
+    } catch (err: any) {
+      setError(err.message || "Lỗi nạp dữ liệu");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadEvents();
+  }, [statusFilter]);
+
+  function handleSearchSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    loadEvents();
+  }
+
+  function openCloneModal(ev: EventItem) {
+    setCloningEvent(ev);
+    setCloneName(`${ev.name} (Bản sao)`);
+    const tomorrow = new Date(Date.now() + 86400000);
+    const tomorrowEnd = new Date(Date.now() + 86400000 + 7200000);
+    setCloneStartsAt(tomorrow.toISOString().slice(0, 16));
+    setCloneEndsAt(tomorrowEnd.toISOString().slice(0, 16));
+    setCloneModalOpen(true);
+  }
+
+  async function handleCloneSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cloningEvent) return;
+
+    try {
+      setCloneLoading(true);
+      const res = await fetch(`/api/admin/events/${cloningEvent.id}/clone`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: cloneName,
+          startsAt: cloneStartsAt,
+          endsAt: cloneEndsAt,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || "Nhân bản sự kiện không thành công");
+      }
+
+      setCloneModalOpen(false);
+      setCloningEvent(null);
+      await loadEvents();
+      router.push(`/admin/events/${data.event.id}/wizard`);
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setCloneLoading(false);
+    }
+  }
+
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case "OPEN":
+        return (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5"></span>
+            Đang mở
+          </span>
+        );
+      case "DRAFT":
+        return (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-1.5"></span>
+            Bản nháp
+          </span>
+        );
+      case "CLOSED":
+        return (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-700">
+            Đã đóng
+          </span>
+        );
+      default:
+        return (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
+            {status}
+          </span>
+        );
+    }
+  };
+
+  const getPresetLabel = (presetKey: string | null) => {
+    switch (presetKey) {
+      case "LE_MO_BAN":
+        return "Lễ mở bán";
+      case "THAM_QUAN_NHA_MAU":
+        return "Tham quan nhà mẫu";
+      case "SU_KIEN_MO":
+        return "Sự kiện mở";
+      default:
+        return "Sự kiện tiêu chuẩn";
+    }
+  };
+
+  return (
+    <div>
+      {/* Top Banner & Action */}
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-6 border-b border-slate-200 gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Danh sách sự kiện</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Quản lý các chương trình mở bán, tham quan và check-in khách mời
+          </p>
+        </div>
+        <Link
+          href="/admin/events/new"
+          className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl font-bold text-sm text-white shadow-sm hover:opacity-95 transition-opacity"
+          style={{ backgroundColor: "#0A2969" }}
+        >
+          <span className="mr-1.5 text-base leading-none">+</span> Tạo sự kiện mới
+        </Link>
+      </div>
+
+      {/* Filter and Search Bar */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-6">
+        <div className="flex items-center space-x-1 bg-white p-1 rounded-xl border border-slate-200 w-full sm:w-auto">
+          {[
+            { id: "ALL", label: "Tất cả" },
+            { id: "OPEN", label: "Đang mở" },
+            { id: "DRAFT", label: "Bản nháp" },
+            { id: "CLOSED", label: "Đã đóng" },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setStatusFilter(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                statusFilter === tab.id
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <form onSubmit={handleSearchSubmit} className="flex items-center w-full sm:w-72">
+          <input
+            type="text"
+            placeholder="Tìm theo tên hoặc địa điểm..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full px-3.5 py-2 text-xs bg-white rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-navy-600 shadow-xs"
+          />
+        </form>
+      </div>
+
+      {/* Events List */}
+      <div className="mt-6">
+        {loading ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500 text-sm">
+            Đang tải dữ liệu sự kiện...
+          </div>
+        ) : error ? (
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center text-rose-800 text-sm">
+            {error}
+          </div>
+        ) : events.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
+            <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto text-slate-400 text-xl font-bold mb-3">
+              📅
+            </div>
+            <h3 className="text-base font-bold text-slate-900">Chưa có sự kiện nào</h3>
+            <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1 mb-5">
+              Bắt đầu tạo sự kiện đầu tiên bằng trình hướng dẫn 5 bước nhanh chóng.
+            </p>
+            <Link
+              href="/admin/events/new"
+              className="inline-flex items-center px-4 py-2 rounded-xl text-xs font-bold text-white shadow-sm"
+              style={{ backgroundColor: "#0A2969" }}
+            >
+              Tạo sự kiện ngay
+            </Link>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4">
+            {events.map((ev) => {
+              const starts = new Date(ev.startsAt);
+              const formattedDate = `${starts.toLocaleTimeString("vi-VN", {
+                hour: "2-digit",
+                minute: "2-digit",
+              })} • ${starts.toLocaleDateString("vi-VN")}`;
+
+              return (
+                <div
+                  key={ev.id}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-slate-300 transition-all flex flex-col md:flex-row items-start md:items-center justify-between gap-5"
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center space-x-2.5 mb-1.5 flex-wrap gap-y-1">
+                      {getStatusBadge(ev.status)}
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                        {getPresetLabel(ev.presetKey)}
+                      </span>
+                      {ev.stats.pendingApproval > 0 && (
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200">
+                          {ev.stats.pendingApproval} chờ duyệt
+                        </span>
+                      )}
+                    </div>
+                    <Link
+                      href={`/admin/events/${ev.id}/dashboard`}
+                      className="text-base font-bold text-slate-900 hover:text-blue-800 transition-colors block truncate"
+                    >
+                      {ev.name}
+                    </Link>
+                    <div className="flex items-center text-xs text-slate-500 mt-1 space-x-4">
+                      <span>⏰ {formattedDate}</span>
+                      <span>📍 {ev.location}</span>
+                    </div>
+                  </div>
+
+                  {/* Summary Numbers */}
+                  <div className="flex items-center space-x-6 border-y md:border-y-0 md:border-x border-slate-100 py-3 md:py-0 md:px-6 w-full md:w-auto justify-around">
+                    <div className="text-center">
+                      <div className="text-lg font-black text-slate-900 leading-none">
+                        {ev.stats.registered}
+                      </div>
+                      <div className="text-[11px] font-medium text-slate-500 mt-1">Đã đăng ký</div>
+                    </div>
+                    <div className="text-center">
+                      <div
+                        className="text-lg font-black leading-none"
+                        style={{ color: "#00D2D3" }}
+                      >
+                        {ev.stats.checkedIn}
+                      </div>
+                      <div className="text-[11px] font-medium text-slate-500 mt-1">Đã check-in</div>
+                    </div>
+                  </div>
+
+                  {/* Action buttons */}
+                  <div className="flex items-center space-x-2 w-full md:w-auto justify-end">
+                    <Link
+                      href={`/admin/events/${ev.id}/dashboard`}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow-xs"
+                      style={{ backgroundColor: "#0A2969" }}
+                    >
+                      Bảng điều khiển
+                    </Link>
+                    <Link
+                      href={`/admin/events/${ev.id}/wizard`}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
+                    >
+                      Cấu hình
+                    </Link>
+                    <button
+                      onClick={() => openCloneModal(ev)}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+                      title="Nhân bản cấu hình sự kiện"
+                    >
+                      Nhân bản
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Clone Modal */}
+      {cloneModalOpen && cloningEvent && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
+            <h3 className="text-base font-bold text-slate-900 mb-1">
+              Nhân bản sự kiện: {cloningEvent.name}
+            </h3>
+            <p className="text-xs text-slate-500 mb-4 leading-relaxed">
+              Hệ thống sẽ sao chép toàn bộ cài đặt mẫu thiệp, danh sách sàn, loại khách và khung giờ.
+              Danh sách đăng ký cũ sẽ <strong>không</strong> bị sao chép sang sự kiện mới.
+            </p>
+
+            <form onSubmit={handleCloneSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Tên sự kiện mới
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={cloneName}
+                  onChange={(e) => setCloneName(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Thời gian bắt đầu
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={cloneStartsAt}
+                  onChange={(e) => setCloneStartsAt(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Thời gian kết thúc
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={cloneEndsAt}
+                  onChange={(e) => setCloneEndsAt(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setCloneModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+                >
+                  Huỷ
+                </button>
+                <button
+                  type="submit"
+                  disabled={cloneLoading}
+                  className="px-5 py-2 rounded-xl text-xs font-bold text-white shadow-xs"
+                  style={{ backgroundColor: "#0A2969" }}
+                >
+                  {cloneLoading ? "Đang nhân bản..." : "Tạo sự kiện bản sao"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
