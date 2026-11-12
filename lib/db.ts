@@ -33,9 +33,29 @@ export function getPool(): pg.Pool {
 /**
  * Base database client (system/seed/admin operations).
  */
-export const db = drizzle(getPool(), { schema });
-
 export type AppDatabase = NodePgDatabase<typeof schema>;
+
+let _dbInstance: AppDatabase | undefined;
+
+function getDbInstance(): AppDatabase {
+  if (!_dbInstance) {
+    _dbInstance = drizzle(getPool(), { schema });
+  }
+  return _dbInstance;
+}
+
+/**
+ * Base database client (system/seed/admin operations).
+ * Lazily initialized on first property access so `next build` can collect
+ * route metadata without requiring DATABASE_URL at build time.
+ */
+export const db: AppDatabase = new Proxy({} as AppDatabase, {
+  get(_target, prop, receiver) {
+    const instance = getDbInstance();
+    const value = Reflect.get(instance, prop, receiver);
+    return typeof value === "function" ? value.bind(instance) : value;
+  },
+});
 
 /**
  * Defense-in-depth tenant execution (§9.2, §12.6, §17.3):

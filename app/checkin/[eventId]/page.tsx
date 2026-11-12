@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { LogoutButton } from "@/components/admin/logout-button";
 
 interface AttendeeTypeSummary {
   id: string;
@@ -490,6 +491,11 @@ export default function ReceptionCheckinPage() {
           >
             Khi mất mạng
           </button>
+
+          <LogoutButton
+            label="Đăng xuất"
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50"
+          />
         </div>
       </header>
 

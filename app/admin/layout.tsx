@@ -5,6 +5,8 @@ export const metadata = {
   title: "Quản trị sự kiện | Picity Check-in",
 };
 
+import { LogoutButton } from "@/components/admin/logout-button";
+
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
     <div
@@ -79,6 +81,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             >
               AD
             </div>
+            <LogoutButton />
           </div>
         </div>
       </header>

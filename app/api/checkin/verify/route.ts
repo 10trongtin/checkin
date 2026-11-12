@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAndCheckIn } from "@/lib/checkin/service";
+import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
 
 /**
  * API #6: POST /api/checkin/verify (§9.3, §10.1)
@@ -7,8 +8,15 @@ import { verifyAndCheckIn } from "@/lib/checkin/service";
  */
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await getAdminContext(request);
+    requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
+
     const body = await request.json();
-    const { payload, ticketCode, eventId, actualGuestCount, checkedInBy } = body;
+    const { payload, ticketCode, eventId, actualGuestCount } = body;
+
+    if (eventId) {
+      await requireEventAccess(ctx, eventId, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
+    }
 
     if (!payload && !ticketCode) {
       return NextResponse.json(
@@ -22,7 +30,7 @@ export async function POST(request: NextRequest) {
       ticketCode,
       eventId,
       actualGuestCount: typeof actualGuestCount === "number" ? actualGuestCount : undefined,
-      checkedInBy,
+      checkedInBy: ctx.userId,
       checkinMethod: "QR",
     });
 
@@ -31,11 +39,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error: {
-          code: "INTERNAL_SERVER_ERROR",
+          code: error.code || "INTERNAL_SERVER_ERROR",
           message: error.message || "Lỗi xử lý kiểm tra vé check-in",
         },
       },
-      { status: 500 }
+      { status: error.statusCode || 500 }
     );
   }
 }

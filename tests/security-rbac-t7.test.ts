@@ -42,6 +42,7 @@ import { GET as getEmailSettingsApi } from "@/app/api/admin/settings/email/route
 import { PATCH as patchEventApi } from "@/app/api/admin/events/[id]/route";
 import { DELETE as deleteRegistrationApi } from "@/app/api/admin/registrations/[id]/route";
 import { GET as getTicketApi } from "@/app/api/public/tickets/[ticketCode]/route";
+import { POST as verifyCheckinApi } from "@/app/api/checkin/verify/route";
 
 describe("Security, RBAC, and SaaS Limits — Task T7 (§11, §12, §15, §17.9)", () => {
   let tenantId: string;
@@ -574,6 +575,51 @@ describe("Security, RBAC, and SaaS Limits — Task T7 (§11, §12, §15, §17.9)
 
       const forbiddenRegex = /zalo|mini app|zns|oa id/i;
       expect(forbiddenRegex.test(text)).toBe(false);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 8. Authentication & Check-in RBAC Enforcement (§11, §12, T8)
+  // ---------------------------------------------------------------------------
+  describe("8. Authentication & Check-in RBAC Enforcement (§11, §12, T8)", () => {
+    it("rejects unauthenticated requests to Admin and Check-in APIs with 401", async () => {
+      const adminReq = new NextRequest("http://localhost:3000/api/admin/users");
+      const adminRes = await getUsersApi(adminReq);
+      expect(adminRes.status).toBe(401);
+
+      const checkinReq = new NextRequest("http://localhost:3000/api/checkin/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId: testEventId, ticketCode: "PCT-TEST1" }),
+      });
+      const checkinRes = await verifyCheckinApi(checkinReq);
+      expect(checkinRes.status).toBe(401);
+    });
+
+    it("rejects Viewer and unassigned Receptionist from check-in verify API with 403", async () => {
+      const viewerReq = new NextRequest("http://localhost:3000/api/checkin/verify", {
+        method: "POST",
+        headers: {
+          "x-user-id": viewerUserId,
+          "x-tenant-id": tenantId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ eventId: testEventId, ticketCode: "PCT-TEST1" }),
+      });
+      const viewerRes = await verifyCheckinApi(viewerReq);
+      expect(viewerRes.status).toBe(403);
+
+      const unassignedReq = new NextRequest("http://localhost:3000/api/checkin/verify", {
+        method: "POST",
+        headers: {
+          "x-user-id": receptionistUserId,
+          "x-tenant-id": tenantId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ eventId: unassignedEventId, ticketCode: "PCT-TEST1" }),
+      });
+      const unassignedRes = await verifyCheckinApi(unassignedReq);
+      expect(unassignedRes.status).toBe(403);
     });
   });
 });

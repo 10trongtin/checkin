@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { walkInRegisterAndCheckIn } from "@/lib/checkin/service";
+import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
 
 /**
  * API #29: POST /api/checkin/walk-in (§9.3, §25.6)
@@ -7,6 +8,9 @@ import { walkInRegisterAndCheckIn } from "@/lib/checkin/service";
  */
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await getAdminContext(request);
+    requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
+
     const body = await request.json();
     const {
       eventId,
@@ -21,7 +25,6 @@ export async function POST(request: NextRequest) {
       checkInNow = true,
       consents,
       customFields,
-      checkedInBy,
       forceOverCapacity,
       overrideReason,
     } = body;
@@ -38,6 +41,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    await requireEventAccess(ctx, eventId, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
+
     const result = await walkInRegisterAndCheckIn({
       eventId,
       fullName,
@@ -51,7 +56,7 @@ export async function POST(request: NextRequest) {
       checkInNow,
       consents,
       customFields,
-      checkedInBy,
+      checkedInBy: ctx.userId,
       forceOverCapacity,
       overrideReason,
     });
@@ -67,11 +72,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error: {
-          code: "INTERNAL_SERVER_ERROR",
+          code: error.code || "INTERNAL_SERVER_ERROR",
           message: error.message || "Lỗi xử lý đăng ký tại quầy",
         },
       },
-      { status: 500 }
+      { status: error.statusCode || 500 }
     );
   }
 }

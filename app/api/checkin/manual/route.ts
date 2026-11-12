@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { manualLookup, verifyAndCheckIn } from "@/lib/checkin/service";
+import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
 
 /**
  * API #7: POST /api/checkin/manual (§9.3, §10.1)
@@ -7,8 +8,11 @@ import { manualLookup, verifyAndCheckIn } from "@/lib/checkin/service";
  */
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await getAdminContext(request);
+    requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
+
     const body = await request.json();
-    const { eventId, ticketCode, phone, confirm, actualGuestCount, checkedInBy } = body;
+    const { eventId, ticketCode, phone, confirm, actualGuestCount } = body;
 
     if (!eventId) {
       return NextResponse.json(
@@ -16,6 +20,8 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    await requireEventAccess(ctx, eventId, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
 
     // Step 1: Lookup before confirm
     if (!confirm) {
@@ -46,7 +52,7 @@ export async function POST(request: NextRequest) {
       ticketCode: targetTicketCode,
       eventId,
       actualGuestCount: typeof actualGuestCount === "number" ? actualGuestCount : undefined,
-      checkedInBy,
+      checkedInBy: ctx.userId,
       checkinMethod: "MANUAL",
     });
 
@@ -55,11 +61,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error: {
-          code: "INTERNAL_SERVER_ERROR",
+          code: error.code || "INTERNAL_SERVER_ERROR",
           message: error.message || "Lỗi xử lý tra cứu tay và xác nhận check-in",
         },
       },
-      { status: 500 }
+      { status: error.statusCode || 500 }
     );
   }
 }
