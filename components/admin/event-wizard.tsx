@@ -459,10 +459,11 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                   desc: "Khách đăng ký là có vé QR ngay, không cần duyệt, kiểm soát vào cổng nhanh.",
                 },
               ].map((p) => (
-                <div
+                <button
+                  type="button"
                   key={p.key}
                   onClick={() => applyPreset(p.key as any)}
-                  className={`p-4 rounded-xl border-2 cursor-pointer transition-all ${
+                  className={`text-left p-4 rounded-xl border-2 cursor-pointer transition-colors ${
                     presetKey === p.key
                       ? "border-blue-900 bg-blue-50/40 shadow-xs"
                       : "border-slate-200 hover:border-slate-300 bg-white"
@@ -475,7 +476,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 leading-relaxed">{p.desc}</p>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -609,10 +610,11 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                   desc: "Chỉ số điện thoại có trong danh sách mời mới nộp được form và chờ duyệt.",
                 },
               ].map((m) => (
-                <div
+                <button
+                  type="button"
                   key={m.id}
                   onClick={() => setRegistrationMode(m.id as any)}
-                  className={`p-3.5 rounded-xl border cursor-pointer ${
+                  className={`text-left p-3.5 rounded-xl border cursor-pointer transition-colors ${
                     registrationMode === m.id
                       ? "border-blue-900 bg-blue-50/40"
                       : "border-slate-200 hover:border-slate-300"
@@ -620,7 +622,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                 >
                   <div className="text-xs font-bold text-slate-900 mb-1">{m.title}</div>
                   <div className="text-[11px] text-slate-500">{m.desc}</div>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -744,10 +746,11 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                 { key: "toi-gian", name: "Tối giản", color: "#334155" },
                 { key: "le-hoi", name: "Lễ hội / Mở bán", color: "#B91C1C" },
               ].map((t) => (
-                <div
+                <button
+                  type="button"
                   key={t.key}
                   onClick={() => setSelectedTemplateKey(t.key)}
-                  className={`p-3 rounded-xl border-2 cursor-pointer text-center ${
+                  className={`p-3 rounded-xl border-2 cursor-pointer text-center transition-colors ${
                     selectedTemplateKey === t.key
                       ? "border-blue-900 bg-blue-50/30 shadow-xs"
                       : "border-slate-200 hover:border-slate-300"
@@ -760,7 +763,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                     Mẫu Thiệp
                   </div>
                   <span className="text-xs font-bold text-slate-800">{t.name}</span>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -957,16 +960,18 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                 type="button"
                 onClick={handleDryRun}
                 disabled={dryRunRunning || loading}
-                className="px-6 py-3 rounded-xl font-bold text-xs text-white shadow-sm hover:opacity-95 transition-all"
+                className="px-6 py-3 rounded-xl font-bold text-xs text-white shadow-sm hover:opacity-95 transition-opacity"
                 style={{ backgroundColor: "#0A2969" }}
               >
-                {dryRunRunning ? "Đang thực hiện 4 bước kiểm tra..." : "⚡ Chạy thử 1 lượt"}
+                {dryRunRunning ? "Đang thực hiện 4 bước kiểm tra…" : "⚡ Chạy thử 1 lượt"}
               </button>
             </div>
 
             {/* Dry Run Result Feedback (§18.8, §18.11) */}
             {dryRunResult && (
               <div
+                role="status"
+                aria-live="polite"
                 className={`p-4 rounded-xl border text-xs text-left max-w-lg mx-auto ${
                   dryRunResult.ready
                     ? "bg-emerald-50 border-emerald-200 text-emerald-900"
@@ -994,13 +999,13 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                 type="button"
                 onClick={handlePublishEvent}
                 disabled={!dryRunResult?.ready || loading}
-                className={`px-8 py-3 rounded-xl font-bold text-sm text-white shadow-md transition-all ${
+                className={`px-8 py-3 rounded-xl font-bold text-sm text-white shadow-md transition-colors ${
                   dryRunResult?.ready && !loading
                     ? "bg-emerald-600 hover:bg-emerald-700"
                     : "bg-slate-300 cursor-not-allowed"
                 }`}
               >
-                {loading ? "Đang mở đăng ký..." : "🚀 Mở đăng ký sự kiện"}
+                {loading ? "Đang mở đăng ký…" : "🚀 Mở đăng ký sự kiện"}
               </button>
             ) : (
               <div className="w-full bg-emerald-50 border border-emerald-200 rounded-2xl p-6 text-center space-y-4">

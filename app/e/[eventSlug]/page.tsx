@@ -98,6 +98,8 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
               <img
                 src={branding.logoUrl}
                 alt="Logo thương hiệu"
+                width={120}
+                height={48}
                 className="h-12 w-auto object-contain"
               />
             </div>
@@ -136,7 +138,7 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
           <div>
             <a
               href="#dang-ky"
-              className="inline-flex items-center justify-center px-8 py-4 rounded-xl text-slate-900 font-bold text-base shadow-xl transition-all hover:scale-105 hover:opacity-95"
+              className="inline-flex items-center justify-center px-8 py-4 rounded-xl text-slate-900 font-bold text-base shadow-xl transition-[transform,opacity] hover:scale-105 hover:opacity-95"
               style={{ backgroundColor: secondaryColor }}
             >
               Đăng ký tham dự ngay ↓

@@ -106,8 +106,9 @@ export default function AdminAuditLogsPage() {
       {/* Filter bar */}
       <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs flex flex-wrap gap-4 items-center">
         <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Loại đối tượng</label>
+          <label htmlFor="audit-filter-entity" className="block text-xs font-semibold text-slate-600 mb-1">Loại đối tượng</label>
           <select
+            id="audit-filter-entity"
             value={filterEntityType}
             onChange={(e) => setFilterEntityType(e.target.value)}
             className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -121,8 +122,9 @@ export default function AdminAuditLogsPage() {
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Hành động</label>
+          <label htmlFor="audit-filter-action" className="block text-xs font-semibold text-slate-600 mb-1">Hành động</label>
           <select
+            id="audit-filter-action"
             value={filterAction}
             onChange={(e) => setFilterAction(e.target.value)}
             className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"

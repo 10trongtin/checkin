@@ -40,7 +40,7 @@ export default function GlobalError({
           <button
             type="button"
             onClick={() => reset()}
-            className="inline-flex items-center justify-center w-full px-5 py-3 rounded-xl font-semibold text-white transition-all shadow-sm hover:opacity-95 cursor-pointer"
+            className="inline-flex items-center justify-center w-full px-5 py-3 rounded-xl font-semibold text-white transition-opacity shadow-sm hover:opacity-95 cursor-pointer"
             style={{ backgroundColor: "#0A2969" }}
           >
             Thử lại thao tác

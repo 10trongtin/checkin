@@ -120,11 +120,11 @@ async function main() {
       status: "OPEN",
       registrationMode: "OPEN",
       capacity: event1Capacity,
-      startsAt: new Date(Date.now() + 86400000 * 7),
-      endsAt: new Date(Date.now() + 86400000 * 7 + 14400000),
-      registrationDeadline: new Date(Date.now() + 86400000 * 6),
+      startsAt: new Date(Date.now() + 86400000 * 7).toISOString(),
+      endsAt: new Date(Date.now() + 86400000 * 7 + 14400000).toISOString(),
+      registrationDeadline: new Date(Date.now() + 86400000 * 6).toISOString(),
       location: "Trung tâm Hội nghị Picity Test Lab",
-      reminderConfig: { enabled: false, offsetsHours: [] },
+      reminderConfig: { autoEnabled: false, offsetsHours: [] },
       formConfig: { fields: [] },
     })
     .returning();
@@ -140,11 +140,11 @@ async function main() {
       status: "OPEN",
       registrationMode: "OPEN",
       capacity: 5000,
-      startsAt: new Date(Date.now() - 3600000), // opened 1 hour ago
-      endsAt: new Date(Date.now() + 14400000),
-      registrationDeadline: new Date(Date.now() + 7200000),
+      startsAt: new Date(Date.now() - 3600000).toISOString(), // opened 1 hour ago
+      endsAt: new Date(Date.now() + 14400000).toISOString(),
+      registrationDeadline: new Date(Date.now() + 7200000).toISOString(),
       location: "Sảnh Lễ Tân Picity Grand Center",
-      reminderConfig: { enabled: false, offsetsHours: [] },
+      reminderConfig: { autoEnabled: false, offsetsHours: [] },
       formConfig: { fields: [] },
     })
     .returning();
@@ -155,7 +155,6 @@ async function main() {
       tenantId: tenant.id,
       eventId: event1.id,
       name: "Sàn Benchmark Alpha",
-      code: "ALPHA",
       quota: 5000,
     })
     .returning();
@@ -166,7 +165,6 @@ async function main() {
       tenantId: tenant.id,
       eventId: event1.id,
       name: "Sàn Benchmark Beta",
-      code: "BETA",
       quota: 5000,
     })
     .returning();
@@ -177,7 +175,6 @@ async function main() {
       tenantId: tenant.id,
       eventId: event2.id,
       name: "Sàn Đối Tác Event 2",
-      code: "EV2_AGENCY",
       quota: 5000,
     })
     .returning();
@@ -190,8 +187,7 @@ async function main() {
       name: "Khách Mời Chuẩn",
       code: "KHACH",
       colorHex: "#00D2D3",
-      isDefault: true,
-      displayOrder: 1,
+      sortOrder: 1,
     })
     .returning();
 
@@ -203,8 +199,7 @@ async function main() {
       name: "Khách Mời Tiêu Chuẩn Ev2",
       code: "KHACH",
       colorHex: "#00D2D3",
-      isDefault: true,
-      displayOrder: 1,
+      sortOrder: 1,
     })
     .returning();
 
@@ -227,8 +222,8 @@ async function main() {
       attendeeTypeId: attendeeType.id,
       plannedGuestCount: 0,
       consents: [
-        { purposeKey: "EVENT_PROCESSING", granted: true },
-        { purposeKey: "LCD_DISPLAY", granted: true },
+        { purposeKey: "EVENT_PROCESSING" as const, granted: true },
+        { purposeKey: "LCD_DISPLAY" as const, granted: true },
       ],
     };
   });
@@ -330,7 +325,6 @@ async function main() {
         status: "REGISTERED" as const,
         ticketCode,
         ticketSignature,
-        ticketIssuedAt: new Date(),
       });
     }
 
@@ -459,21 +453,25 @@ async function main() {
 
   const statsEv2 = await getAdminEventStats(tenant.id, event2.id);
 
+  if (!statsEv1 || !statsEv2) {
+    throw new Error("Không lấy được thống kê Dashboard từ getAdminEventStats");
+  }
+
   console.log("Sự kiện 1 (Đợt đăng ký cao điểm):");
   console.log(`- DB trực tiếp: Đã đăng ký=${dbCountEv1.registered}, Đã đến=${dbCountEv1.checkedIn}, Tổng=${dbCountEv1.total}`);
-  console.log(`- Dashboard API: Đã đăng ký=${statsEv1.totalRegistered}, Đã đến=${statsEv1.totalCheckedIn}, Chưa đến=${statsEv1.totalNotArrived}`);
+  console.log(`- Dashboard API: Đã đăng ký=${statsEv1.registered}, Đã đến=${statsEv1.checkedIn}, Chưa đến=${statsEv1.notArrived}`);
   const matchEv1 =
-    Number(dbCountEv1.registered) === statsEv1.totalRegistered &&
-    Number(dbCountEv1.checkedIn) === statsEv1.totalCheckedIn;
+    Number(dbCountEv1.registered) === statsEv1.registered &&
+    Number(dbCountEv1.checkedIn) === statsEv1.checkedIn;
   console.log(`-> Khớp 100% dữ liệu Event 1: ${matchEv1 ? "PASS ✓" : "FAIL ✗"}`);
 
   console.log("\nSự kiện 2 (Đợt quét giờ mở cửa):");
   console.log(`- DB trực tiếp: Đã đăng ký=${Number(dbCountEv2.registered) + Number(dbCountEv2.checkedIn)}, Đã check-in=${dbCountEv2.checkedIn}, Chưa đến=${dbCountEv2.registered}`);
-  console.log(`- Dashboard API: Đã đăng ký=${statsEv2.totalRegistered}, Đã đến=${statsEv2.totalCheckedIn}, Chưa đến=${statsEv2.totalNotArrived}, Tỷ lệ đến=${statsEv2.turnoutRate}%`);
+  console.log(`- Dashboard API: Đã đăng ký=${statsEv2.registered}, Đã đến=${statsEv2.checkedIn}, Chưa đến=${statsEv2.notArrived}, Tỷ lệ đến=${statsEv2.attendanceRatePct}%`);
   const matchEv2 =
-    Number(dbCountEv2.checkedIn) === statsEv2.totalCheckedIn &&
-    Number(dbCountEv2.registered) === statsEv2.totalNotArrived &&
-    statsEv2.totalCheckedIn === scanTotal;
+    Number(dbCountEv2.checkedIn) === statsEv2.checkedIn &&
+    Number(dbCountEv2.registered) === statsEv2.notArrived &&
+    statsEv2.checkedIn === scanTotal;
   console.log(`-> Khớp 100% dữ liệu Event 2: ${matchEv2 ? "PASS ✓" : "FAIL ✗"}`);
 
   // Reconcile Agency table for Event 2
@@ -488,7 +486,7 @@ async function main() {
       .where(and(eq(schema.registrations.eventId, event2.id), eq(schema.registrations.agencyId, ag.agencyId)));
 
     const expectedRate = dbAg.registered > 0 ? Math.round((Number(dbAg.checkedIn) / Number(dbAg.registered)) * 1000) / 10 : null;
-    if (ag.registeredCount !== Number(dbAg.registered) || ag.checkedInCount !== Number(dbAg.checkedIn) || ag.turnoutRate !== expectedRate) {
+    if (ag.registered !== Number(dbAg.registered) || ag.checkedIn !== Number(dbAg.checkedIn) || ag.attendanceRatePct !== expectedRate) {
       agencyStatsMatch = false;
     }
   }

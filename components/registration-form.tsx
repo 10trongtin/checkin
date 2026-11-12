@@ -367,6 +367,8 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             <img
               src={resultState.invitationImageUrl}
               alt="Thiệp mời tham dự"
+              width={1080}
+              height={1350}
               className="w-full h-auto object-cover max-h-96 mx-auto"
             />
           </div>
@@ -376,7 +378,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               href={resultState.ticketUrl}
               target={isEmbed ? "_blank" : "_self"}
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center px-6 py-3 rounded-xl text-white font-medium shadow-md transition-all hover:opacity-95"
+              className="inline-flex items-center justify-center px-6 py-3 rounded-xl text-white font-medium shadow-md transition-opacity hover:opacity-95"
               style={{ backgroundColor: primaryColor }}
             >
               Xem & Tải thiệp về
@@ -385,14 +387,14 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               type="button"
               disabled={isSendingEmail}
               onClick={() => handleSendEmail(resultState.ticketCode)}
-              className="inline-flex items-center justify-center px-6 py-3 rounded-xl border border-slate-300 text-slate-700 font-medium hover:bg-slate-50 transition-all disabled:opacity-50"
+              className="inline-flex items-center justify-center px-6 py-3 rounded-xl border border-slate-300 text-slate-700 font-medium hover:bg-slate-50 transition-colors disabled:opacity-50"
             >
-              {isSendingEmail ? "Đang gửi..." : "Gửi qua Email"}
+              {isSendingEmail ? "Đang gửi…" : "Gửi qua Email"}
             </button>
           </div>
 
           {emailSentStatus && (
-            <p className="mt-3 text-sm font-medium text-emerald-600">{emailSentStatus}</p>
+            <p aria-live="polite" className="mt-3 text-sm font-medium text-emerald-600">{emailSentStatus}</p>
           )}
         </div>
       )}
@@ -447,9 +449,9 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                   type="button"
                   disabled={isSendingEmail}
                   onClick={() => handleSendEmail(resultState.ticketCode!)}
-                  className="inline-flex items-center justify-center px-6 py-3 rounded-xl border border-amber-300 text-amber-900 font-medium hover:bg-amber-100 transition-all disabled:opacity-50"
+                  className="inline-flex items-center justify-center px-6 py-3 rounded-xl border border-amber-300 text-amber-900 font-medium hover:bg-amber-100 transition-colors disabled:opacity-50"
                 >
-                  {isSendingEmail ? "Đang gửi..." : "Gửi lại thiệp qua Email"}
+                  {isSendingEmail ? "Đang gửi…" : "Gửi lại thiệp qua Email"}
                 </button>
               )}
             </div>
@@ -469,7 +471,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       {!isClosed && !resultState && (
         <form onSubmit={handleSubmit} noValidate className="space-x-0 space-y-5">
           {globalError && (
-            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-medium">
+            <div role="alert" aria-live="polite" className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-medium">
               {globalError}
             </div>
           )}
@@ -488,15 +490,19 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
 
           {/* Full Name */}
           <div>
-            <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+            <label htmlFor="reg-fullName" className="block text-sm font-semibold text-slate-800 mb-1.5">
               Họ và tên <span className="text-rose-500">*</span>
             </label>
             <input
+              id="reg-fullName"
+              name="fullName"
               type="text"
+              autoComplete="name"
               required
+              aria-invalid={Boolean(errors.fullName)}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="Nguyễn Văn A"
+              placeholder="Nguyễn Văn A…"
               className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
                 errors.fullName
                   ? "border-rose-400 focus:ring-rose-200"
@@ -510,15 +516,20 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
 
           {/* Phone */}
           <div>
-            <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+            <label htmlFor="reg-phone" className="block text-sm font-semibold text-slate-800 mb-1.5">
               Số điện thoại <span className="text-rose-500">*</span>
             </label>
             <input
+              id="reg-phone"
+              name="phone"
               type="tel"
+              inputMode="tel"
+              autoComplete="tel"
               required
+              aria-invalid={Boolean(errors.phone)}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="0901234567"
+              placeholder="0901234567…"
               className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
                 errors.phone
                   ? "border-rose-400 focus:ring-rose-200"
@@ -530,15 +541,20 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
 
           {/* Email */}
           <div>
-            <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+            <label htmlFor="reg-email" className="block text-sm font-semibold text-slate-800 mb-1.5">
               Email nhận thiệp mời <span className="text-rose-500">*</span>
             </label>
             <input
+              id="reg-email"
+              name="email"
               type="email"
+              autoComplete="email"
+              spellCheck={false}
               required
+              aria-invalid={Boolean(errors.email)}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="ten@example.com"
+              placeholder="ten@example.com…"
               className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
                 errors.email
                   ? "border-rose-400 focus:ring-rose-200"
@@ -550,10 +566,12 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
 
           {/* Agency */}
           <div>
-            <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+            <label htmlFor="reg-agencyId" className="block text-sm font-semibold text-slate-800 mb-1.5">
               Sàn / Đại lý phân phối <span className="text-rose-500">*</span>
             </label>
             <select
+              id="reg-agencyId"
+              name="agencyId"
               value={agencyId}
               onChange={(e) => setAgencyId(e.target.value)}
               className={`w-full h-12 px-4 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
@@ -659,6 +677,8 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                   <img
                     src={avatarPreview}
                     alt="Xem trước ảnh"
+                    width={56}
+                    height={56}
                     className="w-full h-full object-cover"
                   />
                 ) : (
@@ -699,16 +719,18 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               <div className="flex items-center space-x-3">
                 <button
                   type="button"
+                  aria-label="Giảm số người đi cùng dự kiến"
                   onClick={() => setPlannedGuestCount((prev) => Math.max(0, prev - 1))}
                   className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center"
                 >
                   -
                 </button>
-                <span className="w-12 text-center text-lg font-bold text-slate-900">
+                <span className="w-12 text-center text-lg font-bold text-slate-900 tabular-nums">
                   {plannedGuestCount}
                 </span>
                 <button
                   type="button"
+                  aria-label="Tăng số người đi cùng dự kiến"
                   onClick={() => setPlannedGuestCount((prev) => Math.min(10, prev + 1))}
                   className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center"
                 >
@@ -756,13 +778,13 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full h-12 flex items-center justify-center rounded-xl text-white font-semibold text-base shadow-lg transition-all hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full h-12 flex items-center justify-center rounded-xl text-white font-semibold text-base shadow-lg transition-opacity hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed"
               style={{ backgroundColor: primaryColor }}
             >
               {isSubmitting ? (
                 <span className="inline-flex items-center space-x-2">
                   <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Đang xử lý đăng ký...</span>
+                  <span>Đang xử lý đăng ký…</span>
                 </span>
               ) : (
                 "Đăng ký & Nhận thiệp mời"

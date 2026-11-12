@@ -200,7 +200,8 @@ export default function AdminEventsPage() {
         <form onSubmit={handleSearchSubmit} className="flex items-center w-full sm:w-72">
           <input
             type="text"
-            placeholder="Tìm theo tên hoặc địa điểm..."
+            aria-label="Tìm theo tên hoặc địa điểm"
+            placeholder="Tìm theo tên hoặc địa điểm…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full px-3.5 py-2 text-xs bg-white rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-navy-600 shadow-xs"
@@ -247,7 +248,7 @@ export default function AdminEventsPage() {
               return (
                 <div
                   key={ev.id}
-                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-slate-300 transition-all flex flex-col md:flex-row items-start md:items-center justify-between gap-5"
+                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-slate-300 transition-colors flex flex-col md:flex-row items-start md:items-center justify-between gap-5"
                 >
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center space-x-2.5 mb-1.5 flex-wrap gap-y-1">
@@ -337,10 +338,11 @@ export default function AdminEventsPage() {
 
             <form onSubmit={handleCloneSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="clone-event-name" className="block text-xs font-bold text-slate-700 mb-1">
                   Tên sự kiện mới
                 </label>
                 <input
+                  id="clone-event-name"
                   type="text"
                   required
                   value={cloneName}
@@ -350,10 +352,11 @@ export default function AdminEventsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="clone-starts-at" className="block text-xs font-bold text-slate-700 mb-1">
                   Thời gian bắt đầu
                 </label>
                 <input
+                  id="clone-starts-at"
                   type="datetime-local"
                   required
                   value={cloneStartsAt}
@@ -363,10 +366,11 @@ export default function AdminEventsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="clone-ends-at" className="block text-xs font-bold text-slate-700 mb-1">
                   Thời gian kết thúc
                 </label>
                 <input
+                  id="clone-ends-at"
                   type="datetime-local"
                   required
                   value={cloneEndsAt}

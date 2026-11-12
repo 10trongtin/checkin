@@ -560,7 +560,8 @@ export default function ReceptionCheckinPage() {
           >
             <input
               type="text"
-              placeholder="Hoặc nhập/quét máy đọc mã vé (VD: PCT-8K2F9A)..."
+              aria-label="Nhập hoặc quét mã vé"
+              placeholder="Hoặc nhập/quét máy đọc mã vé (VD: PCT-8K2F9A)…"
               value={manualCodeInput}
               onChange={(e) => setManualCodeInput(e.target.value)}
               style={{
@@ -595,6 +596,8 @@ export default function ReceptionCheckinPage() {
         {/* 3-State Result Panel (§10.1, §18.9) */}
         {lastResult && (
           <div
+            role="status"
+            aria-live="polite"
             style={{
               position: "fixed",
               bottom: "20px",
@@ -606,7 +609,7 @@ export default function ReceptionCheckinPage() {
               padding: "18px 20px",
               boxShadow: "0 12px 36px rgba(0,0,0,0.7)",
               zIndex: 99,
-              transition: "all 0.2s ease-in-out",
+              transition: "opacity 0.2s ease-in-out, transform 0.2s ease-in-out",
               backgroundColor:
                 lastResult.result === "SUCCESS"
                   ? "#064E3B"
@@ -837,6 +840,7 @@ export default function ReceptionCheckinPage() {
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         <button
                           type="button"
+                          aria-label="Giảm số người đi cùng thực vào"
                           onClick={() => setManualActualGuests(Math.max(0, manualActualGuests - 1))}
                           style={{ width: 28, height: 28, borderRadius: "4px", border: "1px solid #475569", background: "#334155", color: "#fff" }}
                         >
@@ -845,6 +849,7 @@ export default function ReceptionCheckinPage() {
                         <span style={{ fontWeight: "bold", minWidth: "20px", textAlign: "center" }}>{manualActualGuests}</span>
                         <button
                           type="button"
+                          aria-label="Tăng số người đi cùng thực vào"
                           onClick={() => setManualActualGuests(manualActualGuests + 1)}
                           style={{ width: 28, height: 28, borderRadius: "4px", border: "1px solid #475569", background: "#334155", color: "#fff" }}
                         >
@@ -988,14 +993,15 @@ export default function ReceptionCheckinPage() {
               </div>
 
               {/* Checkin Now Switch */}
-              <div style={{
+              <label style={{
                 marginTop: "4px",
                 padding: "10px",
                 backgroundColor: "#1E293B",
                 borderRadius: "6px",
                 display: "flex",
                 alignItems: "center",
-                justifyContent: "space-between"
+                justifyContent: "space-between",
+                cursor: "pointer"
               }}>
                 <span style={{ fontSize: "13px", fontWeight: "bold" }}>Check-in ngay lúc tạo</span>
                 <input
@@ -1004,7 +1010,7 @@ export default function ReceptionCheckinPage() {
                   onChange={(e) => setWalkInForm({ ...walkInForm, checkInNow: e.target.checked })}
                   style={{ width: 18, height: 18 }}
                 />
-              </div>
+              </label>
 
               {/* Consents (§25.9) */}
               <div style={{ fontSize: "12px", color: "#94A3B8", marginTop: "4px" }}>

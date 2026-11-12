@@ -91,6 +91,8 @@ export function TicketClientView({ ticketData }: { ticketData: TicketData }) {
           <img
             src={ticketData.invitationImageUrl}
             alt={`Thiệp mời ${ticketData.ticketCode}`}
+            width={1080}
+            height={1350}
             className="w-full h-auto object-cover"
           />
         </div>
@@ -147,7 +149,7 @@ export function TicketClientView({ ticketData }: { ticketData: TicketData }) {
           <a
             href={ticketData.downloadImageUrl}
             download={`Thiep-moi-${ticketData.ticketCode}.png`}
-            className="w-full h-12 flex items-center justify-center rounded-xl font-bold text-sm bg-cyan-400 text-slate-900 shadow-lg hover:bg-cyan-300 transition-all"
+            className="w-full h-12 flex items-center justify-center rounded-xl font-bold text-sm bg-cyan-400 text-slate-900 shadow-lg hover:bg-cyan-300 transition-colors"
           >
             Tải thiệp mời về máy (.PNG)
           </a>
@@ -155,14 +157,14 @@ export function TicketClientView({ ticketData }: { ticketData: TicketData }) {
             type="button"
             disabled={isSendingEmail}
             onClick={handleSendEmail}
-            className="w-full h-12 flex items-center justify-center rounded-xl font-medium text-sm border border-slate-600 text-slate-200 hover:bg-slate-700/60 transition-all disabled:opacity-50"
+            className="w-full h-12 flex items-center justify-center rounded-xl font-medium text-sm border border-slate-600 text-slate-200 hover:bg-slate-700/60 transition-colors disabled:opacity-50"
           >
-            {isSendingEmail ? "Đang gửi..." : "Gửi lại thiệp qua Email"}
+            {isSendingEmail ? "Đang gửi…" : "Gửi lại thiệp qua Email"}
           </button>
         </div>
 
         {emailStatus && (
-          <p className="mt-3 text-center text-xs font-medium text-cyan-300">{emailStatus}</p>
+          <p aria-live="polite" className="mt-3 text-center text-xs font-medium text-cyan-300">{emailStatus}</p>
         )}
 
         <div className="mt-6 text-center text-[11px] text-slate-500">

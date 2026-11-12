@@ -157,13 +157,13 @@ export default function AdminEmailSettingsPage() {
       </div>
 
       {error && (
-        <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 text-xs">
+        <div role="alert" aria-live="polite" className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 text-xs">
           {error}
         </div>
       )}
 
       {success && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl p-4 text-xs font-bold">
+        <div role="status" aria-live="polite" className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl p-4 text-xs font-bold">
           ✓ {success}
         </div>
       )}
@@ -425,6 +425,7 @@ export default function AdminEmailSettingsPage() {
         <div className="flex items-center space-x-3 max-w-md">
           <input
             type="email"
+            aria-label="Địa chỉ email nhận thư kiểm tra"
             placeholder="nhan-vien@picity.vn"
             value={testEmail}
             onChange={(e) => setTestEmail(e.target.value)}
@@ -436,12 +437,14 @@ export default function AdminEmailSettingsPage() {
             disabled={testing}
             className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0 shadow-xs"
           >
-            {testing ? "Đang gửi..." : "Gửi thư kiểm tra"}
+            {testing ? "Đang gửi…" : "Gửi thư kiểm tra"}
           </button>
         </div>
 
         {testResult && (
           <div
+            role="status"
+            aria-live="polite"
             className={`p-3.5 rounded-xl border text-xs max-w-md ${
               testResult.success
                 ? "bg-emerald-50 border-emerald-200 text-emerald-800"

@@ -223,7 +223,7 @@ export default function AdminUsersPage() {
         <button
           type="button"
           onClick={openCreateModal}
-          className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl font-semibold text-white shadow-sm transition-all hover:opacity-95 cursor-pointer"
+          className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl font-semibold text-white shadow-sm transition-opacity hover:opacity-95 cursor-pointer"
           style={{ backgroundColor: "#0A2969" }}
         >
           <svg className="w-5 h-5 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -367,10 +367,11 @@ export default function AdminUsersPage() {
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label htmlFor="user-modal-name" className="block text-xs font-semibold text-slate-700 mb-1">
                   Họ và tên <span className="text-rose-500">*</span>
                 </label>
                 <input
+                  id="user-modal-name"
                   type="text"
                   required
                   value={formData.name}
@@ -381,10 +382,11 @@ export default function AdminUsersPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label htmlFor="user-modal-email" className="block text-xs font-semibold text-slate-700 mb-1">
                   Địa chỉ Email <span className="text-rose-500">*</span>
                 </label>
                 <input
+                  id="user-modal-email"
                   type="email"
                   required
                   disabled={Boolean(editingUser)}
@@ -399,10 +401,11 @@ export default function AdminUsersPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label htmlFor="user-modal-role" className="block text-xs font-semibold text-slate-700 mb-1">
                   Vai trò phân quyền (§11) <span className="text-rose-500">*</span>
                 </label>
                 <select
+                  id="user-modal-role"
                   value={formData.role}
                   onChange={(e) => setFormData({ ...formData, role: e.target.value })}
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
@@ -475,10 +478,10 @@ export default function AdminUsersPage() {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-xl text-xs font-semibold text-white transition-all shadow-sm hover:opacity-95 disabled:opacity-50"
+                  className="px-5 py-2 rounded-xl text-xs font-semibold text-white transition-opacity shadow-sm hover:opacity-95 disabled:opacity-50"
                   style={{ backgroundColor: "#0A2969" }}
                 >
-                  {submitting ? "Đang lưu..." : editingUser ? "Lưu thay đổi" : "Tạo tài khoản"}
+                  {submitting ? "Đang lưu…" : editingUser ? "Lưu thay đổi" : "Tạo tài khoản"}
                 </button>
               </div>
             </form>

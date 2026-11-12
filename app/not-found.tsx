@@ -29,7 +29,7 @@ export default function NotFound() {
         <div className="pt-2">
           <Link
             href="/"
-            className="inline-flex items-center justify-center w-full px-5 py-3 rounded-xl font-semibold text-white transition-all shadow-sm hover:opacity-95"
+            className="inline-flex items-center justify-center w-full px-5 py-3 rounded-xl font-semibold text-white transition-opacity shadow-sm hover:opacity-95"
             style={{ backgroundColor: "#0A2969" }}
           >
             Quay về trang chủ

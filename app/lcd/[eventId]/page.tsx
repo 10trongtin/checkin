@@ -358,6 +358,8 @@ export default function LcdDisplayPage() {
                 <img
                   src={currentWelcome.avatarUrl}
                   alt={currentWelcome.fullName}
+                  width={204}
+                  height={204}
                   style={{
                     width: "100%",
                     height: "100%",
