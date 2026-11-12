@@ -22,6 +22,10 @@ export function getPool(): pg.Pool {
       max: 10,
       idleTimeoutMillis: 30000,
     });
+    global.__globalPgPool.on("error", (err) => {
+      // Prevent unhandled error crashes when idle pooler connections are terminated by server
+      console.warn("[pg-pool] Idle client error:", err.message);
+    });
   }
   return global.__globalPgPool;
 }

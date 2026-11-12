@@ -72,13 +72,16 @@ async function main() {
     vercelTier: "Vercel Pro (Singapore Region sin1)",
     supabaseTier: "Supabase Pro (Singapore Region ap-southeast-1)",
     nodeVersion: process.version,
+    poolSize: 10,
+    concurrencyChunkSize: 10,
   };
 
   console.log(`[Config] Vercel: ${envConfig.vercelTier}`);
   console.log(`[Config] Supabase: ${envConfig.supabaseTier}`);
   console.log(`[Config] Node runtime: ${envConfig.nodeVersion}`);
+  console.log(`[Config] PG Pool Max: ${envConfig.poolSize}, Concurrency chunk: ${envConfig.concurrencyChunkSize}`);
 
-  // 0. CLEANUP ANY PREVIOUS BENCHMARK DATA
+  // 0. CLEANUP PREVIOUS RUN
   await cleanupBenchmarkData();
 
   // 1. SETUP TENANT & TEST EVENTS
@@ -238,8 +241,8 @@ async function main() {
 
   const startTimeWave1 = Date.now();
 
-  // Execute 300 submissions with concurrency chunks of 25 to respect pool size
-  const chunkSize = 25;
+  // Execute 300 submissions in concurrency chunks of 10 matching PG pool max
+  const chunkSize = 10;
   for (let i = 0; i < wave1Requests.length; i += chunkSize) {
     const chunk = wave1Requests.slice(i, i + chunkSize);
     await Promise.all(
@@ -366,7 +369,7 @@ async function main() {
   let scanOtherErrorCount = 0;
 
   const startTimeWave2 = Date.now();
-  const scanChunkSize = 25;
+  const scanChunkSize = 10;
 
   for (let i = 0; i < ticketsToScan.length; i += scanChunkSize) {
     const chunk = ticketsToScan.slice(i, i + scanChunkSize);
@@ -396,6 +399,9 @@ async function main() {
         }
       })
     );
+    if ((i + scanChunkSize) % 500 === 0 || i + scanChunkSize >= ticketsToScan.length) {
+      console.log(`  -> Đã quét ${Math.min(i + scanChunkSize, ticketsToScan.length)} / ${scanTotal} vé...`);
+    }
   }
 
   const durationWave2 = Date.now() - startTimeWave2;
