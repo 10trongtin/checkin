@@ -503,6 +503,7 @@ async function main() {
   console.log(`2. Đợt 2 (3.000 lượt quét check-in giờ mở cửa): ${passWave2 ? "PASS (p95 = " + statsWave2.p95 + "ms <= 2s, 0 lỗi 5xx, không trùng)" : "FAIL"}`);
   console.log(`3. Đối chiếu số liệu Dashboard & Báo cáo theo Sàn: ${matchEv1 && matchEv2 && agencyStatsMatch ? "PASS (Khớp DB 100%)" : "FAIL"}`);
   console.log("================================================================================");
+  process.exit(0);
 }
 
 main().catch((err) => {

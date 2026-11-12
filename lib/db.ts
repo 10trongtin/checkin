@@ -16,16 +16,17 @@ export function getPool(): pg.Pool {
     if (!connectionString) {
       throw new Error("DATABASE_URL environment variable is missing");
     }
-    global.__globalPgPool = new Pool({
+    const pool = new Pool({
       connectionString,
       ssl: { rejectUnauthorized: false },
       max: 10,
       idleTimeoutMillis: 30000,
     });
-    global.__globalPgPool.on("error", (err) => {
+    pool.on("error", (err) => {
       // Prevent unhandled error crashes when idle pooler connections are terminated by server
       console.warn("[pg-pool] Idle client error:", err.message);
     });
+    global.__globalPgPool = pool;
   }
   return global.__globalPgPool;
 }
@@ -73,6 +74,10 @@ export async function withTenantContext<T>(
 
   const pool = getPool();
   const client = await pool.connect();
+  const clientErrorHandler = (err: Error) => {
+    console.warn("[pg-client] Acquired client error:", err.message);
+  };
+  client.on("error", clientErrorHandler);
 
   try {
     await client.query("BEGIN");
@@ -103,6 +108,7 @@ export async function withTenantContext<T>(
     } catch {
       // ignore
     }
+    client.removeListener("error", clientErrorHandler);
     client.release();
   }
 }
