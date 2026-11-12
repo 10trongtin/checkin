@@ -68,3 +68,15 @@ Mọi điểm dùng giá trị mặc định khoá cứng ở mục **F.3 / §16
 | Idempotency của Seed | Seed script (`scripts/seed.ts`) kiểm tra và ghi đè an toàn (upsert/idempotent) theo các khoá duy nhất: `tenants.slug`, `users.email`, `invitation_templates.key`, `events.slug`, `attendee_types.(eventId, code)`, `agencies.(tenantId, eventId, name)` | §22 |
 | Bộ 4 mẫu thiệp hệ thống | Seed đúng 4 mẫu: `navy-sang-trong`, `hien-dai-cyan`, `toi-gian`, `le-hoi` với cấu hình bố cục, màu sắc, font Be Vietnam Pro/hệ thống, không in SĐT/Email | §19.2, §22 mục 2 |
 | Bộ 3 preset sự kiện hệ thống | Seed cấu hình cho `LE_MO_BAN`, `THAM_QUAN_NHA_MAU`, `SU_KIEN_MO` và 5 loại người tham dự mặc định (`SALE`, `KHACH`, `VIP`, `NHAN_SU`, `DOI_TAC`) | §25.1, §25.2, §25.11 |
+
+---
+
+## 4. Các quyết định chốt tại Task T2 (§7, §8.2, F.4)
+
+| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
+|---|---|---|
+| Bảng mã vé ngẫu nhiên (§7.1) | Bộ 31 ký tự `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (loại bỏ hoàn toàn các ký tự dễ nhầm `0, O, 1, I, L`), sinh bằng CSPRNG `crypto.randomInt`, định dạng `<PREFIX>-<RANDOM>` (mặc định tiền tố `PCT`, độ dài ngẫu nhiên 6 ký tự) | §7.1 |
+| Chữ ký HMAC-SHA256 (§7.2) | Chuỗi ký `ticketCode + "." + eventId` với secret key `TICKET_SIGNING_SECRET`, định dạng Base64URL không padding, lấy đúng 32 ký tự đầu. So sánh hằng-thời-gian `crypto.timingSafeEqual` trước khi tra DB | §7.2 |
+| Cấu trúc QR & Bảo mật dữ liệu cá nhân | URL ký số `https://<domain>/checkin/verify?t=<ticketCode>&s=<signature>`. Tuyệt đối không chứa họ tên, SĐT, Email trong QR payload. Mức sửa lỗi M, kích thước tối thiểu 480x480 px, quiet zone 4 module | §7.2 |
+| Engine render thiệp PNG ở server | Dùng `satori` + `@resvg/resvg-js` kết hợp font `Be Vietnam Pro` (Regular 400 + Bold 700) nhúng cục bộ trong `assets/fonts/`. Tạo ảnh PNG 1080x1350 px (4:5) chuẩn nét, hỗ trợ đầy đủ tiếng Việt có dấu, không tốn tài nguyên chạy Chromium headless | §8.2, §19.2, §19.3 |
+| Quy ước tên file thiệp mời | Cố định `Thiep-moi-<ticketCode>.png` (không dấu, không họ tên) cho cả API tải về và file đính kèm email | §8.2 |
