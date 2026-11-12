@@ -406,7 +406,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
       expect(queuedJobs.length).toBeGreaterThanOrEqual(2); // RENDER_INVITATION & SEND_EMAIL
 
       // Run worker
-      const workerRes = await processNextJobs(10);
+      const workerRes = await processNextJobs(10, tenantId);
       expect(workerRes.processed).toBeGreaterThanOrEqual(1);
 
       // Check Mock inbox received the email
@@ -497,7 +497,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
       expect(approveAgain.registration?.ticketCode).toBe(ticketCode);
 
       // Process worker jobs to send email
-      const workerRes = await processNextJobs(10);
+      const workerRes = await processNextJobs(10, tenantId);
       expect(workerRes.processed).toBeGreaterThanOrEqual(1);
 
       // Verify email was sent to approved attendee
@@ -543,7 +543,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
       expect(inDb.ticketCode).toBeNull();
 
       // Process worker to send rejection email
-      await processNextJobs(10);
+      await processNextJobs(10, tenantId);
       const inbox = getMockInbox();
       const rejEmail = inbox.find((m) => m.to === "tuchoi@picity.vn");
       expect(rejEmail).toBeDefined();
@@ -585,7 +585,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
       if (!regRes.success) return;
 
       // Drain any initial jobs
-      await processNextJobs(10);
+      await processNextJobs(10, tenantId);
       clearMockInbox();
 
       // 2. Run scanAndScheduleReminders
@@ -594,10 +594,10 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
       expect(scan1.remindersTriggered).toBeGreaterThanOrEqual(1);
 
       // 3. Process coordinator reminder job + fanned-out email jobs
-      const workReminder = await processNextJobs(10);
+      const workReminder = await processNextJobs(10, tenantId);
       expect(workReminder.processed).toBeGreaterThanOrEqual(1);
 
-      const workEmail = await processNextJobs(10);
+      const workEmail = await processNextJobs(10, tenantId);
       expect(workEmail.processed).toBeGreaterThanOrEqual(1);
 
       // Verify reminder email was sent
@@ -612,7 +612,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
 
       // Process again - no new reminder emails
       clearMockInbox();
-      await processNextJobs(10);
+      await processNextJobs(10, tenantId);
       const inbox2 = getMockInbox();
       const duplicateEmails = inbox2.filter((m) => m.to === "nhaclich@picity.vn");
       expect(duplicateEmails).toHaveLength(0);

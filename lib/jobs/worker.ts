@@ -277,16 +277,19 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
 /**
  * Worker polling loop that executes queued jobs up to batchSize.
  */
-export async function processNextJobs(batchSize = 10): Promise<JobProcessResult> {
+export async function processNextJobs(batchSize = 10, tenantId?: string): Promise<JobProcessResult> {
+  const conditions = [
+    eq(schema.jobs.status, "QUEUED"),
+    lte(schema.jobs.runAfter, new Date().toISOString()),
+  ];
+  if (tenantId) {
+    conditions.push(eq(schema.jobs.tenantId, tenantId));
+  }
+
   const queuedJobs = await db
     .select()
     .from(schema.jobs)
-    .where(
-      and(
-        eq(schema.jobs.status, "QUEUED"),
-        lte(schema.jobs.runAfter, new Date().toISOString())
-      )
-    )
+    .where(and(...conditions))
     .orderBy(schema.jobs.createdAt)
     .limit(batchSize);
 

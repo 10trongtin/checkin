@@ -1,0 +1,1128 @@
+"use client";
+
+import React, { useState, useEffect, useRef } from "react";
+import { useParams, useRouter } from "next/navigation";
+
+interface AttendeeTypeSummary {
+  id: string;
+  code: string;
+  name: string;
+  colorHex: string;
+  receptionNote?: string | null;
+}
+
+interface ScanResult {
+  result: "SUCCESS" | "ALREADY_CHECKED_IN" | "INVALID" | "EXPIRED" | "WRONG_EVENT";
+  message?: string;
+  fullName?: string;
+  phoneMasked?: string;
+  agencyName?: string;
+  attendeeType?: AttendeeTypeSummary;
+  avatarUrl?: string | null;
+  plannedGuestCount?: number;
+  actualGuestCount?: number;
+  checkedInPartySize?: number;
+  checkedInAt?: string;
+  firstCheckedInAt?: string;
+}
+
+export default function ReceptionCheckinPage() {
+  const params = useParams();
+  const eventId = params.eventId as string;
+
+  // Scanner & State
+  const [scanning, setScanning] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [torchOn, setTorchOn] = useState(false);
+  const [stats, setStats] = useState({ registered: 0, checkedIn: 0 });
+  const [lastResult, setLastResult] = useState<ScanResult | null>(null);
+  const [manualCodeInput, setManualCodeInput] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  // Modals
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [showWalkInModal, setShowWalkInModal] = useState(false);
+  const [showOfflineModal, setShowOfflineModal] = useState(false);
+
+  // Manual lookup state
+  const [manualQuery, setManualQuery] = useState("");
+  const [manualLookupData, setManualLookupData] = useState<any>(null);
+  const [manualLookupLoading, setManualLookupLoading] = useState(false);
+  const [manualActualGuests, setManualActualGuests] = useState<number>(0);
+
+  // Walk-in form state
+  const [agencies, setAgencies] = useState<any[]>([]);
+  const [attendeeTypes, setAttendeeTypes] = useState<any[]>([]);
+  const [timeSlots, setTimeSlots] = useState<any[]>([]);
+  const [walkInForm, setWalkInForm] = useState({
+    fullName: "",
+    phone: "",
+    email: "",
+    agencyId: "",
+    attendeeTypeId: "",
+    timeSlotId: "",
+    plannedGuestCount: 0,
+    checkInNow: true,
+    consentEvent: true,
+    consentLcd: true,
+    consentMarketing: false,
+  });
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const autoHideTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Web Audio Synth for Beeps
+  const playSound = (type: "success" | "warning" | "error") => {
+    if (!soundEnabled || typeof window === "undefined") return;
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      if (type === "success") {
+        osc.frequency.setValueAtTime(880, ctx.currentTime); // High pitch crisp beep
+        gain.gain.setValueAtTime(0.3, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.18);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.18);
+      } else {
+        // Warning / Error double buzzer
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(280, ctx.currentTime);
+        gain.gain.setValueAtTime(0.3, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.25);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.25);
+      }
+    } catch {
+      // Audio context might be restricted before interaction
+    }
+  };
+
+  // Fetch Event Metadata & Stats
+  const refreshStats = async () => {
+    try {
+      const res = await fetch(`/api/lcd/${eventId}/state?token=${eventId}`);
+      if (res.ok) {
+        const data = await res.json();
+        setStats({
+          registered: data.stats.registered,
+          checkedIn: data.stats.checkedIn,
+        });
+      }
+    } catch (e) {
+      // Ignore network errors in polling
+    }
+  };
+
+  useEffect(() => {
+    refreshStats();
+    const interval = setInterval(refreshStats, 8000);
+    return () => clearInterval(interval);
+  }, [eventId]);
+
+  // Load auxiliary data for Walk-in Modal
+  useEffect(() => {
+    async function loadAuxData() {
+      try {
+        const res = await fetch(`/api/events/${eventId}`);
+        if (res.ok) {
+          const data = await res.json();
+          setAgencies(data.agencies || []);
+          setAttendeeTypes(data.attendeeTypes || []);
+          setTimeSlots(data.timeSlots || []);
+          if (data.agencies?.[0]) {
+            setWalkInForm((prev) => ({ ...prev, agencyId: data.agencies[0].id }));
+          }
+          if (data.attendeeTypes?.[0]) {
+            setWalkInForm((prev) => ({ ...prev, attendeeTypeId: data.attendeeTypes[0].id }));
+          }
+        }
+      } catch (e) {
+        // Fallback
+      }
+    }
+    loadAuxData();
+  }, [eventId]);
+
+  // Camera Setup
+  useEffect(() => {
+    let active = true;
+
+    async function startCamera() {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+        });
+        if (active && videoRef.current) {
+          videoRef.current.srcObject = stream;
+          mediaStreamRef.current = stream;
+        }
+      } catch (err) {
+        console.warn("Camera access denied or unavailable:", err);
+      }
+    }
+
+    startCamera();
+
+    return () => {
+      active = false;
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      }
+    };
+  }, []);
+
+  // Torch Toggle
+  const toggleTorch = async () => {
+    if (!mediaStreamRef.current) return;
+    const videoTrack = mediaStreamRef.current.getVideoTracks()[0];
+    if (videoTrack) {
+      try {
+        const capabilities = videoTrack.getCapabilities?.() as any;
+        if (capabilities?.torch) {
+          const nextState = !torchOn;
+          await (videoTrack as any).applyConstraints({
+            advanced: [{ torch: nextState }],
+          });
+          setTorchOn(nextState);
+        } else {
+          alert("Thiết bị này không hỗ trợ bật đèn flash từ trình duyệt.");
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
+  // Perform Checkin Request
+  const handleCheckin = async (payloadOrCode: string) => {
+    if (loading || !payloadOrCode.trim()) return;
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/checkin/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          payload: payloadOrCode.trim(),
+          eventId,
+        }),
+      });
+
+      const data: ScanResult = await res.json();
+      setLastResult(data);
+
+      if (data.result === "SUCCESS") {
+        playSound("success");
+        refreshStats();
+        // Auto hide success panel after 2s (§10.1)
+        if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
+        autoHideTimerRef.current = setTimeout(() => {
+          setLastResult(null);
+        }, 2200);
+      } else if (data.result === "ALREADY_CHECKED_IN") {
+        playSound("warning");
+        if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
+      } else {
+        playSound("error");
+        if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
+      }
+    } catch (err) {
+      setLastResult({
+        result: "INVALID",
+        message: "Lỗi kết nối máy chủ",
+      });
+      playSound("error");
+    } finally {
+      setLoading(false);
+      setManualCodeInput("");
+    }
+  };
+
+  // Manual Lookup Step 1
+  const handleManualSearch = async () => {
+    if (!manualQuery.trim()) return;
+    setManualLookupLoading(true);
+    setManualLookupData(null);
+
+    try {
+      const isPhone = /^[0-9+ ]{8,15}$/.test(manualQuery.trim());
+      const body = isPhone
+        ? { eventId, phone: manualQuery.trim() }
+        : { eventId, ticketCode: manualQuery.trim().toUpperCase() };
+
+      const res = await fetch("/api/checkin/manual", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.found) {
+        setManualLookupData(data.registration);
+        setManualActualGuests(data.registration.plannedGuestCount || 0);
+      } else {
+        alert(data.error?.message || "Không tìm thấy khách mời");
+      }
+    } catch {
+      alert("Lỗi khi tra cứu");
+    } finally {
+      setManualLookupLoading(false);
+    }
+  };
+
+  // Manual Lookup Step 2 (Confirm)
+  const handleConfirmManualCheckin = async () => {
+    if (!manualLookupData) return;
+    setManualLookupLoading(true);
+
+    try {
+      const res = await fetch("/api/checkin/manual", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventId,
+          ticketCode: manualLookupData.ticketCode,
+          confirm: true,
+          actualGuestCount: manualActualGuests,
+        }),
+      });
+
+      const data: ScanResult = await res.json();
+      setLastResult(data);
+      setShowManualModal(false);
+      setManualLookupData(null);
+      setManualQuery("");
+
+      if (data.result === "SUCCESS") {
+        playSound("success");
+        refreshStats();
+        if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
+        autoHideTimerRef.current = setTimeout(() => setLastResult(null), 2200);
+      } else {
+        playSound("warning");
+      }
+    } catch {
+      alert("Lỗi xác nhận check-in");
+    } finally {
+      setManualLookupLoading(false);
+    }
+  };
+
+  // Walk-in Submit
+  const handleWalkInSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!walkInForm.fullName || !walkInForm.phone || !walkInForm.agencyId || !walkInForm.attendeeTypeId) {
+      alert("Vui lòng điền đủ họ tên, SĐT, Sàn và loại khách");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch("/api/checkin/walk-in", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventId,
+          fullName: walkInForm.fullName,
+          phone: walkInForm.phone,
+          email: walkInForm.email || undefined,
+          agencyId: walkInForm.agencyId,
+          attendeeTypeId: walkInForm.attendeeTypeId,
+          timeSlotId: walkInForm.timeSlotId || undefined,
+          plannedGuestCount: walkInForm.plannedGuestCount,
+          actualGuestCount: walkInForm.plannedGuestCount,
+          checkInNow: walkInForm.checkInNow,
+          consents: [
+            { purposeKey: "EVENT_PROCESSING", granted: walkInForm.consentEvent },
+            { purposeKey: "LCD_DISPLAY", granted: walkInForm.consentLcd },
+            { purposeKey: "MARKETING", granted: walkInForm.consentMarketing },
+          ],
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        setShowWalkInModal(false);
+        setWalkInForm((prev) => ({ ...prev, fullName: "", phone: "", email: "", plannedGuestCount: 0 }));
+        refreshStats();
+
+        if (data.checkinResult) {
+          setLastResult(data.checkinResult);
+          playSound("success");
+          if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
+          autoHideTimerRef.current = setTimeout(() => setLastResult(null), 2500);
+        } else {
+          alert(`Đã tạo vé thành công! Mã vé: ${data.ticketCode}`);
+        }
+      } else {
+        alert(data.error?.message || "Đăng ký tại quầy không thành công");
+      }
+    } catch {
+      alert("Lỗi kết nối");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div style={{ minHeight: "100vh", backgroundColor: "#06132D", color: "#F8FAFC", fontFamily: "sans-serif" }}>
+      {/* Top Header */}
+      <header style={{
+        padding: "12px 18px",
+        backgroundColor: "#0A2969",
+        borderBottom: "1px solid rgba(255,255,255,0.1)",
+        display: "flex",
+        flexWrap: "wrap",
+        justifyContent: "space-between",
+        alignItems: "center",
+        gap: "12px"
+      }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+          <div style={{ width: 10, height: 10, borderRadius: "50%", backgroundColor: "#10B981" }} />
+          <h1 style={{ fontSize: "16px", fontWeight: "bold", margin: 0, letterSpacing: "0.5px" }}>
+            LỄ TÂN CHECK-IN
+          </h1>
+        </div>
+
+        {/* Realtime Counter (§10.1) */}
+        <div style={{
+          backgroundColor: "rgba(0, 210, 211, 0.15)",
+          border: "1px solid #00D2D3",
+          borderRadius: "6px",
+          padding: "4px 12px",
+          fontSize: "13px",
+          fontWeight: 600,
+          color: "#00D2D3",
+          display: "flex",
+          gap: "14px"
+        }}>
+          <span>Đã check-in: <strong style={{ color: "#fff", fontSize: "15px" }}>{stats.checkedIn}</strong></span>
+          <span style={{ color: "rgba(255,255,255,0.4)" }}>|</span>
+          <span>Tổng đăng ký: <strong style={{ color: "#fff", fontSize: "15px" }}>{stats.registered}</strong></span>
+        </div>
+
+        {/* Action Controls */}
+        <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+          <button
+            onClick={() => setSoundEnabled(!soundEnabled)}
+            title="Bật/Tắt âm thanh bíp"
+            style={{
+              padding: "6px 10px",
+              backgroundColor: soundEnabled ? "#1E293B" : "#475569",
+              border: "1px solid rgba(255,255,255,0.15)",
+              color: "#fff",
+              borderRadius: "6px",
+              cursor: "pointer",
+              fontSize: "13px"
+            }}
+          >
+            {soundEnabled ? "🔊 Âm thanh" : "🔇 Tắt âm"}
+          </button>
+
+          <button
+            onClick={toggleTorch}
+            title="Bật/Tắt đèn pin"
+            style={{
+              padding: "6px 10px",
+              backgroundColor: torchOn ? "#F59E0B" : "#1E293B",
+              border: "1px solid rgba(255,255,255,0.15)",
+              color: "#fff",
+              borderRadius: "6px",
+              cursor: "pointer",
+              fontSize: "13px"
+            }}
+          >
+            🔦 {torchOn ? "Tắt đèn" : "Đèn pin"}
+          </button>
+
+          <button
+            onClick={() => setShowManualModal(true)}
+            style={{
+              padding: "6px 12px",
+              backgroundColor: "#2563EB",
+              border: "none",
+              color: "#fff",
+              borderRadius: "6px",
+              cursor: "pointer",
+              fontSize: "13px",
+              fontWeight: 500
+            }}
+          >
+            🔍 Tra tay
+          </button>
+
+          <button
+            onClick={() => setShowWalkInModal(true)}
+            style={{
+              padding: "6px 12px",
+              backgroundColor: "#059669",
+              border: "none",
+              color: "#fff",
+              borderRadius: "6px",
+              cursor: "pointer",
+              fontSize: "13px",
+              fontWeight: 500
+            }}
+          >
+            + Đăng ký tại quầy
+          </button>
+
+          <button
+            onClick={() => setShowOfflineModal(true)}
+            style={{
+              padding: "6px 10px",
+              backgroundColor: "#DC2626",
+              border: "none",
+              color: "#fff",
+              borderRadius: "6px",
+              cursor: "pointer",
+              fontSize: "12px",
+              fontWeight: 500
+            }}
+          >
+            Khi mất mạng
+          </button>
+        </div>
+      </header>
+
+      {/* Main Scanner Section */}
+      <main style={{ maxWidth: "720px", margin: "0 auto", padding: "16px", position: "relative" }}>
+        {/* Camera Feed */}
+        <div style={{
+          position: "relative",
+          width: "100%",
+          aspectRatio: "4/3",
+          backgroundColor: "#000",
+          borderRadius: "12px",
+          overflow: "hidden",
+          border: "2px solid rgba(0, 210, 211, 0.4)",
+          boxShadow: "0 8px 24px rgba(0,0,0,0.5)"
+        }}>
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+          />
+
+          {/* QR Viewfinder Target Overlay */}
+          <div style={{
+            position: "absolute",
+            top: "50%",
+            left: "50%",
+            transform: "translate(-50%, -50%)",
+            width: "220px",
+            height: "220px",
+            border: "2px solid #00D2D3",
+            borderRadius: "16px",
+            boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.4)",
+            pointerEvents: "none"
+          }}>
+            {/* Corner Markers */}
+            <div style={{ position: "absolute", top: -2, left: -2, width: 24, height: 24, borderTop: "4px solid #fff", borderLeft: "4px solid #fff", borderRadius: "4px 0 0 0" }} />
+            <div style={{ position: "absolute", top: -2, right: -2, width: 24, height: 24, borderTop: "4px solid #fff", borderRight: "4px solid #fff", borderRadius: "0 4px 0 0" }} />
+            <div style={{ position: "absolute", bottom: -2, left: -2, width: 24, height: 24, borderBottom: "4px solid #fff", borderLeft: "4px solid #fff", borderRadius: "0 0 0 4px" }} />
+            <div style={{ position: "absolute", bottom: -2, right: -2, width: 24, height: 24, borderBottom: "4px solid #fff", borderRight: "4px solid #fff", borderRadius: "0 0 4px 0" }} />
+          </div>
+
+          <div style={{
+            position: "absolute",
+            bottom: "12px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            backgroundColor: "rgba(0,0,0,0.7)",
+            padding: "4px 14px",
+            borderRadius: "20px",
+            fontSize: "12px",
+            color: "#E2E8F0"
+          }}>
+            Hướng camera vào mã QR trên thiệp mời
+          </div>
+        </div>
+
+        {/* Barcode/USB Gun/Manual Input (§10.1) */}
+        <div style={{ marginTop: "14px" }}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleCheckin(manualCodeInput);
+            }}
+            style={{ display: "flex", gap: "8px" }}
+          >
+            <input
+              type="text"
+              placeholder="Hoặc nhập/quét máy đọc mã vé (VD: PCT-8K2F9A)..."
+              value={manualCodeInput}
+              onChange={(e) => setManualCodeInput(e.target.value)}
+              style={{
+                flex: 1,
+                padding: "10px 14px",
+                borderRadius: "8px",
+                border: "1px solid #334155",
+                backgroundColor: "#0F172A",
+                color: "#fff",
+                fontSize: "14px"
+              }}
+            />
+            <button
+              type="submit"
+              disabled={loading || !manualCodeInput.trim()}
+              style={{
+                padding: "10px 20px",
+                backgroundColor: "#00D2D3",
+                color: "#0A2969",
+                border: "none",
+                borderRadius: "8px",
+                fontWeight: "bold",
+                cursor: "pointer",
+                fontSize: "14px"
+              }}
+            >
+              Quét
+            </button>
+          </form>
+        </div>
+
+        {/* 3-State Result Panel (§10.1, §18.9) */}
+        {lastResult && (
+          <div
+            style={{
+              position: "fixed",
+              bottom: "20px",
+              left: "50%",
+              transform: "translateX(-50%)",
+              width: "calc(100% - 32px)",
+              maxWidth: "680px",
+              borderRadius: "14px",
+              padding: "18px 20px",
+              boxShadow: "0 12px 36px rgba(0,0,0,0.7)",
+              zIndex: 99,
+              transition: "all 0.2s ease-in-out",
+              backgroundColor:
+                lastResult.result === "SUCCESS"
+                  ? "#064E3B"
+                  : lastResult.result === "ALREADY_CHECKED_IN"
+                  ? "#78350F"
+                  : "#7F1D1D",
+              border: `2px solid ${
+                lastResult.result === "SUCCESS"
+                  ? "#10B981"
+                  : lastResult.result === "ALREADY_CHECKED_IN"
+                  ? "#F59E0B"
+                  : "#EF4444"
+              }`,
+              color: "#fff"
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                <span style={{ fontSize: "28px" }}>
+                  {lastResult.result === "SUCCESS" ? "✓" : lastResult.result === "ALREADY_CHECKED_IN" ? "⚠️" : "✕"}
+                </span>
+                <div>
+                  <div style={{ fontSize: "20px", fontWeight: 800, letterSpacing: "0.5px" }}>
+                    {lastResult.result === "SUCCESS"
+                      ? "ĐÃ CHECK-IN"
+                      : lastResult.result === "ALREADY_CHECKED_IN"
+                      ? "ĐÃ CHECK-IN RỒI"
+                      : "MÃ KHÔNG HỢP LỆ"}
+                  </div>
+                  <div style={{ fontSize: "13px", opacity: 0.85, marginTop: "2px" }}>
+                    {lastResult.message}
+                  </div>
+                </div>
+              </div>
+
+              {/* Close Button for non-success states */}
+              {lastResult.result !== "SUCCESS" && (
+                <button
+                  onClick={() => setLastResult(null)}
+                  style={{
+                    background: "rgba(255,255,255,0.2)",
+                    border: "none",
+                    color: "#fff",
+                    borderRadius: "50%",
+                    width: 28,
+                    height: 28,
+                    cursor: "pointer",
+                    fontSize: "14px"
+                  }}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+
+            {/* Attendee Details Card */}
+            {lastResult.fullName && (
+              <div style={{
+                marginTop: "14px",
+                paddingTop: "14px",
+                borderTop: "1px solid rgba(255,255,255,0.2)",
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "12px"
+              }}>
+                <div>
+                  <div style={{ fontSize: "19px", fontWeight: "bold" }}>
+                    {lastResult.fullName}
+                  </div>
+                  <div style={{ fontSize: "14px", opacity: 0.9, marginTop: "2px" }}>
+                    {lastResult.agencyName} • {lastResult.phoneMasked}
+                  </div>
+                  {lastResult.firstCheckedInAt && (
+                    <div style={{ fontSize: "12px", color: "#FDE68A", marginTop: "4px" }}>
+                      Check-in lần đầu lúc: {new Date(lastResult.firstCheckedInAt).toLocaleTimeString("vi-VN")}
+                    </div>
+                  )}
+                </div>
+
+                {/* Attendee Type Badge Chip (§25.2) */}
+                {lastResult.attendeeType && (
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+                    <span
+                      style={{
+                        padding: "4px 12px",
+                        borderRadius: "16px",
+                        fontSize: "13px",
+                        fontWeight: "bold",
+                        backgroundColor: lastResult.attendeeType.colorHex,
+                        color: "#fff",
+                        boxShadow: "0 2px 6px rgba(0,0,0,0.3)"
+                      }}
+                    >
+                      {lastResult.attendeeType.name}
+                    </span>
+                    {lastResult.attendeeType.receptionNote && (
+                      <span style={{ fontSize: "12px", color: "#67E8F9", marginTop: "4px" }}>
+                        📌 {lastResult.attendeeType.receptionNote}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Manual Lookup Modal (§10.1, API #7) */}
+      {showManualModal && (
+        <div style={{
+          position: "fixed",
+          inset: 0,
+          backgroundColor: "rgba(0,0,0,0.8)",
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          zIndex: 100,
+          padding: "16px"
+        }}>
+          <div style={{
+            backgroundColor: "#0F172A",
+            border: "1px solid #334155",
+            borderRadius: "14px",
+            width: "100%",
+            maxWidth: "500px",
+            padding: "20px",
+            color: "#fff"
+          }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
+              <h2 style={{ fontSize: "18px", fontWeight: "bold", margin: 0 }}>
+                Tra cứu tay 2 bước (§10.1)
+              </h2>
+              <button
+                onClick={() => setShowManualModal(false)}
+                style={{ background: "none", border: "none", color: "#94A3B8", fontSize: "18px", cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Step 1: Search Form */}
+            <div style={{ marginBottom: "16px" }}>
+              <label style={{ display: "block", fontSize: "13px", marginBottom: "6px", color: "#94A3B8" }}>
+                Nhập mã vé hoặc số điện thoại khách:
+              </label>
+              <div style={{ display: "flex", gap: "8px" }}>
+                <input
+                  type="text"
+                  placeholder="VD: PCT-8K2F9A hoặc 0907123456"
+                  value={manualQuery}
+                  onChange={(e) => setManualQuery(e.target.value)}
+                  style={{
+                    flex: 1,
+                    padding: "9px 12px",
+                    borderRadius: "6px",
+                    border: "1px solid #334155",
+                    backgroundColor: "#1E293B",
+                    color: "#fff",
+                    fontSize: "14px"
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleManualSearch}
+                  disabled={manualLookupLoading || !manualQuery.trim()}
+                  style={{
+                    padding: "9px 16px",
+                    backgroundColor: "#2563EB",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: "6px",
+                    fontWeight: 600,
+                    cursor: "pointer"
+                  }}
+                >
+                  {manualLookupLoading ? "Đang tìm..." : "Tìm"}
+                </button>
+              </div>
+            </div>
+
+            {/* Step 2: Confirmation Card */}
+            {manualLookupData && (
+              <div style={{
+                backgroundColor: "#1E293B",
+                border: "1px solid #334155",
+                borderRadius: "8px",
+                padding: "14px",
+                marginTop: "12px"
+              }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                  <div>
+                    <div style={{ fontSize: "17px", fontWeight: "bold" }}>{manualLookupData.fullName}</div>
+                    <div style={{ fontSize: "13px", color: "#94A3B8", marginTop: "2px" }}>
+                      SĐT: {manualLookupData.phoneMasked} • Sàn: {manualLookupData.agencyName}
+                    </div>
+                    <div style={{ fontSize: "12px", color: "#00D2D3", marginTop: "4px" }}>
+                      Mã vé: {manualLookupData.ticketCode}
+                    </div>
+                  </div>
+                  <span style={{
+                    padding: "2px 8px",
+                    borderRadius: "12px",
+                    fontSize: "11px",
+                    fontWeight: "bold",
+                    backgroundColor: manualLookupData.attendeeType.colorHex,
+                    color: "#fff"
+                  }}>
+                    {manualLookupData.attendeeType.name}
+                  </span>
+                </div>
+
+                {manualLookupData.checkedInAt ? (
+                  <div style={{ marginTop: "12px", padding: "8px", backgroundColor: "#78350F", borderRadius: "6px", fontSize: "12px" }}>
+                    ⚠️ Khách đã check-in lúc: {new Date(manualLookupData.checkedInAt).toLocaleString("vi-VN")}
+                  </div>
+                ) : (
+                  <div style={{ marginTop: "14px" }}>
+                    {/* Actual guest count adjuster */}
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
+                      <span style={{ fontSize: "13px", color: "#CBD5E1" }}>Số người đi cùng thực vào:</span>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <button
+                          type="button"
+                          onClick={() => setManualActualGuests(Math.max(0, manualActualGuests - 1))}
+                          style={{ width: 28, height: 28, borderRadius: "4px", border: "1px solid #475569", background: "#334155", color: "#fff" }}
+                        >
+                          -
+                        </button>
+                        <span style={{ fontWeight: "bold", minWidth: "20px", textAlign: "center" }}>{manualActualGuests}</span>
+                        <button
+                          type="button"
+                          onClick={() => setManualActualGuests(manualActualGuests + 1)}
+                          style={{ width: 28, height: 28, borderRadius: "4px", border: "1px solid #475569", background: "#334155", color: "#fff" }}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleConfirmManualCheckin}
+                      disabled={manualLookupLoading}
+                      style={{
+                        width: "100%",
+                        padding: "10px",
+                        backgroundColor: "#10B981",
+                        color: "#fff",
+                        border: "none",
+                        borderRadius: "6px",
+                        fontWeight: "bold",
+                        cursor: "pointer",
+                        fontSize: "14px"
+                      }}
+                    >
+                      {manualLookupLoading ? "Đang xử lý..." : "✓ Xác nhận Check-in"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Walk-in Registration Modal (§25.6, API #29) */}
+      {showWalkInModal && (
+        <div style={{
+          position: "fixed",
+          inset: 0,
+          backgroundColor: "rgba(0,0,0,0.8)",
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          zIndex: 100,
+          padding: "16px"
+        }}>
+          <div style={{
+            backgroundColor: "#0F172A",
+            border: "1px solid #334155",
+            borderRadius: "14px",
+            width: "100%",
+            maxWidth: "520px",
+            maxHeight: "90vh",
+            overflowY: "auto",
+            padding: "20px",
+            color: "#fff"
+          }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
+              <h2 style={{ fontSize: "18px", fontWeight: "bold", margin: 0, color: "#10B981" }}>
+                Đăng ký tại quầy (§25.6)
+              </h2>
+              <button
+                onClick={() => setShowWalkInModal(false)}
+                style={{ background: "none", border: "none", color: "#94A3B8", fontSize: "18px", cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleWalkInSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "#94A3B8" }}>
+                  Họ và tên *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={walkInForm.fullName}
+                  onChange={(e) => setWalkInForm({ ...walkInForm, fullName: e.target.value })}
+                  style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: "1px solid #334155", background: "#1E293B", color: "#fff" }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "#94A3B8" }}>
+                  Số điện thoại *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={walkInForm.phone}
+                  onChange={(e) => setWalkInForm({ ...walkInForm, phone: e.target.value })}
+                  style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: "1px solid #334155", background: "#1E293B", color: "#fff" }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "#94A3B8" }}>
+                  Email (tuỳ chọn tại quầy)
+                </label>
+                <input
+                  type="email"
+                  value={walkInForm.email}
+                  onChange={(e) => setWalkInForm({ ...walkInForm, email: e.target.value })}
+                  style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: "1px solid #334155", background: "#1E293B", color: "#fff" }}
+                />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "#94A3B8" }}>
+                    Sàn / Đại lý *
+                  </label>
+                  <select
+                    value={walkInForm.agencyId}
+                    onChange={(e) => setWalkInForm({ ...walkInForm, agencyId: e.target.value })}
+                    style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: "1px solid #334155", background: "#1E293B", color: "#fff" }}
+                  >
+                    {agencies.map((a) => (
+                      <option key={a.id} value={a.id}>{a.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "#94A3B8" }}>
+                    Loại người tham dự *
+                  </label>
+                  <select
+                    value={walkInForm.attendeeTypeId}
+                    onChange={(e) => setWalkInForm({ ...walkInForm, attendeeTypeId: e.target.value })}
+                    style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: "1px solid #334155", background: "#1E293B", color: "#fff" }}
+                  >
+                    {attendeeTypes.map((t) => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Checkin Now Switch */}
+              <div style={{
+                marginTop: "4px",
+                padding: "10px",
+                backgroundColor: "#1E293B",
+                borderRadius: "6px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between"
+              }}>
+                <span style={{ fontSize: "13px", fontWeight: "bold" }}>Check-in ngay lúc tạo</span>
+                <input
+                  type="checkbox"
+                  checked={walkInForm.checkInNow}
+                  onChange={(e) => setWalkInForm({ ...walkInForm, checkInNow: e.target.checked })}
+                  style={{ width: 18, height: 18 }}
+                />
+              </div>
+
+              {/* Consents (§25.9) */}
+              <div style={{ fontSize: "12px", color: "#94A3B8", marginTop: "4px" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
+                  <input
+                    type="checkbox"
+                    checked={walkInForm.consentEvent}
+                    onChange={(e) => setWalkInForm({ ...walkInForm, consentEvent: e.target.checked })}
+                  />
+                  <span>Đồng ý xử lý dữ liệu sự kiện (Bắt buộc)</span>
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <input
+                    type="checkbox"
+                    checked={walkInForm.consentLcd}
+                    onChange={(e) => setWalkInForm({ ...walkInForm, consentLcd: e.target.checked })}
+                  />
+                  <span>Đồng ý hiện tên và ảnh trên màn hình chào LCD</span>
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                style={{
+                  marginTop: "10px",
+                  padding: "10px",
+                  backgroundColor: "#059669",
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "6px",
+                  fontWeight: "bold",
+                  cursor: "pointer",
+                  fontSize: "14px"
+                }}
+              >
+                {loading ? "Đang xử lý..." : "Lưu & Tạo vé"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Offline Instructions Modal (§25.10) */}
+      {showOfflineModal && (
+        <div style={{
+          position: "fixed",
+          inset: 0,
+          backgroundColor: "rgba(0,0,0,0.85)",
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          zIndex: 100,
+          padding: "16px"
+        }}>
+          <div style={{
+            backgroundColor: "#0F172A",
+            border: "1px solid #DC2626",
+            borderRadius: "14px",
+            width: "100%",
+            maxWidth: "520px",
+            padding: "20px",
+            color: "#fff"
+          }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+              <h2 style={{ fontSize: "18px", fontWeight: "bold", margin: 0, color: "#EF4444" }}>
+                Quy trình dự phòng mất mạng (§25.10)
+              </h2>
+              <button
+                onClick={() => setShowOfflineModal(false)}
+                style={{ background: "none", border: "none", color: "#94A3B8", fontSize: "18px", cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <ol style={{ fontSize: "13px", lineHeight: "1.6", color: "#E2E8F0", paddingLeft: "20px" }}>
+              <li><strong>In danh sách giấy:</strong> Sử dụng bản in theo Sàn để lễ tân dùng bút đánh dấu đối chiếu trực tiếp.</li>
+              <li><strong>Bật phát 4G:</strong> Chuyển thiết bị sang điểm phát sóng 4G/5G dự phòng nếu mạng Wifi phòng bị mất.</li>
+              <li><strong>Danh sách chỉ-đọc:</strong> Tải sẵn dữ liệu danh sách về máy để tra cứu cục bộ khi không có mạng.</li>
+              <li><strong>Đối soát sau sự kiện:</strong> Khi có mạng trở lại, nhập bổ sung các trường hợp đánh dấu giấy vào hệ thống.</li>
+            </ol>
+
+            <div style={{ marginTop: "18px", display: "flex", gap: "10px" }}>
+              <a
+                href={`/api/admin/events/${eventId}/fallback-list?format=print`}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  flex: 1,
+                  textAlign: "center",
+                  padding: "10px",
+                  backgroundColor: "#0A2969",
+                  color: "#fff",
+                  borderRadius: "6px",
+                  textDecoration: "none",
+                  fontWeight: "bold",
+                  fontSize: "13px"
+                }}
+              >
+                🖨️ Mở bản in dự phòng (HTML)
+              </a>
+
+              <a
+                href={`/api/admin/events/${eventId}/fallback-list?format=json`}
+                download={`danh-sach-du-phong-${eventId}.json`}
+                style={{
+                  flex: 1,
+                  textAlign: "center",
+                  padding: "10px",
+                  backgroundColor: "#334155",
+                  color: "#fff",
+                  borderRadius: "6px",
+                  textDecoration: "none",
+                  fontWeight: "bold",
+                  fontSize: "13px"
+                }}
+              >
+                📥 Tải JSON Offline
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
