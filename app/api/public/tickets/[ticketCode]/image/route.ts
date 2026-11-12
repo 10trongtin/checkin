@@ -1,0 +1,103 @@
+import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import * as schema from "@/db/schema";
+import { renderInvitationCard, getInvitationFilename } from "@/lib/ticket/render";
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ ticketCode: string }> }
+) {
+  try {
+    const { ticketCode } = await context.params;
+    if (!ticketCode) {
+      return new NextResponse("Mã vé là bắt buộc", { status: 400 });
+    }
+
+    const regList = await db
+      .select()
+      .from(schema.registrations)
+      .where(eq(schema.registrations.ticketCode, ticketCode.trim().toUpperCase()))
+      .limit(1);
+
+    if (regList.length === 0 || !regList[0].ticketCode || !regList[0].ticketSignature) {
+      return new NextResponse("Vé không tồn tại hoặc chưa được duyệt", { status: 404 });
+    }
+
+    const reg = regList[0];
+
+    const event = (
+      await db
+        .select()
+        .from(schema.events)
+        .where(eq(schema.events.id, reg.eventId))
+        .limit(1)
+    )[0];
+
+    const agency = (
+      await db
+        .select()
+        .from(schema.agencies)
+        .where(eq(schema.agencies.id, reg.agencyId))
+        .limit(1)
+    )[0];
+
+    const attendeeType = (
+      await db
+        .select()
+        .from(schema.attendeeTypes)
+        .where(eq(schema.attendeeTypes.id, reg.attendeeTypeId))
+        .limit(1)
+    )[0];
+
+    let timeSlotLabel: string | undefined;
+    if (reg.timeSlotId) {
+      const slot = (
+        await db
+          .select()
+          .from(schema.eventTimeSlots)
+          .where(eq(schema.eventTimeSlots.id, reg.timeSlotId))
+          .limit(1)
+      )[0];
+      if (slot) timeSlotLabel = slot.label;
+    }
+
+    const ticketCodeVal = reg.ticketCode;
+    const ticketSigVal = reg.ticketSignature;
+    if (!ticketCodeVal || !ticketSigVal) {
+      return new NextResponse("Vé chưa có mã hoặc chữ ký", { status: 400 });
+    }
+
+    const isDownload = request.nextUrl.searchParams.get("download") === "true";
+    const filename = getInvitationFilename(ticketCodeVal);
+
+    const pngBuffer = await renderInvitationCard({
+      ticketCode: ticketCodeVal,
+      signature: ticketSigVal,
+      eventName: event?.name || "Picity Event",
+      startsAt: event?.startsAt || new Date().toISOString(),
+      location: event?.location || "Trung tâm hội nghị",
+      fullName: reg.fullName,
+      attendeeTypeName: attendeeType?.name,
+      agencyName: agency?.name,
+      timeSlotLabel,
+      avatarUrl: reg.avatarUrl,
+      brandOverride: (event?.brandOverride as any) || undefined,
+    });
+
+    const disposition = isDownload
+      ? `attachment; filename="${filename}"`
+      : `inline; filename="${filename}"`;
+
+    return new NextResponse(new Uint8Array(pngBuffer), {
+      status: 200,
+      headers: {
+        "Content-Type": "image/png",
+        "Content-Disposition": disposition,
+        "Cache-Control": "public, max-age=86400, stale-while-revalidate=3600",
+      },
+    });
+  } catch (error: any) {
+    return new NextResponse(error.message || "Lỗi tạo hình ảnh vé", { status: 500 });
+  }
+}
