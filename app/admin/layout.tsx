@@ -48,6 +48,18 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 Sự kiện
               </Link>
               <Link
+                href="/admin/users"
+                className="px-3.5 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+              >
+                Người dùng
+              </Link>
+              <Link
+                href="/admin/audit-logs"
+                className="px-3.5 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+              >
+                Nhật ký hoạt động
+              </Link>
+              <Link
                 href="/admin/settings/email"
                 className="px-3.5 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
               >

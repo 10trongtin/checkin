@@ -3,6 +3,8 @@ import * as schema from "@/db/schema";
 import { eq, and, sql, desc, or, ilike } from "drizzle-orm";
 import { EVENT_PRESETS, DEFAULT_ATTENDEE_TYPES } from "@/lib/presets";
 import { resolveBranding } from "@/lib/registration/service";
+import { checkOpenEventsLimit } from "@/lib/saas/limits";
+import { logAudit } from "@/lib/audit/log";
 import * as XLSX from "xlsx";
 
 export interface CreateEventInput {
@@ -10,6 +12,7 @@ export interface CreateEventInput {
   slug?: string;
   description?: string;
   presetKey?: "LE_MO_BAN" | "THAM_QUAN_NHA_MAU" | "SU_KIEN_MO";
+  status?: "DRAFT" | "OPEN" | "CLOSED" | "ARCHIVED";
   startsAt: string;
   endsAt: string;
   registrationDeadline?: string;
@@ -290,9 +293,24 @@ export async function createAdminEvent(
     qrPosition: "bottom-center",
   };
 
+  const initialStatus = input.status || "DRAFT";
+
+  // Check open events limit if status is OPEN (§17.9)
+  if (initialStatus === "OPEN") {
+    const limitCheck = await checkOpenEventsLimit(tenantId);
+    if (!limitCheck.allowed) {
+      const error: any = new Error(
+        `Đã đạt hạn mức tối đa (${limitCheck.max} sự kiện đang mở) của gói dịch vụ.`
+      );
+      error.statusCode = 422;
+      error.code = "PLAN_EVENT_LIMIT";
+      throw error;
+    }
+  }
+
   // Transaction to create event + default attendee types + agencies
-  return await db.transaction(async (tx) => {
-    const [createdEvent] = await tx
+  const createdEvent = await db.transaction(async (tx) => {
+    const [eventRow] = await tx
       .insert(schema.events)
       .values({
         tenantId,
@@ -308,7 +326,7 @@ export async function createAdminEvent(
         capacity: input.capacity ?? null,
         ticketPrefix,
         coverImageUrl: input.coverImageUrl ?? null,
-        status: "DRAFT",
+        status: initialStatus,
         registrationMode: input.registrationMode ?? preset.registrationMode,
         slotsEnabled: input.slotsEnabled ?? preset.slotsEnabled,
         companionsEnabled: input.companionsEnabled ?? preset.companionsEnabled,
@@ -336,7 +354,7 @@ export async function createAdminEvent(
     for (const at of DEFAULT_ATTENDEE_TYPES) {
       await tx.insert(schema.attendeeTypes).values({
         tenantId,
-        eventId: createdEvent.id,
+        eventId: eventRow.id,
         code: at.code,
         name: at.name,
         colorHex: at.colorHex,
@@ -357,14 +375,47 @@ export async function createAdminEvent(
     for (const agName of agencyNames) {
       await tx.insert(schema.agencies).values({
         tenantId,
-        eventId: createdEvent.id,
+        eventId: eventRow.id,
         name: agName,
         isActive: true,
       });
     }
 
-    return createdEvent;
+    // 3. If created by an EVENT_MANAGER, automatically assign them to this event (§11)
+    const [creator] = await tx
+      .select({ role: schema.users.role })
+      .from(schema.users)
+      .where(eq(schema.users.id, userId))
+      .limit(1);
+
+    if (creator && creator.role === "EVENT_MANAGER") {
+      await tx.insert(schema.eventAssignments).values({
+        tenantId,
+        eventId: eventRow.id,
+        userId,
+        assignmentRole: "EVENT_MANAGER",
+      });
+    }
+
+    return eventRow;
   });
+
+  // Record audit log (§9.1, §12.4)
+  await logAudit({
+    tenantId,
+    actorUserId: userId,
+    action: "event.create",
+    entityType: "event",
+    entityId: createdEvent.id,
+    detail: {
+      name: createdEvent.name,
+      slug: createdEvent.slug,
+      presetKey: createdEvent.presetKey,
+      status: createdEvent.status,
+    },
+  });
+
+  return createdEvent;
 }
 
 /**
@@ -418,7 +469,7 @@ export async function cloneAdminEvent(
 
   const ticketPrefix = input.ticketPrefix || src.ticketPrefix;
 
-  return await db.transaction(async (tx) => {
+  const cloned = await db.transaction(async (tx) => {
     // 1. Create cloned event
     const [clonedEvent] = await tx
       .insert(schema.events)
@@ -527,6 +578,23 @@ export async function cloneAdminEvent(
 
     return clonedEvent;
   });
+
+  // Record audit log (§9.1, §12.4)
+  await logAudit({
+    tenantId,
+    actorUserId: userId,
+    action: "event.clone",
+    entityType: "event",
+    entityId: cloned.id,
+    detail: {
+      sourceEventId,
+      sourceSlug: src.slug,
+      clonedSlug: cloned.slug,
+      clonedName: cloned.name,
+    },
+  });
+
+  return cloned;
 }
 
 /**
@@ -595,7 +663,17 @@ export async function updateAdminEvent(
   }
 
   // Check when moving from DRAFT to OPEN (§10.3)
-  if (input.status === "OPEN" && existing.status === "DRAFT") {
+  if (input.status === "OPEN" && existing.status !== "OPEN") {
+    // Check open events limit (§17.9)
+    const limitCheck = await checkOpenEventsLimit(tenantId, eventId);
+    if (!limitCheck.allowed) {
+      const error: any = new Error(
+        `Đã đạt hạn mức tối đa (${limitCheck.max} sự kiện đang mở) của gói dịch vụ.`
+      );
+      error.statusCode = 422;
+      error.code = "PLAN_EVENT_LIMIT";
+      throw error;
+    }
     // Check at least 1 active agency
     const activeAgencies = await db
       .select({ count: sql<number>`count(*)` })
@@ -694,6 +772,20 @@ export async function updateAdminEvent(
     .set(updateData)
     .where(and(eq(schema.events.id, eventId), eq(schema.events.tenantId, tenantId)))
     .returning();
+
+  // Record audit log (§9.1, §12.4)
+  await logAudit({
+    tenantId,
+    actorUserId: userId,
+    action: "event.update",
+    entityType: "event",
+    entityId: eventId,
+    detail: {
+      status: input.status,
+      changedFields: Object.keys(input),
+      previousStatus: existing.status,
+    },
+  });
 
   return updatedEvent;
 }

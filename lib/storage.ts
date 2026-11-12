@@ -180,3 +180,23 @@ export async function uploadInvitationCard(
   return `/api/public/tickets/${ticketCode}/image`;
 }
 
+/**
+ * Deletes a file from Supabase Storage bucket (§12.4).
+ */
+export async function deleteFileFromStorage(
+  bucket: "avatars" | "invitations",
+  filePath: string
+): Promise<boolean> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase || !filePath) return false;
+
+  try {
+    const { error } = await supabase.storage.from(bucket).remove([filePath]);
+    return !error;
+  } catch (err) {
+    console.warn(`[STORAGE_DELETE_ERROR] Failed to delete ${filePath} from ${bucket}:`, err);
+    return false;
+  }
+}
+
+

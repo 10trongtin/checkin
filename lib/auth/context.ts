@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 
 export type UserRole = "SUPER_ADMIN" | "ADMIN" | "EVENT_MANAGER" | "RECEPTIONIST" | "VIEWER";
 
@@ -97,6 +97,64 @@ export function requireRole(ctx: AdminContext, allowedRoles: UserRole[]): void {
   if (ctx.role === "SUPER_ADMIN") return; // Super admin has global system permissions
   if (!allowedRoles.includes(ctx.role)) {
     const error: any = new Error("Tài khoản không có quyền thực hiện thao tác này");
+    error.statusCode = 403;
+    error.code = "FORBIDDEN";
+    throw error;
+  }
+}
+
+/**
+ * Checks whether user has permission to access/manage a specific event (§11).
+ * Super Admin & Admin have tenant-wide access.
+ * Event Manager (BTC), Receptionist, and Viewer must be explicitly assigned via `event_assignments`.
+ */
+export async function canAccessEvent(
+  ctx: AdminContext,
+  eventId: string,
+  allowedRoles?: UserRole[]
+): Promise<boolean> {
+  if (ctx.role === "SUPER_ADMIN") return true;
+  if (ctx.role === "ADMIN") return true;
+
+  if (allowedRoles && !allowedRoles.includes(ctx.role)) {
+    return false;
+  }
+
+  // Check event assignment table
+  const assignments = await db
+    .select({ id: schema.eventAssignments.id, role: schema.eventAssignments.assignmentRole })
+    .from(schema.eventAssignments)
+    .where(
+      and(
+        eq(schema.eventAssignments.tenantId, ctx.tenantId),
+        eq(schema.eventAssignments.eventId, eventId),
+        eq(schema.eventAssignments.userId, ctx.userId)
+      )
+    )
+    .limit(1);
+
+  if (assignments.length === 0) {
+    return false;
+  }
+
+  if (allowedRoles && !allowedRoles.includes(assignments[0].role as UserRole)) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Asserts event access permission, otherwise throws 403.
+ */
+export async function requireEventAccess(
+  ctx: AdminContext,
+  eventId: string,
+  allowedRoles?: UserRole[]
+): Promise<void> {
+  const allowed = await canAccessEvent(ctx, eventId, allowedRoles);
+  if (!allowed) {
+    const error: any = new Error("Tài khoản không được phân công quản trị sự kiện này.");
     error.statusCode = 403;
     error.code = "FORBIDDEN";
     throw error;

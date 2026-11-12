@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminContext, requireRole } from "@/lib/auth/context";
+import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
 import { getAdminEvent, updateAdminEvent } from "@/lib/admin/events";
 
 /**
@@ -13,6 +13,7 @@ export async function GET(
     const { id } = await context.params;
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
 
     const data = await getAdminEvent(ctx.tenantId, id);
     if (!data) {
@@ -44,6 +45,7 @@ export async function PATCH(
     const { id } = await context.params;
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER"]);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER"]);
 
     const body = await request.json();
     const updated = await updateAdminEvent(ctx.tenantId, ctx.userId, id, body);

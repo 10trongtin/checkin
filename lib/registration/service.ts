@@ -3,6 +3,7 @@ import { db, withTenantContext } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { generateTicketCode } from "@/lib/ticket/code";
 import { signTicket } from "@/lib/ticket/crypto";
+import { getEffectiveEventCapacity } from "@/lib/saas/limits";
 import {
   RegistrationInput,
   PublicEventData,
@@ -589,7 +590,9 @@ export async function registerAttendee(
     const partySize = 1 + plannedGuestCount;
 
     // Tier 1: Overall Event Capacity (counts persons: 1 + plannedGuestCount)
-    if (event.capacity !== null && event.capacity !== undefined) {
+    // §17.9: Respects effective capacity = min(event.capacity, planLimit)
+    const effectiveCap = await getEffectiveEventCapacity(event.tenantId, event.capacity);
+    if (effectiveCap !== null && effectiveCap !== undefined) {
       const eventPeopleQuery = await tx
         .select({
           totalPeople: sql<number>`COALESCE(SUM(1 + ${schema.registrations.plannedGuestCount}), 0)::int`,
@@ -603,7 +606,7 @@ export async function registerAttendee(
         );
 
       const currentEventPeople = eventPeopleQuery[0]?.totalPeople || 0;
-      if (currentEventPeople + partySize > event.capacity) {
+      if (currentEventPeople + partySize > effectiveCap) {
         return {
           success: false,
           statusCode: 409,

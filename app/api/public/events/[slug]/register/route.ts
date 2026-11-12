@@ -2,12 +2,28 @@ import { NextRequest, NextResponse } from "next/server";
 import { registerAttendee } from "@/lib/registration/service";
 import { RegistrationInput } from "@/lib/registration/types";
 import { uploadAvatarImage } from "@/lib/storage";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ) {
   try {
+    // 1. Rate Limit: 10 requests / min / IP (§12.2)
+    const ip = getClientIp(request);
+    const rateCheck = checkRateLimit(`register:${ip}`, 10, 60);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: "Quá nhiều yêu cầu đăng ký từ địa chỉ mạng của bạn. Vui lòng thử lại sau 1 phút.",
+          },
+        },
+        { status: 429 }
+      );
+    }
+
     const { slug } = await context.params;
     if (!slug) {
       return NextResponse.json(

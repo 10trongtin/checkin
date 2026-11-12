@@ -2,12 +2,23 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ ticketCode: string }> }
 ) {
   try {
+    // 1. Rate Limit: 60 req / min / IP (§12.2)
+    const ip = getClientIp(request);
+    const rateCheck = checkRateLimit(`ticket:${ip}`, 60, 60);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { error: { code: "RATE_LIMITED", message: "Quá nhiều yêu cầu. Vui lòng thử lại sau giây lát." } },
+        { status: 429 }
+      );
+    }
+
     const { ticketCode } = await context.params;
     if (!ticketCode) {
       return NextResponse.json(
