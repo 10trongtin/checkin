@@ -1,0 +1,58 @@
+# DECISIONS-LOG.md — Nhật ký quyết định & mặc định áp dụng (SPEC FINAL)
+
+Mọi điểm dùng giá trị mặc định khoá cứng ở mục **F.3 / §16 / §27** hoặc cần ghi nhận trạng thái đầu vào ở **Task T0** đều được ghi tại đây. Đổi quyết định là đổi cấu hình / biến môi trường / seed, không sửa nhánh logic trái spec.
+
+---
+
+## 1. Các quyết định chốt tại Task T0 (F.3, F.4, §14 bước 0, §27)
+
+| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
+|---|---|---|
+| Domain chính & SaaS root domain | Đọc từ `APP_BASE_URL`; SaaS root mặc định `checkin.picity.vn` qua `SAAS_ROOT_DOMAIN` | F.3, §13, §16 #1 & #8 |
+| Lộ trình SaaS | Ship single-tenant trước (`SAAS_ENABLED=false`); DB có `tenants`, `event_domains`, cột `tenantId` và RLS ngay từ migration đầu tiên | F.3, §9.1, §17.3 |
+| Vùng chạy Vercel Function (Vercel region) | Chọn `sin1` (Singapore) để đặt gần Supabase Postgres region Singapore (`ap-southeast-1`), giảm độ trễ cho check-in (< 1s) và LCD (≤ 2s) | F.3, F.4 (T0), §5 |
+| Hàng đợi việc nặng (Queue) | Chốt dùng bảng `jobs` trong Supabase Postgres + Vercel Cron (`CRON_SECRET`); **không** dùng Inngest ở Phase 1 | F.3, F.4 (T0), §5, §13 |
+| Provider quản lý domain & SSL (SaaS Nấc 2) | `DOMAIN_PROVIDER=VERCEL` (Vercel Domains API) | F.3, §5, §13, §16 #9 |
+| Giới hạn custom domain của gói Vercel | Chưa bật SaaS Nấc 2 ở Phase 1 khởi đầu (`SAAS_ENABLED=false`); khi bật Nấc 2 (T10) phải đối chiếu hạn mức domain trên gói Vercel thực tế của đội vận hành trước khi thêm domain khách | F.2 (4), F.4 (T0), §5 |
+| Bộ Agent Skills tối thiểu (§27.2) | Cài đúng 2 skill bắt buộc vào `.agents/skills/` trong repo và commit vào Git: (1) `frontend-design` (từ `anthropics/skills`, hướng thẩm mỹ chính duy nhất cho T3/T6); (2) `web-design-guidelines` (từ `vercel-labs/agent-skills`, chỉ dùng rà soát giao diện ở T8) | F.3, F.4 (T0), §27.2, §27.3 |
+| Playwright MCP (§27.2) | Khai đúng bản chất là **MCP server** (gói `@playwright/mcp`), **không phải skill**; chỉ dùng để mở trình duyệt thật kiểm tra ở T5 và T8 | F.3, §15, §27.2, §27.3 |
+| Skill `shadcn` (§27.4) | **Không dùng** skill `shadcn` và không khoá bắt buộc shadcn/ui ở T0; giữ giao diện đơn giản theo §18 và chủ động kiểm soát markup/CSS theo branding đã phân giải (§19.3) | F.3, F.4 (T0), §27.4 |
+| Skill thẩm mỹ tuỳ chọn thêm (§27.4) | **Không thêm** bất kỳ skill tuỳ chọn nào (`impeccable`, `taste-skill`, `ui-ux-pro-max-skill` đều không cài); chỉ dùng duy nhất `frontend-design` làm hướng thẩm mỹ để tránh xung đột hướng dẫn | F.3, F.4 (T0), §27.4 |
+| Ưu tiên Spec so với Skill (§27.5) | Đã đọc kiểm tra `.agents/skills/frontend-design/SKILL.md` và `.agents/skills/web-design-guidelines/SKILL.md` ngay sau khi cài (§27.3 bước 3). Ghi nhận các hướng dẫn trong `frontend-design/SKILL.md` bị **bỏ qua** vì trái SPEC FINAL: (a) tự chọn bảng màu/font khác biệt hoặc "take aesthetic risk" (dòng 9, 21) → bị ghi đè bởi branding đã phân giải §19.3 (mặc định navy `#0A2969`, electric blue, cyan, font hệ thống / Be Vietnam Pro, fallback sans-serif); (b) tự đề xuất chủ đề và dừng hỏi lại khách hàng (dòng 13) → bị ghi đè bởi F.2 (không dừng hỏi lại); (c) tránh bố cục "big number with a small label" hoặc thêm animation/live demo ở hero (dòng 17, 32) → bị ghi đè bởi §18.10 (Dashboard bắt buộc hiện 3 số lớn đầu màn hình + 1 nút "Xuất Excel"), §19.4.2 (thứ tự 6 section cố định của Landing) và §18 / §27.5 (không thêm trang trí làm form, Wizard, màn lễ tân khó dùng); (d) nhãn nút bấm giữ nguyên theo đúng quy định tiếng Việt ở §6.2, §8.1, §10.3, §18.2, §18.8, §18.10 | F.2, F.5, §27.3, §27.5 |
+
+---
+
+## 2. Toàn bộ mặc định F.3 đang áp dụng
+
+1. **ESP / fromEmail:** Hỗ trợ cấu hình động `SMTP`, `RESEND`, `SENDGRID`, `SES` qua Admin (§10.5) với 3 ô tách biệt `fromName`, `fromEmail`, `replyTo`; không hard-code nhà cung cấp hay địa chỉ gửi.
+2. **Hai mức gửi Email (§10.5):** Mặc định Mức 1 (gửi từ địa chỉ mặc định của hệ thống); chỉ chuyển sang Mức 2 (tên miền riêng) khi SPF, DKIM và DMARC đều đạt và DMARC khớp tên miền gửi; ghi domain thực tế vào `email_logs.fromDomain`.
+3. **Tên miền gửi mới (§10.5):** Bắt buộc DMARC đạt trước khi gửi lớn; đợt đầu chỉ gửi nhóm thử nhỏ, sau đó gửi tăng dần theo lô qua hàng đợi `jobs`.
+4. **Sự kiện & Sàn đầu tiên:** Không hard-code vào code hay migration; nạp qua seed cấu hình mẫu ở Dev và qua Wizard / cấu hình ngoài repo khi vận hành thật.
+5. **Loại sự kiện (Preset §25.1):** Đúng 3 bộ cấu hình mặc định `LE_MO_BAN`, `THAM_QUAN_NHA_MAU`, `SU_KIEN_MO`; chỉ chép cấu hình lúc tạo sự kiện, code nghiệp vụ tuyệt đối không rẽ nhánh theo `presetKey`.
+6. **Loại người tham dự (§25.2):** Mặc định 5 loại `SALE`, `KHACH`, `VIP`, `NHAN_SU`, `DOI_TAC`; `VIP` và `NHAN_SU` không cho người đăng ký tự chọn trên form công khai.
+7. **Cách đăng ký (§25.4):** Một trường duy nhất `registrationMode` (`OPEN` / `APPROVAL` / `INVITE_ONLY`); vé và QR chỉ sinh khi đăng ký chuyển sang `REGISTERED`.
+8. **Khung giờ (§25.3):** `slotsEnabled` theo cấu hình sự kiện; bật thì mỗi đăng ký gắn đúng 1 `timeSlotId` và kiểm tra sức chứa khung giờ.
+9. **Sức chứa 4 lớp nguyên tử (§25.5):** Toàn sự kiện và khung giờ tính theo số người (`1 + plannedGuestCount`); hạn mức Sàn (`agencies.quota`) và hạn mức loại khách (`attendee_types.quota`) tính theo số đăng ký; kiểm tra nguyên tử trong transaction ở server.
+10. **Người đi cùng & đăng ký tại quầy (§25.6):** Khai `plannedGuestCount` (0–10) khi đăng ký; lễ tân nhập `actualGuestCount` khi check-in (`checkedInPartySize = 1 + actualGuestCount`); lễ tân có luồng đăng ký tại quầy (`WALK_IN`).
+11. **Nhắc lịch tự động (§25.7):** Đọc từ `events.reminderConfig` (nhà mẫu: 24h + 3h; lễ mở bán: 24h; sự kiện mở: tắt); chống gửi trùng mốc bằng `jobs.dedupeKey` và `email_logs.reminderOffsetHours`.
+12. **Đẩy dữ liệu ra ngoài (§25.8):** Tối đa 1 URL HTTPS mỗi sự kiện (`event_integrations`), thử lần đầu trong vòng 5 phút qua hàng đợi, ký HMAC, khử trùng bằng `dedupeKey`; mặc định sự kiện tham quan nhà mẫu hướng dẫn đẩy vào Google Sheets qua mẫu Apps Script trong `integration-templates/`.
+13. **Đồng ý dữ liệu cá nhân (§25.9):** Checkbox riêng từng mục đích (`EVENT_PROCESSING` bắt buộc, `LCD_DISPLAY` tuỳ chọn, `MARKETING` tuỳ chọn), tuyệt đối không tích sẵn, lưu bằng chứng vào `registration_consents`; chưa đồng ý `LCD_DISPLAY` thì màn chào LCD chỉ hiện avatar initials.
+14. **Dự phòng mất mạng Phase 1 (§25.10):** Xuất danh sách in theo Sàn + danh sách chỉ-đọc trên máy lễ tân + hướng dẫn 4G dự phòng + đối soát giấy sau khi có mạng; không làm quét offline đồng bộ hay quét đa điểm ở Phase 1.
+15. **Thời lượng màn chào LCD (§10.2):** Mặc định 10 giây, Admin chỉnh được trong khoảng 5–30 giây.
+16. **Giữ & xoá dữ liệu (§21):** Phase 1 không có job tự xoá; chỉ chuyển `ARCHIVED` hoặc xoá theo lệnh rõ ràng của Admin có ghi `audit_logs` và xoá file tương ứng trên Storage.
+17. **Tra cứu vé công khai bằng SĐT:** Không làm ở Phase 1 (F.3, §16 #7).
+18. **Hạn mức gói SaaS (§17.9):** Áp dụng theo bảng `INTERNAL` / `STANDARD` / `PREMIUM` / `CUSTOM` và ghi đè qua `tenants.planLimits`; kiểm tra ở server, không thu tiền tự động trong hệ thống.
+19. **Thư viện mẫu thiệp (§19.2, §22):** Seed đúng 4 mẫu hệ thống (`navy-sang-trong`, `hien-dai-cyan`, `toi-gian`, `le-hoi`), mặc định `navy-sang-trong`; Phase 1 không làm mẫu riêng của tenant.
+20. **Bản đồ trên Landing (§19.4):** Không dùng API key; Admin dán `mapEmbedUrl`, nếu trống thì hiển thị địa chỉ chữ và nút mở bản đồ ngoài.
+21. **Nhúng form vào trang của khách (§26):** Mặc định `embedConfig.enabled = false`, `allowedOrigins = []`; chỉ mở khi có ít nhất 1 origin hợp lệ (khớp chính xác, cấm `*`); cấp 2 đoạn mã (iframe và `/embed.js`); `postMessage` chỉ gửi `eventSlug` + `height`/`outcome`, không gửi bất kỳ dữ liệu cá nhân nào.
+
+---
+
+## 3. Trạng thái 4 điều kiện dừng (F.2 & F.8) kiểm tra tại Task T0
+
+| # | Điều kiện dừng theo F.2 / F.8 | Trạng thái hiện tại | Ảnh hưởng tới lộ trình |
+|---|---|---|---|
+| 1 | Project Supabase **Dev + Production ở region Singapore (`ap-southeast-1`)** và nối MCP vào Dev (`read_only=true`) | **CHƯA ĐẠT (CẦN NGƯỜI PHỤ TRÁCH CẤP):** Qua Supabase MCP, tổ chức `trongtin` (`vercel_icfg_BEmkmB1qL6wS1n3WwW4Vr5vo`) hiện chỉ có 1 project `supabase-amber-jacket` (`ref: rgvbxuylcajphxtwwsnl`) đặt tại region **`us-east-1`** (không phải Singapore `ap-southeast-1`), và truy vấn đọc schema trả lỗi `FATAL: 28000: PAM authentication failed for user "supabase_read_only_user"`. Chưa có cặp project Dev + Production ở region Singapore. | **Dừng sau T0** theo đúng F.2 (1) và §20.2 bước 5 để người phụ trách tạo project Supabase Dev + Production tại region Singapore (`ap-southeast-1`) và nối MCP vào project Dev (`project_ref=<DEV_REF>&read_only=true`) trước khi sang Task T1. |
+| 2 | **ESP + `fromEmail` thật** để kiểm chứng gửi email thật (PNG đính kèm + ảnh inline) ở Task T4 | **CHƯA CẤP:** Chưa có thông tin ESP thật và địa chỉ `fromEmail` thật. | Không chặn T1–T3 (code qua cấu hình động), nhưng **bắt buộc phải có trước khi thực hiện và nghiệm thu Task T4** (F.2, F.8). |
+| 3 | **Sự kiện đầu tiên + danh sách Sàn chính thức** (và văn bản đồng ý §25.9 đã được pháp chế duyệt) | **CHƯA CẤP:** Chưa có dữ liệu sự kiện/Sàn thật và văn bản pháp chế duyệt. | Không chặn T1–T3 (dùng seed mẫu có đánh dấu mẫu theo §22), nhưng **bắt buộc phải có trước khi mở sự kiện thật / nghiệm thu cuối** (F.2, F.7, F.8). |
+| 4 | **Giới hạn custom domain của gói Vercel** | **ĐÃ RÕ TRẠNG THÁI:** Phase 1 khởi đầu chạy `SAAS_ENABLED=false` (single-tenant trên domain chính), chưa dùng custom domain của khách cho tới Task T10. Khi mở T10 sẽ kiểm tra số lượng domain trống trên gói Vercel của đội vận hành. | Không chặn T0–T9. |
