@@ -101,8 +101,9 @@ export default function ApprovalsPage() {
         </div>
 
         <button
+          type="button"
           onClick={loadPending}
-          className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shadow-xs hover:bg-slate-50"
+          className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shadow-xs hover:bg-slate-50 cursor-pointer"
         >
           🔄 Làm mới
         </button>
@@ -156,17 +157,19 @@ export default function ApprovalsPage() {
                     </td>
                     <td className="py-3.5 px-4 text-right space-x-2">
                       <button
+                        type="button"
                         onClick={() => handleApprove(item.id)}
                         disabled={actionLoadingId === item.id}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-white shadow-xs"
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-white shadow-xs cursor-pointer disabled:opacity-50"
                         style={{ backgroundColor: "#0A2969" }}
                       >
-                        {actionLoadingId === item.id ? "..." : "✓ Duyệt"}
+                        {actionLoadingId === item.id ? "…" : "✓ Duyệt"}
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleReject(item.id)}
                         disabled={actionLoadingId === item.id}
-                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-50"
                       >
                         Từ chối
                       </button>

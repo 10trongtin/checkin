@@ -412,7 +412,7 @@ export default function ReceptionCheckinPage() {
         {/* Action Controls */}
         <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
           <button
-            onClick={() => setSoundEnabled(!soundEnabled)}
+            type="button" onClick={() => setSoundEnabled(!soundEnabled)}
             title="Bật/Tắt âm thanh bíp"
             style={{
               padding: "6px 10px",
@@ -428,7 +428,7 @@ export default function ReceptionCheckinPage() {
           </button>
 
           <button
-            onClick={toggleTorch}
+            type="button" onClick={toggleTorch}
             title="Bật/Tắt đèn pin"
             style={{
               padding: "6px 10px",
@@ -444,7 +444,7 @@ export default function ReceptionCheckinPage() {
           </button>
 
           <button
-            onClick={() => setShowManualModal(true)}
+            type="button" onClick={() => setShowManualModal(true)}
             style={{
               padding: "6px 12px",
               backgroundColor: "#2563EB",
@@ -460,7 +460,7 @@ export default function ReceptionCheckinPage() {
           </button>
 
           <button
-            onClick={() => setShowWalkInModal(true)}
+            type="button" onClick={() => setShowWalkInModal(true)}
             style={{
               padding: "6px 12px",
               backgroundColor: "#059669",
@@ -476,7 +476,7 @@ export default function ReceptionCheckinPage() {
           </button>
 
           <button
-            onClick={() => setShowOfflineModal(true)}
+            type="button" onClick={() => setShowOfflineModal(true)}
             style={{
               padding: "6px 10px",
               backgroundColor: "#DC2626",
@@ -645,6 +645,8 @@ export default function ReceptionCheckinPage() {
               {/* Close Button for non-success states */}
               {lastResult.result !== "SUCCESS" && (
                 <button
+                  type="button"
+                  aria-label="Đóng thông báo"
                   onClick={() => setLastResult(null)}
                   style={{
                     background: "rgba(255,255,255,0.2)",
@@ -743,6 +745,8 @@ export default function ReceptionCheckinPage() {
                 Tra cứu tay 2 bước (§10.1)
               </h2>
               <button
+                type="button"
+                aria-label="Đóng cửa sổ tra cứu"
                 onClick={() => setShowManualModal(false)}
                 style={{ background: "none", border: "none", color: "#94A3B8", fontSize: "18px", cursor: "pointer" }}
               >
@@ -903,6 +907,8 @@ export default function ReceptionCheckinPage() {
                 Đăng ký tại quầy (§25.6)
               </h2>
               <button
+                type="button"
+                aria-label="Đóng cửa sổ đăng ký tại quầy"
                 onClick={() => setShowWalkInModal(false)}
                 style={{ background: "none", border: "none", color: "#94A3B8", fontSize: "18px", cursor: "pointer" }}
               >
@@ -1068,6 +1074,8 @@ export default function ReceptionCheckinPage() {
                 Quy trình dự phòng mất mạng (§25.10)
               </h2>
               <button
+                type="button"
+                aria-label="Đóng cửa sổ dự phòng"
                 onClick={() => setShowOfflineModal(false)}
                 style={{ background: "none", border: "none", color: "#94A3B8", fontSize: "18px", cursor: "pointer" }}
               >

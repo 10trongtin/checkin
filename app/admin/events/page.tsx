@@ -183,9 +183,10 @@ export default function AdminEventsPage() {
             { id: "CLOSED", label: "Đã đóng" },
           ].map((tab) => (
             <button
+              type="button"
               key={tab.id}
               onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 statusFilter === tab.id
                   ? "bg-slate-900 text-white shadow-xs"
                   : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
@@ -307,8 +308,9 @@ export default function AdminEventsPage() {
                       Cấu hình
                     </Link>
                     <button
+                      type="button"
                       onClick={() => openCloneModal(ev)}
-                      className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+                      className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                       title="Nhân bản cấu hình sự kiện"
                     >
                       Nhân bản

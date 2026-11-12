@@ -38,6 +38,7 @@ export default function GlobalError({
 
         <div className="pt-2 space-y-3">
           <button
+            type="button"
             onClick={() => reset()}
             className="inline-flex items-center justify-center w-full px-5 py-3 rounded-xl font-semibold text-white transition-all shadow-sm hover:opacity-95 cursor-pointer"
             style={{ backgroundColor: "#0A2969" }}

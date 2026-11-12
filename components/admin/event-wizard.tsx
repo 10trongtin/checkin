@@ -386,6 +386,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           ].map((st) => (
             <button
               key={st.num}
+              type="button"
               onClick={() => eventId && setStep(st.num)}
               disabled={!eventId && st.num > step}
               className={`flex items-center space-x-2 text-xs font-bold transition-colors ${
@@ -671,8 +672,9 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                   {ag}
                   <button
                     type="button"
+                    aria-label={`Xoá sàn ${ag}`}
                     onClick={() => removeAgency(idx)}
-                    className="ml-2 text-slate-400 hover:text-rose-600 font-bold"
+                    className="ml-2 text-slate-400 hover:text-rose-600 font-bold cursor-pointer"
                   >
                     ×
                   </button>
@@ -1013,7 +1015,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                   <div className="max-w-md mx-auto bg-white p-3 rounded-xl border border-emerald-200 flex items-center justify-between">
                     <span className="text-xs text-slate-700 truncate mr-2 font-mono">{publicUrl}</span>
                     <button
-                      onClick={() => {
+                      type="button" onClick={() => {
                         navigator.clipboard.writeText(publicUrl);
                         alert("Đã sao chép liên kết đăng ký!");
                       }}

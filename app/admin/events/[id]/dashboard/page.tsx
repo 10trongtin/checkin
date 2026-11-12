@@ -246,8 +246,9 @@ export default function EventDashboardPage() {
           </div>
           <div className="flex items-center space-x-2">
             <button
+              type="button"
               onClick={fetchData}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
             >
               🔄 Làm mới
             </button>
