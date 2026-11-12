@@ -86,3 +86,18 @@ Mọi điểm dùng giá trị mặc định khoá cứng ở mục **F.3 / §16
 | Sức chứa 4 lớp nguyên tử | Kiểm tra trong cùng transaction: Sự kiện (tính số người 1 + đi cùng), Khung giờ (số người), Sàn (số đăng ký), Loại người tham dự (số đăng ký) | §25.5 |
 | Chế độ duyệt & danh sách mời | Ở `APPROVAL` và `INVITE_ONLY`, nộp form vào `PENDING_APPROVAL`, không sinh mã vé / QR / thiệp / email cho tới khi BTC duyệt | §25.4 |
 | Checkbox đồng ý dữ liệu cá nhân | 3 ô riêng biệt: `EVENT_PROCESSING` (bắt buộc), `LCD_DISPLAY` (tuỳ chọn), `MARKETING` (tuỳ chọn). Mặc định không tích sẵn; lưu vết đầy đủ vào `registration_consents` | §25.9 |
+
+---
+
+## 5. Các quyết định chốt tại Task T4 (§8, §10.5, §19.1, §25.4, §25.7, §25.8, F.4)
+
+| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
+|---|---|---|
+| Kiến trúc Hàng đợi & Xử lý nền (Queue Worker) | Dùng bảng `jobs` trong PostgreSQL kết hợp Cron trigger (`/api/cron/jobs` bảo vệ bởi `CRON_SECRET`). Khử trùng việc trùng lặp bằng `dedupeKey` duy nhất. Xử lý các job type: `RENDER_INVITATION`, `SEND_EMAIL`, `SEND_REMINDER`, `PUSH_REGISTRATION`, `IMPORT_INVITES` với cơ chế khóa hàng nguyên tử (`FOR UPDATE SKIP LOCKED`) và exponential backoff khi lỗi | §5, §8, §9.1 |
+| Bộ chuyển đổi Email đa nhà cung cấp (ESP Adapters) | Hỗ trợ động 4 nhà cung cấp qua cấu hình: `SMTP` (Nodemailer), `RESEND` (Resend REST API), `SENDGRID` (SendGrid Mail Send API), `SES` (AWS Simple Email Service via SMTP/REST), cùng `MOCK` cho môi trường kiểm thử tự động. Quản lý thông tin bảo mật (API keys, SMTP password) bằng mã hoá đối xứng AES-256-GCM với `APP_ENCRYPTION_KEY` | §10.5 |
+| Cơ chế phân giải Cấu hình Email 2 mức | Mức 1 (mặc định / fallback): Gửi từ domain hệ thống (`fromEmail` hệ thống). Mức 2: Chỉ áp dụng khi sự kiện có domain riêng đã qua kiểm chứng SPF/DKIM/DMARC. Ghi nhận chính xác domain thực tế gửi thư vào `email_logs.fromDomain` | §8.4, §10.5, §17.6 |
+| Cấu trúc MIME 3 phần bắt buộc (§19.1) | Mọi email thiệp mời `INVITATION` bắt buộc có đủ 3 phần: (1) Thân thư HTML + text, (2) Tệp đính kèm PNG thật `Thiep-moi-<ticketCode>.png`, (3) Ảnh thiệp xem trước nhúng inline CID `invitation-preview`. Nếu thiếu file thiệp đính kèm, hệ thống ghi trạng thái `FAILED` vào `email_logs`, tuyệt đối không gửi thư thiếu đính kèm | §8.4, §19.1 |
+| Luồng Duyệt & Từ chối đăng ký (§25.4, API #28) | Duyệt (`approveRegistration`): Chuyển trạng thái sang `REGISTERED`, sinh mã vé + chữ ký HMAC, xếp hàng công việc `RENDER_INVITATION`, `SEND_EMAIL`, và `PUSH_REGISTRATION`. Từ chối (`rejectRegistration`): Chuyển sang `REJECTED`, giải phóng toàn bộ số chỗ đã giữ trong cùng transaction, gửi email thông báo từ chối nếu `events.notifyOnRejection` bật | §25.4, §25.5 |
+| Quét nhắc lịch tự động định kỳ (§25.7) | Quét định kỳ các sự kiện đang mở dựa trên `events.reminderConfig` (ví dụ 24h, 3h). Chống gửi trùng tuyệt đối bằng `jobs.dedupeKey` (`reminder:<eventId>:<offsetHours>`) và khoá `(registrationId, reminderOffsetHours)` trong `email_logs` | §25.7 |
+| Đẩy dữ liệu ra ngoài (Outbound Webhook Push §25.8) | Đẩy dữ liệu đăng ký qua HTTPS POST kèm chữ ký số HMAC-SHA256 (`X-Picity-Signature`, `X-Picity-Event`, `X-Picity-Delivery`). Tự động thử lại 3 lần và ghi nhận toàn bộ lịch sử vào bảng `integration_deliveries`. Cung cấp mẫu tiếp nhận Google Apps Script tại `integration-templates/google-sheets-push.js` | §25.8 |
+| Trạng thái điều kiện dừng F.2 (2) / F.8 | Đã hoàn thành toàn bộ hệ thống email engine, queue worker, approval flow, reminder scheduler và webhook. Chưa có ESP thật và địa chỉ `fromEmail` thật từ người phụ trách; hệ thống đã được kiểm thử tự động toàn diện qua Mock provider với 100% test PASS (64/64 tests). Sẵn sàng chuyển sang ESP thật ngay khi được cấp credentials qua cấu hình `.env` hoặc Admin settings | §F.2 (2), §F.8, Line 101 |

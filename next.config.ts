@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  serverExternalPackages: ["@resvg/resvg-js", "pg"],
+  serverExternalPackages: ["@resvg/resvg-js", "pg", "nodemailer"],
   async headers() {
     return [
       {

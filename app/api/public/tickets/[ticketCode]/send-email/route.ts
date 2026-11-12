@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq, and, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
+import { sendRegistrationEmail } from "@/lib/email/service";
 
 export async function POST(
   request: NextRequest,
@@ -56,35 +57,29 @@ export async function POST(
       );
     }
 
-    // Insert email log record
-    const event = (
-      await db
-        .select()
-        .from(schema.events)
-        .where(eq(schema.events.id, reg.eventId))
-        .limit(1)
-    )[0];
+    // Send email via email service (§8.3, §8.4, §19.1)
+    const sendResult = await sendRegistrationEmail({
+      registrationId: reg.id,
+      type: "INVITATION",
+      sentBy: "USER_SELF",
+    });
 
-    const insertedLogs = await db
-      .insert(schema.emailLogs)
-      .values({
-        tenantId: reg.tenantId,
-        registrationId: reg.id,
-        eventId: reg.eventId,
-        type: "INVITATION",
-        toEmail: reg.email,
-        subject: `[Thiệp mời] ${event?.name || "Sự kiện Picity"} - Mã vé: ${reg.ticketCode}`,
-        status: "SENT",
-        sentBy: "USER_SELF",
-        sentAt: new Date().toISOString(),
-      })
-      .returning();
-
-    const emailLog = insertedLogs[0];
+    if (!sendResult.success) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "EMAIL_SEND_FAILED",
+            message: sendResult.errorMessage || "Không thể gửi email thiệp mời lúc này, vui lòng thử lại sau.",
+          },
+          emailLogId: sendResult.emailLogId,
+        },
+        { status: 502 }
+      );
+    }
 
     return NextResponse.json(
       {
-        emailLogId: emailLog.id,
+        emailLogId: sendResult.emailLogId,
         status: "SENT",
         message: "Email thiệp mời đã được gửi thành công",
       },

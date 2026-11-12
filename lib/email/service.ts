@@ -1,0 +1,485 @@
+import { eq, and, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import * as schema from "@/db/schema";
+import { decryptSecret } from "@/lib/crypto/encryption";
+import {
+  EmailAttachment,
+  EmailProviderType,
+  EmailSettingsResolved,
+  EmailType,
+  SendEmailOptions,
+  SendEmailResult,
+} from "./types";
+import {
+  composeInvitationEmail,
+  composeReminderEmail,
+  composeRejectionEmail,
+  TemplateVariables,
+  renderTemplate,
+  escapeHtml,
+} from "./composer";
+import { sendViaMock } from "./providers/mock";
+import { sendViaSmtp } from "./providers/smtp";
+import { sendViaResend } from "./providers/resend";
+import { sendViaSendGrid } from "./providers/sendgrid";
+import { sendViaSes } from "./providers/ses";
+import { renderInvitationCard } from "@/lib/ticket/render";
+
+/**
+ * Resolves active email settings following priority:
+ * 1. Event Custom Domain (scope = DOMAIN, if verified) -> Level 2
+ * 2. Tenant Settings (scope = TENANT)
+ * 3. System Settings (scope = SYSTEM) -> Level 1 fallback
+ * 4. Environment Fallback
+ */
+export async function resolveEmailSettings(
+  tenantId?: string | null,
+  eventDomainId?: string | null
+): Promise<EmailSettingsResolved> {
+  const defaultFallback: EmailSettingsResolved = {
+    providerType: (process.env.EMAIL_PROVIDER as EmailProviderType) || (process.env.NODE_ENV === "test" ? "MOCK" : "SMTP"),
+    fromName: process.env.EMAIL_FALLBACK_FROM_NAME || "Picity Events",
+    fromEmail: process.env.EMAIL_FALLBACK_FROM || "events@picity.vn",
+    replyTo: process.env.EMAIL_FALLBACK_REPLY_TO || "support@picity.vn",
+    smtpHost: process.env.EMAIL_FALLBACK_SMTP_HOST || "localhost",
+    smtpPort: process.env.EMAIL_FALLBACK_SMTP_PORT ? parseInt(process.env.EMAIL_FALLBACK_SMTP_PORT, 10) : 587,
+    smtpUser: process.env.EMAIL_FALLBACK_SMTP_USER || "",
+    smtpPass: process.env.EMAIL_FALLBACK_SMTP_PASS || "",
+    apiKey: process.env.EMAIL_API_KEY || "",
+    level: "LEVEL_1",
+    fromDomain: (process.env.EMAIL_FALLBACK_FROM || "events@picity.vn").split("@")[1] || "picity.vn",
+    invitationSubject: "Thiệp mời: {{eventName}} — Mã vé {{ticketCode}}",
+    invitationBodyHtml: "",
+    reminderSubject: "Nhắc lịch: {{eventName}} — Sắp diễn ra",
+    reminderBodyHtml: "",
+  };
+
+  // If in unit test and no DB records requested
+  if (process.env.NODE_ENV === "test" && !tenantId) {
+    return defaultFallback;
+  }
+
+  // 1. Check DOMAIN scope if eventDomainId provided
+  if (eventDomainId && tenantId) {
+    const domainSettings = await db
+      .select()
+      .from(schema.emailSettings)
+      .where(
+        and(
+          eq(schema.emailSettings.tenantId, tenantId),
+          eq(schema.emailSettings.scope, "DOMAIN"),
+          eq(schema.emailSettings.eventDomainId, eventDomainId)
+        )
+      )
+      .limit(1);
+
+    if (domainSettings.length > 0) {
+      const s = domainSettings[0];
+      const fromDomain = s.fromEmail.split("@")[1] || "picity.vn";
+      return {
+        id: s.id,
+        tenantId: s.tenantId,
+        providerType: (s.providerType as EmailProviderType) || "SMTP",
+        fromName: s.fromName,
+        fromEmail: s.fromEmail,
+        replyTo: s.replyTo,
+        smtpHost: s.smtpHost,
+        smtpPort: s.smtpPort,
+        smtpUser: s.smtpUser,
+        smtpPass: s.smtpPassEncrypted ? decryptSecret(s.smtpPassEncrypted) : null,
+        apiKey: s.apiKeyEncrypted ? decryptSecret(s.apiKeyEncrypted) : null,
+        level: "LEVEL_2",
+        fromDomain,
+        invitationSubject: s.invitationSubject,
+        invitationBodyHtml: s.invitationBodyHtml,
+        reminderSubject: s.reminderSubject,
+        reminderBodyHtml: s.reminderBodyHtml,
+        thankYouSubject: s.thankYouSubject,
+        thankYouBodyHtml: s.thankYouBodyHtml,
+      };
+    }
+  }
+
+  // 2. Check TENANT scope
+  if (tenantId) {
+    const tenantSettings = await db
+      .select()
+      .from(schema.emailSettings)
+      .where(
+        and(
+          eq(schema.emailSettings.tenantId, tenantId),
+          eq(schema.emailSettings.scope, "TENANT")
+        )
+      )
+      .limit(1);
+
+    if (tenantSettings.length > 0) {
+      const s = tenantSettings[0];
+      const fromDomain = s.fromEmail.split("@")[1] || "picity.vn";
+      return {
+        id: s.id,
+        tenantId: s.tenantId,
+        providerType: (s.providerType as EmailProviderType) || "SMTP",
+        fromName: s.fromName,
+        fromEmail: s.fromEmail,
+        replyTo: s.replyTo,
+        smtpHost: s.smtpHost,
+        smtpPort: s.smtpPort,
+        smtpUser: s.smtpUser,
+        smtpPass: s.smtpPassEncrypted ? decryptSecret(s.smtpPassEncrypted) : null,
+        apiKey: s.apiKeyEncrypted ? decryptSecret(s.apiKeyEncrypted) : null,
+        level: "LEVEL_1",
+        fromDomain,
+        invitationSubject: s.invitationSubject,
+        invitationBodyHtml: s.invitationBodyHtml,
+        reminderSubject: s.reminderSubject,
+        reminderBodyHtml: s.reminderBodyHtml,
+        thankYouSubject: s.thankYouSubject,
+        thankYouBodyHtml: s.thankYouBodyHtml,
+      };
+    }
+  }
+
+  // 3. Check SYSTEM scope
+  const systemSettings = await db
+    .select()
+    .from(schema.emailSettings)
+    .where(eq(schema.emailSettings.scope, "SYSTEM"))
+    .limit(1);
+
+  if (systemSettings.length > 0) {
+    const s = systemSettings[0];
+    const fromDomain = s.fromEmail.split("@")[1] || "picity.vn";
+    return {
+      id: s.id,
+      tenantId: null,
+      providerType: (s.providerType as EmailProviderType) || "SMTP",
+      fromName: s.fromName,
+      fromEmail: s.fromEmail,
+      replyTo: s.replyTo,
+      smtpHost: s.smtpHost,
+      smtpPort: s.smtpPort,
+      smtpUser: s.smtpUser,
+      smtpPass: s.smtpPassEncrypted ? decryptSecret(s.smtpPassEncrypted) : null,
+      apiKey: s.apiKeyEncrypted ? decryptSecret(s.apiKeyEncrypted) : null,
+      level: "LEVEL_1",
+      fromDomain,
+      invitationSubject: s.invitationSubject,
+      invitationBodyHtml: s.invitationBodyHtml,
+      reminderSubject: s.reminderSubject,
+      reminderBodyHtml: s.reminderBodyHtml,
+      thankYouSubject: s.thankYouSubject,
+      thankYouBodyHtml: s.thankYouBodyHtml,
+    };
+  }
+
+  return defaultFallback;
+}
+
+/**
+ * Dispatches email using resolved provider adapter.
+ */
+export async function sendEmailWithProvider(
+  options: SendEmailOptions,
+  settings: EmailSettingsResolved
+): Promise<SendEmailResult> {
+  const provider = settings.providerType;
+
+  // If in test environment or provider is MOCK
+  if (provider === "MOCK" || process.env.NODE_ENV === "test") {
+    return sendViaMock(options, settings.fromDomain);
+  }
+
+  switch (provider) {
+    case "SMTP":
+      return sendViaSmtp(
+        options,
+        {
+          host: settings.smtpHost || "localhost",
+          port: settings.smtpPort || 587,
+          user: settings.smtpUser || undefined,
+          pass: settings.smtpPass || undefined,
+        },
+        settings.fromDomain
+      );
+
+    case "RESEND":
+      if (!settings.apiKey) {
+        return {
+          success: false,
+          errorMessage: "Resend API key is missing",
+          provider: "RESEND",
+          fromDomain: settings.fromDomain,
+        };
+      }
+      return sendViaResend(options, settings.apiKey, settings.fromDomain);
+
+    case "SENDGRID":
+      if (!settings.apiKey) {
+        return {
+          success: false,
+          errorMessage: "SendGrid API key is missing",
+          provider: "SENDGRID",
+          fromDomain: settings.fromDomain,
+        };
+      }
+      return sendViaSendGrid(options, settings.apiKey, settings.fromDomain);
+
+    case "SES":
+      return sendViaSes(
+        options,
+        {
+          smtpHost: settings.smtpHost || undefined,
+          smtpPort: settings.smtpPort || undefined,
+          smtpUser: settings.smtpUser || undefined,
+          smtpPass: settings.smtpPass || undefined,
+        },
+        settings.fromDomain
+      );
+
+    default:
+      return {
+        success: false,
+        errorMessage: `Unsupported email provider: ${provider}`,
+        provider,
+        fromDomain: settings.fromDomain,
+      };
+  }
+}
+
+/**
+ * High-level function to send an email for a registration and record into email_logs (§8.4).
+ */
+export async function sendRegistrationEmail(params: {
+  registrationId: string;
+  type: EmailType;
+  sentBy?: "SYSTEM" | "ADMIN" | "USER_SELF";
+  reminderOffsetHours?: number;
+  rejectionReason?: string;
+  customCardBuffer?: Buffer; // For testing or pre-rendered cards
+}): Promise<{
+  success: boolean;
+  emailLogId: string;
+  errorMessage?: string;
+  messageId?: string;
+}> {
+  const { registrationId, type, sentBy = "SYSTEM", reminderOffsetHours, rejectionReason, customCardBuffer } = params;
+
+  // 1. Load registration
+  const regList = await db
+    .select()
+    .from(schema.registrations)
+    .where(eq(schema.registrations.id, registrationId))
+    .limit(1);
+
+  if (regList.length === 0) {
+    throw new Error(`Registration not found: ${registrationId}`);
+  }
+  const reg = regList[0];
+
+  // 2. Load event
+  const eventList = await db
+    .select()
+    .from(schema.events)
+    .where(eq(schema.events.id, reg.eventId))
+    .limit(1);
+
+  if (eventList.length === 0) {
+    throw new Error(`Event not found for registration: ${reg.eventId}`);
+  }
+  const event = eventList[0];
+
+  // Load auxiliary data
+  const agencyList = await db
+    .select()
+    .from(schema.agencies)
+    .where(eq(schema.agencies.id, reg.agencyId))
+    .limit(1);
+  const agencyName = agencyList[0]?.name || "Khách mời";
+
+  let attendeeTypeName = "Khách";
+  if (reg.attendeeTypeId) {
+    const atList = await db
+      .select()
+      .from(schema.attendeeTypes)
+      .where(eq(schema.attendeeTypes.id, reg.attendeeTypeId))
+      .limit(1);
+    if (atList[0]) attendeeTypeName = atList[0].name;
+  }
+
+  let timeSlotLabel: string | undefined;
+  if (reg.timeSlotId) {
+    const slotList = await db
+      .select()
+      .from(schema.eventTimeSlots)
+      .where(eq(schema.eventTimeSlots.id, reg.timeSlotId))
+      .limit(1);
+    if (slotList[0]) timeSlotLabel = slotList[0].label;
+  }
+
+  // 3. Resolve email settings
+  const emailSettings = await resolveEmailSettings(reg.tenantId);
+
+  // Template variables
+  const appBaseUrl = process.env.APP_BASE_URL || "https://checkin.picity.vn";
+  const ticketUrl = `${appBaseUrl}/t/${reg.ticketCode || ""}`;
+  const startDate = new Date(event.startsAt);
+  const eventDateTime = startDate.toLocaleString("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    hour: "2-digit",
+    minute: "2-digit",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+
+  const vars: TemplateVariables = {
+    fullName: reg.fullName,
+    eventName: event.name,
+    eventDateTime,
+    eventLocation: event.location,
+    ticketCode: reg.ticketCode || "",
+    ticketUrl,
+    agencyName,
+    attendeeTypeName,
+    timeSlotLabel,
+    plannedGuestCount: reg.plannedGuestCount,
+    offsetHours: reminderOffsetHours,
+    rejectionReason,
+  };
+
+  let emailPayload: {
+    subject: string;
+    html: string;
+    text: string;
+    attachments: EmailAttachment[];
+  };
+
+  // 4. Compose email according to type
+  if (type === "INVITATION") {
+    // Mandatory PNG card buffer (§19.1)
+    let cardBuffer = customCardBuffer;
+    if (!cardBuffer && reg.ticketCode && reg.ticketSignature) {
+      try {
+        const renderResult = await renderInvitationCard({
+          ticketCode: reg.ticketCode,
+          signature: reg.ticketSignature,
+          eventName: event.name,
+          startsAt: event.startsAt,
+          location: event.location,
+          fullName: reg.fullName,
+          agencyName,
+          attendeeTypeName,
+          avatarUrl: reg.avatarUrl || undefined,
+        });
+        cardBuffer = renderResult;
+      } catch (err: any) {
+        console.error("Failed to render ticket card for email:", err);
+      }
+    }
+
+    if (!cardBuffer) {
+      // If card buffer is missing, email INVITATION MUST fail (§19.1)
+      const errorMsg = "Missing mandatory invitation card attachment (Thiep-moi-<ticketCode>.png)";
+      const insertedLogs = await db
+        .insert(schema.emailLogs)
+        .values({
+          tenantId: reg.tenantId,
+          registrationId: reg.id,
+          eventId: reg.eventId,
+          type: "INVITATION",
+          toEmail: reg.email,
+          fromDomain: emailSettings.fromDomain,
+          subject: `Thiệp mời: ${event.name} — Mã vé ${reg.ticketCode || ""}`,
+          status: "FAILED",
+          errorMessage: errorMsg,
+          sentBy,
+          sentAt: new Date().toISOString(),
+        })
+        .returning();
+
+      return {
+        success: false,
+        emailLogId: insertedLogs[0].id,
+        errorMessage: errorMsg,
+      };
+    }
+
+    emailPayload = composeInvitationEmail(
+      vars,
+      cardBuffer,
+      emailSettings.invitationSubject,
+      emailSettings.invitationBodyHtml || undefined
+    );
+  } else if (type === "REMINDER") {
+    emailPayload = composeReminderEmail(
+      vars,
+      customCardBuffer,
+      emailSettings.reminderSubject,
+      emailSettings.reminderBodyHtml || undefined
+    );
+  } else if (type === "REJECTION") {
+    const rejectionData = composeRejectionEmail(vars);
+    emailPayload = {
+      ...rejectionData,
+      attachments: [],
+    };
+  } else {
+    // THANK_YOU
+    const subject = emailSettings.thankYouSubject
+      ? renderTemplate(emailSettings.thankYouSubject, vars)
+      : `Cảm ơn bạn đã tham dự: ${event.name}`;
+    const html = emailSettings.thankYouBodyHtml
+      ? renderTemplate(emailSettings.thankYouBodyHtml, vars)
+      : `<p>Kính gửi ${escapeHtml(reg.fullName)}, cảm ơn Quý khách đã tham dự sự kiện ${escapeHtml(event.name)}.</p>`;
+    const text = `Kính gửi ${reg.fullName}, cảm ơn Quý khách đã tham dự sự kiện ${event.name}.`;
+    emailPayload = { subject, html, text, attachments: [] };
+  }
+
+  // 5. Send via provider
+  const sendResult = await sendEmailWithProvider(
+    {
+      to: reg.email,
+      fromName: emailSettings.fromName,
+      fromEmail: emailSettings.fromEmail,
+      replyTo: emailSettings.replyTo || undefined,
+      subject: emailPayload.subject,
+      html: emailPayload.html,
+      text: emailPayload.text,
+      attachments: emailPayload.attachments,
+    },
+    emailSettings
+  );
+
+  // 6. Record into email_logs (§8.4)
+  const logType: "INVITATION" | "REMINDER" | "THANK_YOU" =
+    type === "REJECTION" ? "THANK_YOU" : type;
+
+  const insertedLogs = await db
+    .insert(schema.emailLogs)
+    .values({
+      tenantId: reg.tenantId,
+      registrationId: reg.id,
+      eventId: reg.eventId,
+      type: logType,
+      toEmail: reg.email,
+      fromDomain: sendResult.fromDomain,
+      subject: emailPayload.subject,
+      status: sendResult.success ? "SENT" : "FAILED",
+      providerMessageId: sendResult.messageId || null,
+      errorMessage: sendResult.errorMessage || null,
+      sentBy,
+      reminderOffsetHours: reminderOffsetHours || null,
+      sentAt: new Date().toISOString(),
+    })
+    .returning();
+
+  const logRecord = insertedLogs[0];
+
+  return {
+    success: sendResult.success,
+    emailLogId: logRecord.id,
+    messageId: sendResult.messageId,
+    errorMessage: sendResult.errorMessage,
+  };
+}

@@ -147,3 +147,36 @@ export async function uploadAvatarImage(
   const base64Data = buffer.toString("base64");
   return `data:${validation.mimeType};base64,${base64Data}`;
 }
+
+/**
+ * Uploads a rendered invitation card PNG to the "invitations" bucket (§8.2, §12.6, §17.3).
+ * Storage path: tenants/<tenantId>/events/<eventId>/<ticketCode>.png
+ */
+export async function uploadInvitationCard(
+  pngBuffer: Buffer,
+  params: { tenantId: string; eventId: string; ticketCode: string }
+): Promise<string> {
+  const { tenantId, eventId, ticketCode } = params;
+  const filePath = `tenants/${tenantId}/events/${eventId}/${ticketCode}.png`;
+  const supabase = getSupabaseServerClient();
+
+  if (supabase) {
+    const { data, error } = await supabase.storage
+      .from("invitations")
+      .upload(filePath, pngBuffer, {
+        contentType: "image/png",
+        upsert: true,
+      });
+
+    if (!error && data?.path) {
+      const { data: urlData } = supabase.storage
+        .from("invitations")
+        .getPublicUrl(data.path);
+      return urlData.publicUrl;
+    }
+  }
+
+  // Fallback to internal API image route
+  return `/api/public/tickets/${ticketCode}/image`;
+}
+

@@ -812,8 +812,61 @@ export async function registerAttendee(
       });
     }
 
-    // 11. Return response matching §9.3
+    // 11. Enqueue Background Jobs for REGISTERED attendees (§8.4, §19.1, §25.8)
     if (registrationStatus === "REGISTERED" && ticketCode) {
+      // 11a. Render Invitation Job
+      await tx
+        .insert(schema.jobs)
+        .values({
+          tenantId: event.tenantId,
+          type: "RENDER_INVITATION",
+          payload: {
+            registrationId: createdRegistration.id,
+            eventId: event.id,
+            tenantId: event.tenantId,
+          },
+          dedupeKey: `render:${createdRegistration.id}`,
+          status: "QUEUED",
+          attempts: 0,
+        })
+        .onConflictDoNothing();
+
+      // 11b. Send Invitation Email Job
+      await tx
+        .insert(schema.jobs)
+        .values({
+          tenantId: event.tenantId,
+          type: "SEND_EMAIL",
+          payload: {
+            registrationId: createdRegistration.id,
+            type: "INVITATION",
+            sentBy: "SYSTEM",
+          },
+          dedupeKey: `email_invitation:${createdRegistration.id}`,
+          status: "QUEUED",
+          attempts: 0,
+        })
+        .onConflictDoNothing();
+
+      // 11c. Outbound Data Push Job
+      await tx
+        .insert(schema.jobs)
+        .values({
+          tenantId: event.tenantId,
+          type: "PUSH_REGISTRATION",
+          payload: {
+            eventId: event.id,
+            tenantId: event.tenantId,
+            registrationId: createdRegistration.id,
+            eventKind: "REGISTRATION_CREATED",
+            dedupeKey: `push:created:${createdRegistration.id}`,
+          },
+          dedupeKey: `push:created:${createdRegistration.id}`,
+          status: "QUEUED",
+          attempts: 0,
+        })
+        .onConflictDoNothing();
+
       return {
         success: true,
         statusCode: 201,
