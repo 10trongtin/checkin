@@ -10,6 +10,7 @@ import {
   agencies,
 } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
+import { createClient } from "@supabase/supabase-js";
 import { SYSTEM_INVITATION_TEMPLATES } from "@/lib/templates";
 import { DEFAULT_ATTENDEE_TYPES, EVENT_PRESETS } from "@/lib/presets";
 
@@ -17,6 +18,14 @@ async function runSeed() {
   console.log("============================================================");
   console.log("Picity Check-in Platform — Database Seeding (§22, §25)");
   console.log("============================================================");
+
+  // Validate seed environment variables (§13, §22 mục 1)
+  // Emails and passwords are read strictly from environment variables.
+  // Mật khẩu KHÔNG được ghi cứng trong code/repo.
+  const superAdminEmail = (process.env.SUPERADMIN_INIT_EMAIL || "superadmin@picity.vn").toLowerCase().trim();
+  const adminEmail = (process.env.ADMIN_INIT_EMAIL || "admin@picity.vn").toLowerCase().trim();
+  const superAdminPassword = process.env.SUPERADMIN_INIT_PASSWORD;
+  const adminPassword = process.env.ADMIN_INIT_PASSWORD;
 
   // 1. Default Tenant (§17.3, §22 mục 1)
   console.log("\n[1/5] Upserting default tenant...");
@@ -71,10 +80,63 @@ async function runSeed() {
 
   // 2. Initial Users (§13, §22 mục 1)
   console.log("\n[2/5] Upserting system initial users...");
-  const superAdminEmail = (process.env.SUPERADMIN_INIT_EMAIL || "superadmin@picity.vn").toLowerCase().trim();
-  const adminEmail = (process.env.ADMIN_INIT_EMAIL || "admin@picity.vn").toLowerCase().trim();
+
+  // Supabase Auth Admin Client (if SUPABASE_SERVICE_ROLE_KEY is provided in .env)
+  let supabaseAdmin: ReturnType<typeof createClient> | null = null;
+  if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    supabaseAdmin = createClient(
+      process.env.SUPABASE_URL,
+      process.env.SUPABASE_SERVICE_ROLE_KEY,
+      { auth: { autoRefreshToken: false, persistSession: false } }
+    );
+  }
+
+  async function provisionAuthUser(
+    email: string,
+    password: string | undefined,
+    tenantId: string | null,
+    role: string
+  ): Promise<string | null> {
+    if (!supabaseAdmin) {
+      return null;
+    }
+    if (!password) {
+      console.warn(`  [INFO] No password supplied in environment for ${email}. Skipping Supabase Auth creation.`);
+      return null;
+    }
+
+    try {
+      const { data, error } = await supabaseAdmin.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+        app_metadata: {
+          tenantId,
+          role,
+        },
+      });
+
+      if (error) {
+        // If user already exists in auth, retrieve by email
+        if (error.message.includes("already registered") || error.status === 422) {
+          const { data: listData } = await supabaseAdmin.auth.admin.listUsers();
+          const found = listData.users.find((u) => u.email?.toLowerCase() === email.toLowerCase());
+          return found?.id || null;
+        }
+        console.warn(`  [WARN] Supabase Auth provisioning warning for ${email}: ${error.message}`);
+        return null;
+      }
+
+      return data.user.id;
+    } catch (e: any) {
+      console.warn(`  [WARN] Supabase Auth provisioning failed for ${email}: ${e.message}`);
+      return null;
+    }
+  }
 
   // Super Admin (tenantId must be null for SUPER_ADMIN)
+  const superAdminAuthId = await provisionAuthUser(superAdminEmail, superAdminPassword, null, "SUPER_ADMIN");
+
   const [existingSuperAdmin] = await db
     .select()
     .from(users)
@@ -89,15 +151,21 @@ async function runSeed() {
         email: superAdminEmail,
         role: "SUPER_ADMIN",
         tenantId: null,
+        authUserId: superAdminAuthId,
         isActive: true,
       })
       .returning();
     console.log(`  -> Created Super Admin: ${sa.email} (${sa.id})`);
   } else {
+    if (superAdminAuthId && !existingSuperAdmin.authUserId) {
+      await db.update(users).set({ authUserId: superAdminAuthId }).where(eq(users.id, existingSuperAdmin.id));
+    }
     console.log(`  -> Super Admin already exists: ${existingSuperAdmin.email} (${existingSuperAdmin.id})`);
   }
 
   // Tenant Admin (tenantId must be defaultTenantId)
+  const adminAuthId = await provisionAuthUser(adminEmail, adminPassword, defaultTenantId, "ADMIN");
+
   const [existingAdmin] = await db
     .select()
     .from(users)
@@ -113,6 +181,7 @@ async function runSeed() {
         email: adminEmail,
         role: "ADMIN",
         tenantId: defaultTenantId,
+        authUserId: adminAuthId,
         isActive: true,
       })
       .returning();
@@ -120,6 +189,9 @@ async function runSeed() {
     console.log(`  -> Created Tenant Admin: ${ad.email} (${ad.id})`);
   } else {
     tenantAdminId = existingAdmin.id;
+    if (adminAuthId && !existingAdmin.authUserId) {
+      await db.update(users).set({ authUserId: adminAuthId }).where(eq(users.id, existingAdmin.id));
+    }
     console.log(`  -> Tenant Admin already exists: ${existingAdmin.email} (${existingAdmin.id})`);
   }
 
