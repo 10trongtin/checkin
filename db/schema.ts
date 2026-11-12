@@ -1,0 +1,699 @@
+import {
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+  boolean,
+  integer,
+  jsonb,
+  pgEnum,
+  uniqueIndex,
+  index,
+} from "drizzle-orm/pg-core";
+import { relations } from "drizzle-orm";
+
+// -----------------------------------------------------------------------------
+// Enums (§9.1, §25.1, §25.4, §25.6, §25.8, §25.9, §25.11)
+// -----------------------------------------------------------------------------
+
+export const tenantStatusEnum = pgEnum("tenant_status", ["ACTIVE", "SUSPENDED"]);
+export const tenantPlanEnum = pgEnum("tenant_plan", [
+  "INTERNAL",
+  "STANDARD",
+  "PREMIUM",
+  "CUSTOM",
+]);
+export const domainTypeEnum = pgEnum("domain_type", ["CUSTOM"]);
+export const domainStatusEnum = pgEnum("domain_status", [
+  "PENDING_DNS",
+  "PENDING_VERIFY",
+  "SSL_PENDING",
+  "ACTIVE",
+  "FAILED",
+  "DISABLED",
+]);
+export const eventStatusEnum = pgEnum("event_status", [
+  "DRAFT",
+  "OPEN",
+  "CLOSED",
+  "ARCHIVED",
+]);
+export const registrationStatusEnum = pgEnum("registration_status", [
+  "PENDING_APPROVAL",
+  "REGISTERED",
+  "CHECKED_IN",
+  "CANCELLED",
+  "EXPIRED",
+  "REJECTED",
+]);
+export const checkinMethodEnum = pgEnum("checkin_method", ["QR", "MANUAL", "ADMIN"]);
+export const userRoleEnum = pgEnum("user_role", [
+  "SUPER_ADMIN",
+  "ADMIN",
+  "EVENT_MANAGER",
+  "RECEPTIONIST",
+  "VIEWER",
+]);
+export const emailTypeEnum = pgEnum("email_type", ["INVITATION", "REMINDER", "THANK_YOU"]);
+export const emailStatusEnum = pgEnum("email_status", ["QUEUED", "SENT", "FAILED", "BOUNCED"]);
+export const emailSentByEnum = pgEnum("email_sent_by", ["SYSTEM", "USER_SELF", "ADMIN"]);
+export const emailSettingsScopeEnum = pgEnum("email_settings_scope", [
+  "SYSTEM",
+  "TENANT",
+  "DOMAIN",
+]);
+export const emailProviderTypeEnum = pgEnum("email_provider_type", [
+  "SMTP",
+  "RESEND",
+  "SENDGRID",
+  "SES",
+]);
+export const jobTypeEnum = pgEnum("job_type", [
+  "RENDER_INVITATION",
+  "SEND_EMAIL",
+  "SEND_REMINDER",
+  "PUSH_REGISTRATION",
+  "IMPORT_INVITES",
+]);
+export const jobStatusEnum = pgEnum("job_status", [
+  "QUEUED",
+  "RUNNING",
+  "SUCCEEDED",
+  "FAILED",
+]);
+
+export const eventPresetKeyEnum = pgEnum("event_preset_key", [
+  "LE_MO_BAN",
+  "THAM_QUAN_NHA_MAU",
+  "SU_KIEN_MO",
+]);
+export const registrationModeEnum = pgEnum("registration_mode", [
+  "OPEN",
+  "APPROVAL",
+  "INVITE_ONLY",
+]);
+export const registrationSourceEnum = pgEnum("registration_source", [
+  "PUBLIC",
+  "WALK_IN",
+  "ADMIN",
+]);
+export const inviteEntryStatusEnum = pgEnum("invite_entry_status", [
+  "INVITED",
+  "CLAIMED",
+]);
+export const integrationEventKindEnum = pgEnum("integration_event_kind", [
+  "REGISTRATION_CREATED",
+  "REGISTRATION_APPROVED",
+  "CHECKED_IN",
+  "TEST",
+]);
+export const integrationDeliveryStatusEnum = pgEnum("integration_delivery_status", [
+  "QUEUED",
+  "SENT",
+  "FAILED",
+]);
+export const consentPurposeKeyEnum = pgEnum("consent_purpose_key", [
+  "EVENT_PROCESSING",
+  "LCD_DISPLAY",
+  "MARKETING",
+]);
+export const consentSourceEnum = pgEnum("consent_source", [
+  "PUBLIC",
+  "WALK_IN",
+  "ADMIN_RECORD",
+]);
+
+// -----------------------------------------------------------------------------
+// Tables (§9.1, §25.11)
+// -----------------------------------------------------------------------------
+
+// 1. tenants
+export const tenants = pgTable("tenants", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  status: tenantStatusEnum("status").notNull().default("ACTIVE"),
+  plan: tenantPlanEnum("plan").notNull().default("INTERNAL"),
+  planLimits: jsonb("planLimits"),
+  primaryDomain: text("primaryDomain"),
+  brandConfig: jsonb("brandConfig").notNull().default({}),
+  createdBy: uuid("createdBy"),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+});
+
+// 2. users
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "restrict" }),
+    authUserId: uuid("authUserId").unique(),
+    name: text("name").notNull(),
+    email: text("email").notNull().unique(),
+    role: userRoleEnum("role").notNull(),
+    isActive: boolean("isActive").notNull().default(true),
+    lastLoginAt: timestamp("lastLoginAt", { withTimezone: true, mode: "string" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("users_tenant_id_idx").on(table.tenantId),
+  ]
+);
+
+// 3. invitation_templates
+export const invitationTemplates = pgTable(
+  "invitation_templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    key: text("key").notNull().unique(),
+    name: text("name").notNull(),
+    layout: jsonb("layout").notNull().default({}),
+    isSystem: boolean("isSystem").notNull().default(true),
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "cascade" }),
+    isActive: boolean("isActive").notNull().default(true),
+    sortOrder: integer("sortOrder").notNull().default(0),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("invitation_templates_tenant_id_idx").on(table.tenantId),
+  ]
+);
+
+// 4. events
+export const events = pgTable(
+  "events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    description: text("description"),
+    startsAt: timestamp("startsAt", { withTimezone: true, mode: "string" }).notNull(),
+    endsAt: timestamp("endsAt", { withTimezone: true, mode: "string" }).notNull(),
+    location: text("location").notNull(),
+    coverImageUrl: text("coverImageUrl"),
+    capacity: integer("capacity"),
+    registrationDeadline: timestamp("registrationDeadline", { withTimezone: true, mode: "string" }).notNull(),
+    ticketPrefix: text("ticketPrefix").notNull().default("PCT"),
+    ticketExpiresAt: timestamp("ticketExpiresAt", { withTimezone: true, mode: "string" }),
+    status: eventStatusEnum("status").notNull().default("DRAFT"),
+    formConfig: jsonb("formConfig").notNull().default({}),
+    invitationConfig: jsonb("invitationConfig").notNull().default({}),
+    landingConfig: jsonb("landingConfig").notNull().default({}),
+    brandOverride: jsonb("brandOverride"),
+    lcdConfig: jsonb("lcdConfig").notNull().default({ welcomeDurationSeconds: 10 }),
+    createdBy: uuid("createdBy").notNull().references(() => users.id, { onDelete: "restrict" }),
+    presetKey: eventPresetKeyEnum("presetKey"),
+    registrationMode: registrationModeEnum("registrationMode").notNull().default("OPEN"),
+    slotsEnabled: boolean("slotsEnabled").notNull().default(false),
+    companionsEnabled: boolean("companionsEnabled").notNull().default(false),
+    reminderConfig: jsonb("reminderConfig").notNull().default({ autoEnabled: false, offsetsHours: [] }),
+    notifyOnRejection: boolean("notifyOnRejection").notNull().default(false),
+    consentConfig: jsonb("consentConfig").notNull().default({ textVersion: "DRAFT-0.0", purposes: [] }),
+    embedConfig: jsonb("embedConfig").notNull().default({ enabled: false, allowedOrigins: [] }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("events_tenant_id_idx").on(table.tenantId),
+  ]
+);
+
+// 5. event_domains
+export const eventDomains = pgTable(
+  "event_domains",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
+    hostname: text("hostname").notNull().unique(),
+    type: domainTypeEnum("type").notNull().default("CUSTOM"),
+    isPrimary: boolean("isPrimary").notNull().default(false),
+    status: domainStatusEnum("status").notNull().default("PENDING_DNS"),
+    txtToken: text("txtToken"),
+    providerDomainId: text("providerDomainId"),
+    sslStatus: text("sslStatus"),
+    lastCheckedAt: timestamp("lastCheckedAt", { withTimezone: true, mode: "string" }),
+    lastError: text("lastError"),
+    verifiedAt: timestamp("verifiedAt", { withTimezone: true, mode: "string" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("event_domains_tenant_id_idx").on(table.tenantId),
+    index("event_domains_event_id_idx").on(table.eventId),
+  ]
+);
+
+// 6. event_assignments
+export const eventAssignments = pgTable(
+  "event_assignments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
+    userId: uuid("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+    assignmentRole: userRoleEnum("assignmentRole").notNull(),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("event_assignments_tenant_id_idx").on(table.tenantId),
+    index("event_assignments_user_id_idx").on(table.userId),
+  ]
+);
+
+// 7. agencies
+export const agencies = pgTable(
+  "agencies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    quota: integer("quota"),
+    isActive: boolean("isActive").notNull().default(true),
+    sortOrder: integer("sortOrder").notNull().default(0),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("agencies_tenant_id_idx").on(table.tenantId),
+    index("agencies_event_id_idx").on(table.eventId),
+  ]
+);
+
+// 8. attendee_types
+export const attendeeTypes = pgTable(
+  "attendee_types",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    colorHex: text("colorHex").notNull(),
+    quota: integer("quota"),
+    publicSelectable: boolean("publicSelectable").notNull().default(true),
+    receptionNote: text("receptionNote"),
+    sortOrder: integer("sortOrder").notNull().default(0),
+    isActive: boolean("isActive").notNull().default(true),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("attendee_types_tenant_id_idx").on(table.tenantId),
+    index("attendee_types_event_id_idx").on(table.eventId),
+  ]
+);
+
+// 9. event_time_slots
+export const eventTimeSlots = pgTable(
+  "event_time_slots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    startsAt: timestamp("startsAt", { withTimezone: true, mode: "string" }).notNull(),
+    endsAt: timestamp("endsAt", { withTimezone: true, mode: "string" }).notNull(),
+    capacity: integer("capacity"),
+    sortOrder: integer("sortOrder").notNull().default(0),
+    isActive: boolean("isActive").notNull().default(true),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("event_time_slots_tenant_id_idx").on(table.tenantId),
+    index("event_time_slots_event_id_idx").on(table.eventId),
+  ]
+);
+
+// 10. invite_imports
+export const inviteImports = pgTable(
+  "invite_imports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
+    importedBy: uuid("importedBy").notNull().references(() => users.id, { onDelete: "restrict" }),
+    totalRows: integer("totalRows").notNull().default(0),
+    importedCount: integer("importedCount").notNull().default(0),
+    duplicateCount: integer("duplicateCount").notNull().default(0),
+    errorCount: integer("errorCount").notNull().default(0),
+    errors: jsonb("errors").notNull().default([]),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("invite_imports_tenant_id_idx").on(table.tenantId),
+    index("invite_imports_event_id_idx").on(table.eventId),
+  ]
+);
+
+// 11. invite_list_entries
+export const inviteListEntries = pgTable(
+  "invite_list_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
+    importId: uuid("importId").notNull().references(() => inviteImports.id, { onDelete: "cascade" }),
+    fullName: text("fullName"),
+    phone: text("phone").notNull(),
+    email: text("email"),
+    agencyId: uuid("agencyId").references(() => agencies.id, { onDelete: "set null" }),
+    attendeeTypeId: uuid("attendeeTypeId").references(() => attendeeTypes.id, { onDelete: "set null" }),
+    timeSlotId: uuid("timeSlotId").references(() => eventTimeSlots.id, { onDelete: "set null" }),
+    status: inviteEntryStatusEnum("status").notNull().default("INVITED"),
+    registrationId: uuid("registrationId"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("invite_list_entries_tenant_id_idx").on(table.tenantId),
+    index("invite_list_entries_event_id_idx").on(table.eventId),
+    index("invite_list_entries_import_id_idx").on(table.importId),
+  ]
+);
+
+// 12. registrations
+export const registrations = pgTable(
+  "registrations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
+    agencyId: uuid("agencyId").notNull().references(() => agencies.id, { onDelete: "restrict" }),
+    attendeeTypeId: uuid("attendeeTypeId").notNull().references(() => attendeeTypes.id, { onDelete: "restrict" }),
+    timeSlotId: uuid("timeSlotId").references(() => eventTimeSlots.id, { onDelete: "restrict" }),
+    fullName: text("fullName").notNull(),
+    phone: text("phone").notNull(),
+    email: text("email").notNull(),
+    avatarUrl: text("avatarUrl"),
+    customFields: jsonb("customFields").notNull().default({}),
+    status: registrationStatusEnum("status").notNull().default("REGISTERED"),
+    plannedGuestCount: integer("plannedGuestCount").notNull().default(0),
+    actualGuestCount: integer("actualGuestCount"),
+    checkedInPartySize: integer("checkedInPartySize"),
+    registrationSource: registrationSourceEnum("registrationSource").notNull().default("PUBLIC"),
+    inviteEntryId: uuid("inviteEntryId").references(() => inviteListEntries.id, { onDelete: "set null" }),
+    ticketCode: text("ticketCode").unique(),
+    ticketSignature: text("ticketSignature"),
+    ticketVersion: integer("ticketVersion").notNull().default(1),
+    invitationImageUrl: text("invitationImageUrl"),
+    checkedInAt: timestamp("checkedInAt", { withTimezone: true, mode: "string" }),
+    checkedInBy: uuid("checkedInBy").references(() => users.id, { onDelete: "set null" }),
+    checkinMethod: checkinMethodEnum("checkinMethod"),
+    approvedBy: uuid("approvedBy").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: timestamp("approvedAt", { withTimezone: true, mode: "string" }),
+    rejectionReason: text("rejectionReason"),
+    sourceIp: text("sourceIp"),
+    userAgent: text("userAgent"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("registrations_tenant_id_idx").on(table.tenantId),
+    index("registrations_event_id_idx").on(table.eventId),
+    index("registrations_agency_id_idx").on(table.agencyId),
+    index("registrations_attendee_type_id_idx").on(table.attendeeTypeId),
+    index("registrations_time_slot_id_idx").on(table.timeSlotId),
+    index("registrations_invite_entry_id_idx").on(table.inviteEntryId),
+  ]
+);
+
+// 13. email_logs
+export const emailLogs = pgTable(
+  "email_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    registrationId: uuid("registrationId").notNull().references(() => registrations.id, { onDelete: "cascade" }),
+    eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
+    type: emailTypeEnum("type").notNull(),
+    toEmail: text("toEmail").notNull(),
+    fromDomain: text("fromDomain"),
+    subject: text("subject").notNull(),
+    status: emailStatusEnum("status").notNull().default("QUEUED"),
+    providerMessageId: text("providerMessageId"),
+    errorMessage: text("errorMessage"),
+    sentBy: emailSentByEnum("sentBy").notNull().default("SYSTEM"),
+    reminderOffsetHours: integer("reminderOffsetHours"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    sentAt: timestamp("sentAt", { withTimezone: true, mode: "string" }),
+  },
+  (table) => [
+    index("email_logs_tenant_id_idx").on(table.tenantId),
+    index("email_logs_event_id_idx").on(table.eventId),
+    index("email_logs_registration_id_idx").on(table.registrationId),
+  ]
+);
+
+// 14. email_settings
+export const emailSettings = pgTable(
+  "email_settings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "cascade" }),
+    scope: emailSettingsScopeEnum("scope").notNull(),
+    eventDomainId: uuid("eventDomainId").references(() => eventDomains.id, { onDelete: "cascade" }),
+    providerType: emailProviderTypeEnum("providerType").notNull().default("SMTP"),
+    fromName: text("fromName").notNull(),
+    fromEmail: text("fromEmail").notNull(),
+    smtpHost: text("smtpHost"),
+    smtpPort: integer("smtpPort"),
+    smtpUser: text("smtpUser"),
+    smtpPassEncrypted: text("smtpPassEncrypted"),
+    apiKeyEncrypted: text("apiKeyEncrypted"),
+    replyTo: text("replyTo"),
+    invitationSubject: text("invitationSubject").notNull(),
+    invitationBodyHtml: text("invitationBodyHtml").notNull(),
+    reminderSubject: text("reminderSubject").notNull(),
+    reminderBodyHtml: text("reminderBodyHtml").notNull(),
+    thankYouSubject: text("thankYouSubject"),
+    thankYouBodyHtml: text("thankYouBodyHtml"),
+    updatedBy: uuid("updatedBy").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("email_settings_tenant_id_idx").on(table.tenantId),
+  ]
+);
+
+// 15. jobs
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    type: jobTypeEnum("type").notNull(),
+    payload: jsonb("payload").notNull().default({}),
+    dedupeKey: text("dedupeKey").unique(),
+    status: jobStatusEnum("status").notNull().default("QUEUED"),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("lastError"),
+    runAfter: timestamp("runAfter", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("jobs_tenant_id_idx").on(table.tenantId),
+    index("jobs_status_run_after_idx").on(table.status, table.runAfter),
+  ]
+);
+
+// 16. audit_logs
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "set null" }),
+    actorUserId: uuid("actorUserId").references(() => users.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    entityType: text("entityType").notNull(),
+    entityId: uuid("entityId"),
+    detail: jsonb("detail").notNull().default({}),
+    ip: text("ip"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("audit_logs_tenant_id_idx").on(table.tenantId),
+    index("audit_logs_actor_user_id_idx").on(table.actorUserId),
+    index("audit_logs_entity_idx").on(table.entityType, table.entityId),
+  ]
+);
+
+// 17. event_integrations
+export const eventIntegrations = pgTable(
+  "event_integrations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    eventId: uuid("eventId").notNull().unique().references(() => events.id, { onDelete: "cascade" }),
+    enabled: boolean("enabled").notNull().default(false),
+    destinationUrl: text("destinationUrl").notNull().default(""),
+    signingSecretEncrypted: text("signingSecretEncrypted"),
+    events: jsonb("events").notNull().default([]),
+    updatedBy: uuid("updatedBy").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("event_integrations_tenant_id_idx").on(table.tenantId),
+  ]
+);
+
+// 18. integration_deliveries
+export const integrationDeliveries = pgTable(
+  "integration_deliveries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
+    integrationId: uuid("integrationId").notNull().references(() => eventIntegrations.id, { onDelete: "cascade" }),
+    registrationId: uuid("registrationId").references(() => registrations.id, { onDelete: "set null" }),
+    eventKind: integrationEventKindEnum("eventKind").notNull(),
+    dedupeKey: text("dedupeKey").notNull().unique(),
+    status: integrationDeliveryStatusEnum("status").notNull().default("QUEUED"),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("lastError"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    sentAt: timestamp("sentAt", { withTimezone: true, mode: "string" }),
+  },
+  (table) => [
+    index("integration_deliveries_tenant_id_idx").on(table.tenantId),
+    index("integration_deliveries_event_id_idx").on(table.eventId),
+    index("integration_deliveries_integration_id_idx").on(table.integrationId),
+    index("integration_deliveries_registration_id_idx").on(table.registrationId),
+  ]
+);
+
+// 19. registration_consents
+export const registrationConsents = pgTable(
+  "registration_consents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
+    registrationId: uuid("registrationId").references(() => registrations.id, { onDelete: "set null" }),
+    purposeKey: consentPurposeKeyEnum("purposeKey").notNull(),
+    granted: boolean("granted").notNull(),
+    textVersion: text("textVersion").notNull(),
+    textHash: text("textHash").notNull(),
+    source: consentSourceEnum("source").notNull(),
+    ip: text("ip"),
+    userAgent: text("userAgent"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("registration_consents_tenant_id_idx").on(table.tenantId),
+  ]
+);
+
+// -----------------------------------------------------------------------------
+// Relations
+// -----------------------------------------------------------------------------
+
+export const tenantsRelations = relations(tenants, ({ many, one }) => ({
+  users: many(users),
+  events: many(events),
+  invitationTemplates: many(invitationTemplates),
+  emailSettings: many(emailSettings),
+  createdByUser: one(users, {
+    fields: [tenants.createdBy],
+    references: [users.id],
+  }),
+}));
+
+export const usersRelations = relations(users, ({ one, many }) => ({
+  tenant: one(tenants, {
+    fields: [users.tenantId],
+    references: [tenants.id],
+  }),
+  assignments: many(eventAssignments),
+  createdEvents: many(events),
+}));
+
+export const eventsRelations = relations(events, ({ one, many }) => ({
+  tenant: one(tenants, {
+    fields: [events.tenantId],
+    references: [tenants.id],
+  }),
+  createdByUser: one(users, {
+    fields: [events.createdBy],
+    references: [users.id],
+  }),
+  domains: many(eventDomains),
+  assignments: many(eventAssignments),
+  agencies: many(agencies),
+  attendeeTypes: many(attendeeTypes),
+  timeSlots: many(eventTimeSlots),
+  inviteImports: many(inviteImports),
+  inviteListEntries: many(inviteListEntries),
+  registrations: many(registrations),
+  integration: one(eventIntegrations, {
+    fields: [events.id],
+    references: [eventIntegrations.eventId],
+  }),
+}));
+
+export const agenciesRelations = relations(agencies, ({ one, many }) => ({
+  event: one(events, {
+    fields: [agencies.eventId],
+    references: [events.id],
+  }),
+  registrations: many(registrations),
+}));
+
+export const attendeeTypesRelations = relations(attendeeTypes, ({ one, many }) => ({
+  event: one(events, {
+    fields: [attendeeTypes.eventId],
+    references: [events.id],
+  }),
+  registrations: many(registrations),
+}));
+
+export const eventTimeSlotsRelations = relations(eventTimeSlots, ({ one, many }) => ({
+  event: one(events, {
+    fields: [eventTimeSlots.eventId],
+    references: [events.id],
+  }),
+  registrations: many(registrations),
+}));
+
+export const registrationsRelations = relations(registrations, ({ one, many }) => ({
+  event: one(events, {
+    fields: [registrations.eventId],
+    references: [events.id],
+  }),
+  agency: one(agencies, {
+    fields: [registrations.agencyId],
+    references: [agencies.id],
+  }),
+  attendeeType: one(attendeeTypes, {
+    fields: [registrations.attendeeTypeId],
+    references: [attendeeTypes.id],
+  }),
+  timeSlot: one(eventTimeSlots, {
+    fields: [registrations.timeSlotId],
+    references: [eventTimeSlots.id],
+  }),
+  checkedInByUser: one(users, {
+    fields: [registrations.checkedInBy],
+    references: [users.id],
+  }),
+  approvedByUser: one(users, {
+    fields: [registrations.approvedBy],
+    references: [users.id],
+  }),
+  emailLogs: many(emailLogs),
+  consents: many(registrationConsents),
+}));

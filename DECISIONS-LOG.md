@@ -56,3 +56,15 @@ Mọi điểm dùng giá trị mặc định khoá cứng ở mục **F.3 / §16
 | 2 | **ESP + `fromEmail` thật** để kiểm chứng gửi email thật (PNG đính kèm + ảnh inline) ở Task T4 | **CHƯA CẤP:** Chưa có thông tin ESP thật và địa chỉ `fromEmail` thật. | Không chặn T1–T3 (code qua cấu hình động), nhưng **bắt buộc phải có trước khi thực hiện và nghiệm thu Task T4** (F.2, F.8). |
 | 3 | **Sự kiện đầu tiên + danh sách Sàn chính thức** (và văn bản đồng ý §25.9 đã được pháp chế duyệt) | **CHƯA CẤP:** Chưa có dữ liệu sự kiện/Sàn thật và văn bản pháp chế duyệt. | Không chặn T1–T3 (dùng seed mẫu có đánh dấu mẫu theo §22), nhưng **bắt buộc phải có trước khi mở sự kiện thật / nghiệm thu cuối** (F.2, F.7, F.8). |
 | 4 | **Giới hạn custom domain của gói Vercel** | **ĐÃ RÕ TRẠNG THÁI:** Phase 1 khởi đầu chạy `SAAS_ENABLED=false` (single-tenant trên domain chính), chưa dùng custom domain của khách cho tới Task T10. Khi mở T10 sẽ kiểm tra số lượng domain trống trên gói Vercel của đội vận hành. | Không chặn T0–T9. |
+
+---
+
+## 3. Các quyết định chốt tại Task T1 (§22, §24, F.4)
+
+| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
+|---|---|---|
+| Đánh dấu sự kiện mẫu trong DB | Lưu cờ `isSample: true` trong cột JSONB `events.formConfig` (đồng thời đặt slug `mau-picity-sky-park` và tên có chữ `[MẪU]`). Không thêm cột ngoài §9.1. Mọi query đếm nghiệp vụ/Dashboard và kiểm tra hạn mức gói SaaS loại sự kiện mẫu bằng điều kiện `COALESCE((events.form_config->>'isSample')::boolean, false) = false` | §18.4, §22 mục 4 |
+| Kết nối DB & RLS đa lớp | App chạy qua Supabase Pooler (IPv4 `aws-1-ap-southeast-1.pooler.supabase.com:5432/6543`). Runtime query nghiệp vụ thực hiện trong transaction với `SET LOCAL ROLE checkin_app` (role không có `BYPASSRLS`) và `set_config('app.current_tenant_id', ...)`. Mọi query tầng code vẫn bắt buộc lọc `where(eq(table.tenantId, tenantId))` theo §12.6 | §9.2, §12.6, §17.3 |
+| Idempotency của Seed | Seed script (`scripts/seed.ts`) kiểm tra và ghi đè an toàn (upsert/idempotent) theo các khoá duy nhất: `tenants.slug`, `users.email`, `invitation_templates.key`, `events.slug`, `attendee_types.(eventId, code)`, `agencies.(tenantId, eventId, name)` | §22 |
+| Bộ 4 mẫu thiệp hệ thống | Seed đúng 4 mẫu: `navy-sang-trong`, `hien-dai-cyan`, `toi-gian`, `le-hoi` với cấu hình bố cục, màu sắc, font Be Vietnam Pro/hệ thống, không in SĐT/Email | §19.2, §22 mục 2 |
+| Bộ 3 preset sự kiện hệ thống | Seed cấu hình cho `LE_MO_BAN`, `THAM_QUAN_NHA_MAU`, `SU_KIEN_MO` và 5 loại người tham dự mặc định (`SALE`, `KHACH`, `VIP`, `NHAN_SU`, `DOI_TAC`) | §25.1, §25.2, §25.11 |

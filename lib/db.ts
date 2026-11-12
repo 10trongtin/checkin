@@ -1,0 +1,84 @@
+import { drizzle, NodePgDatabase } from "drizzle-orm/node-postgres";
+import pg from "pg";
+import * as schema from "@/db/schema";
+import "dotenv/config";
+
+const { Pool } = pg;
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __globalPgPool: pg.Pool | undefined;
+}
+
+export function getPool(): pg.Pool {
+  if (!global.__globalPgPool) {
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) {
+      throw new Error("DATABASE_URL environment variable is missing");
+    }
+    global.__globalPgPool = new Pool({
+      connectionString,
+      ssl: { rejectUnauthorized: false },
+      max: 10,
+      idleTimeoutMillis: 30000,
+    });
+  }
+  return global.__globalPgPool;
+}
+
+/**
+ * Base database client (system/seed/admin operations).
+ */
+export const db = drizzle(getPool(), { schema });
+
+export type AppDatabase = NodePgDatabase<typeof schema>;
+
+/**
+ * Defense-in-depth tenant execution (§9.2, §12.6, §17.3):
+ * 1. Switches to `checkin_app` role inside transaction (NOBYPASSRLS).
+ * 2. Sets `app.current_tenant_id` session config for Postgres RLS policies.
+ * 3. Any query must still explicitly filter `tenantId` in application code.
+ */
+export async function withTenantContext<T>(
+  tenantId: string,
+  callback: (tx: AppDatabase) => Promise<T>
+): Promise<T> {
+  if (!tenantId) {
+    throw new Error("Tenant ID is required for withTenantContext");
+  }
+
+  const pool = getPool();
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+    // Switch to application role without BYPASSRLS
+    await client.query("SET LOCAL ROLE checkin_app");
+    // Set tenant context for RLS
+    await client.query(
+      "SELECT set_config('app.current_tenant_id', $1, true)",
+      [tenantId]
+    );
+
+    const txDb = drizzle(client, { schema });
+    const result = await callback(txDb);
+
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // rollback failure ignored if connection already broken
+    }
+    throw error;
+  } finally {
+    // Reset local role before releasing back to pool
+    try {
+      await client.query("RESET ROLE");
+    } catch {
+      // ignore
+    }
+    client.release();
+  }
+}

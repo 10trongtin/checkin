@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+
+# Env — chỉ commit .env.example, không bao giờ commit giá trị thật (§13, §20.4)
+.env
+.env.*
+!.env.example
+
+# MCP config có thể chứa token cá nhân (§20.4)
+mcp_config.json
+
+# Drizzle introspection output (nguồn thật của DB là supabase/migrations)
+drizzle/generated/
+
+# Misc
+*.log
+.DS_Store
+coverage/
+*.tsbuildinfo
+.vercel
