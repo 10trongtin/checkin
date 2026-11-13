@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { getOfflineFallbackList } from "@/lib/checkin/service";
+import { formatVietnamTimestamp } from "@/lib/format/datetime";
 
 /**
  * API #31: GET /api/admin/events/[id]/fallback-list (§9.3, §25.10)
@@ -143,7 +144,7 @@ function generatePrintableHtml(data: any): string {
       <div style="text-align: right;">
         <div style="font-size: 13px; font-weight: bold; color: #dc2626;">DỰ PHÒNG MẤT MẠNG HOÀN TOÀN</div>
         <div style="font-size: 12px; color: #64748b; margin-top: 4px;">Tổng số người: <strong>${data.totalAttendees}</strong></div>
-        <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">Thời điểm chốt: ${escapeXml(new Date(data.snapshotAt).toLocaleString("vi-VN"))}</div>
+        <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">Thời điểm chốt: ${escapeXml(formatVietnamTimestamp(data.snapshotAt))}</div>
       </div>
     </div>
     <div style="margin-top: 10px; font-size: 12px; color: #b91c1c; background: #fef2f2; padding: 6px 10px; border-radius: 4px;">

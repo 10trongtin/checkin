@@ -52,6 +52,11 @@ interface EventData {
   startsAt: string;
   endsAt: string;
   status: string;
+  lcdConfig?: {
+    token?: string;
+    welcomeDurationSeconds?: number;
+    standbyMessage?: string;
+  };
 }
 
 export default function EventDashboardPage() {
@@ -146,7 +151,11 @@ export default function EventDashboardPage() {
             📱 Màn hình Quét QR
           </Link>
           <Link
-            href={`/lcd/${eventId}`}
+            href={
+              event.lcdConfig?.token
+                ? `/lcd/${eventId}?token=${encodeURIComponent(event.lcdConfig.token)}`
+                : `/lcd/${eventId}`
+            }
             target="_blank"
             className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow-xs"
             style={{ backgroundColor: "#0A2969" }}

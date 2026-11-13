@@ -3,6 +3,7 @@ import { Resvg } from "@resvg/resvg-js";
 import fs from "fs";
 import path from "path";
 import { buildQrPayload, generateQrDataUrl } from "./qr";
+import { formatVietnamCardDateTime } from "@/lib/format/datetime";
 
 export interface RenderInvitationParams {
   ticketCode: string;
@@ -58,16 +59,7 @@ function loadFonts() {
 
 function formatDate(dateInput: string | Date): string {
   try {
-    const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
-    if (isNaN(d.getTime())) return String(dateInput);
-
-    const day = String(d.getDate()).padStart(2, "0");
-    const month = String(d.getMonth() + 1).padStart(2, "0");
-    const year = d.getFullYear();
-    const hours = String(d.getHours()).padStart(2, "0");
-    const minutes = String(d.getMinutes()).padStart(2, "0");
-
-    return `${hours}:${minutes} — Ngày ${day}/${month}/${year}`;
+    return formatVietnamCardDateTime(dateInput);
   } catch {
     return String(dateInput);
   }

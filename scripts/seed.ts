@@ -10,6 +10,7 @@ import {
   agencies,
 } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
+import { randomBytes } from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { SYSTEM_INVITATION_TEMPLATES } from "@/lib/templates";
 import { DEFAULT_ATTENDEE_TYPES, EVENT_PRESETS } from "@/lib/presets";
@@ -282,6 +283,8 @@ async function runSeed() {
           templateKey: "navy-sang-trong",
         },
         lcdConfig: {
+          token: randomBytes(16).toString("hex"),
+          standbyMessage: "Chào mừng Quý khách đến với sự kiện",
           welcomeDurationSeconds: 10,
         },
       })
@@ -290,7 +293,28 @@ async function runSeed() {
     console.log(`  -> Created sample event: ${ev.name} (${ev.slug})`);
   } else {
     sampleEventId = existingEvent.id;
-    console.log(`  -> Sample event already exists: ${existingEvent.name} (${existingEvent.id})`);
+    const prevLcd =
+      typeof existingEvent.lcdConfig === "object" && existingEvent.lcdConfig
+        ? (existingEvent.lcdConfig as Record<string, any>)
+        : {};
+    await db
+      .update(events)
+      .set({
+        slotsEnabled: thamQuanPreset.slotsEnabled,
+        companionsEnabled: thamQuanPreset.companionsEnabled,
+        consentConfig: {
+          textVersion: "DRAFT-0.0",
+          purposes: thamQuanPreset.consentConfig.purposes,
+        },
+        lcdConfig: {
+          standbyMessage: "Chào mừng Quý khách đến với sự kiện",
+          welcomeDurationSeconds: 10,
+          ...prevLcd,
+          token: prevLcd.token || randomBytes(16).toString("hex"),
+        },
+      })
+      .where(eq(events.id, sampleEventId));
+    console.log(`  -> Updated existing sample event: ${existingEvent.name} (${existingEvent.id})`);
   }
 
   // 5. Default Attendee Types, Slots, Agencies for Sample Event (§25.2, §25.3, §25.5)

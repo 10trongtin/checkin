@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { LogoutButton } from "@/components/admin/logout-button";
+import { formatVietnamTime, formatVietnamTimestamp } from "@/lib/format/datetime";
 
 interface AttendeeTypeSummary {
   id: string;
@@ -694,7 +695,7 @@ export default function ReceptionCheckinPage() {
                   </div>
                   {lastResult.firstCheckedInAt && (
                     <div style={{ fontSize: "12px", color: "#FDE68A", marginTop: "4px" }}>
-                      Check-in lần đầu lúc: {new Date(lastResult.firstCheckedInAt).toLocaleTimeString("vi-VN")}
+                      Check-in lần đầu lúc: {formatVietnamTime(lastResult.firstCheckedInAt)}
                     </div>
                   )}
                 </div>
@@ -836,7 +837,7 @@ export default function ReceptionCheckinPage() {
 
                 {manualLookupData.checkedInAt ? (
                   <div style={{ marginTop: "12px", padding: "8px", backgroundColor: "#78350F", borderRadius: "6px", fontSize: "12px" }}>
-                    ⚠️ Khách đã check-in lúc: {new Date(manualLookupData.checkedInAt).toLocaleString("vi-VN")}
+                    ⚠️ Khách đã check-in lúc: {formatVietnamTimestamp(manualLookupData.checkedInAt)}
                   </div>
                 ) : (
                   <div style={{ marginTop: "14px" }}>

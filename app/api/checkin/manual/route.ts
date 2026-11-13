@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { manualLookup, verifyAndCheckIn } from "@/lib/checkin/service";
 import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
+import { triggerBackgroundJobDrain } from "@/lib/jobs/trigger";
 
 /**
  * API #7: POST /api/checkin/manual (§9.3, §10.1)
@@ -65,6 +66,10 @@ export async function POST(request: NextRequest) {
       checkedInBy: ctx.userId,
       checkinMethod: "MANUAL",
     });
+
+    if (result.result === "SUCCESS") {
+      triggerBackgroundJobDrain(10, ctx.tenantId);
+    }
 
     return NextResponse.json(result, { status: 200 });
   } catch (error: any) {

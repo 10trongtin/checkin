@@ -8,6 +8,8 @@ import { invalidateHostCache } from "@/lib/saas/host";
 import { getEffectiveEventUrls } from "@/lib/saas/config";
 import { logAudit } from "@/lib/audit/log";
 import * as XLSX from "xlsx";
+import { randomBytes } from "crypto";
+import { formatVietnamTimestamp } from "@/lib/format/datetime";
 
 export interface CreateEventInput {
   name: string;
@@ -67,6 +69,11 @@ export interface UpdateEventInput {
   embedConfig?: any;
   notifyOnRejection?: boolean;
   confirmImportLater?: boolean;
+}
+
+/** Generates a random secret token for LCD display URL access (§10.2). */
+function generateLcdToken(): string {
+  return randomBytes(16).toString("hex");
 }
 
 /**
@@ -347,6 +354,7 @@ export async function createAdminEvent(
         },
         brandOverride: input.brandOverride ?? null,
         lcdConfig: {
+          token: generateLcdToken(),
           welcomeDurationSeconds: 10,
           standbyMessage: `Chào mừng Quý khách đến với ${input.name}`,
         },
@@ -497,7 +505,10 @@ export async function cloneAdminEvent(
         invitationConfig: src.invitationConfig,
         landingConfig: src.landingConfig,
         brandOverride: src.brandOverride,
-        lcdConfig: src.lcdConfig,
+        lcdConfig: {
+          ...(typeof src.lcdConfig === "object" && src.lcdConfig ? (src.lcdConfig as any) : {}),
+          token: generateLcdToken(),
+        },
         registrationMode: src.registrationMode,
         slotsEnabled: src.slotsEnabled,
         companionsEnabled: src.companionsEnabled,
@@ -765,7 +776,17 @@ export async function updateAdminEvent(
   if (input.landingConfig !== undefined) updateData.landingConfig = input.landingConfig;
   if (input.formConfig !== undefined) updateData.formConfig = input.formConfig;
   if (input.invitationConfig !== undefined) updateData.invitationConfig = input.invitationConfig;
-  if (input.lcdConfig !== undefined) updateData.lcdConfig = input.lcdConfig;
+  if (input.lcdConfig !== undefined) {
+    const prevLcd =
+      typeof existing.lcdConfig === "object" && existing.lcdConfig ? (existing.lcdConfig as any) : {};
+    const nextLcd =
+      typeof input.lcdConfig === "object" && input.lcdConfig ? (input.lcdConfig as any) : {};
+    updateData.lcdConfig = {
+      ...prevLcd,
+      ...nextLcd,
+      token: nextLcd.token || prevLcd.token || generateLcdToken(),
+    };
+  }
   if (input.status !== undefined) updateData.status = input.status;
   if (input.registrationMode !== undefined) updateData.registrationMode = input.registrationMode;
   if (input.slotsEnabled !== undefined) updateData.slotsEnabled = input.slotsEnabled;
@@ -1093,9 +1114,9 @@ export async function exportEventExcelBuffer(tenantId: string, eventId: string):
     "Tổng số người thực vào": r.checkedInPartySize ?? "—",
     "Trạng thái": statusLabels[r.status] || r.status,
     "Nguồn đăng ký": sourceLabels[r.registrationSource] || r.registrationSource,
-    "Giờ đăng ký": r.createdAt ? new Date(r.createdAt).toLocaleString("vi-VN") : "—",
-    "Giờ duyệt": r.approvedAt ? new Date(r.approvedAt).toLocaleString("vi-VN") : "—",
-    "Giờ check-in": r.checkedInAt ? new Date(r.checkedInAt).toLocaleString("vi-VN") : "—",
+    "Giờ đăng ký": r.createdAt ? formatVietnamTimestamp(r.createdAt) : "—",
+    "Giờ duyệt": r.approvedAt ? formatVietnamTimestamp(r.approvedAt) : "—",
+    "Giờ check-in": r.checkedInAt ? formatVietnamTimestamp(r.checkedInAt) : "—",
     "Kênh check-in": r.checkinMethod ? (r.checkinMethod === "QR" ? "Quét mã QR" : "Thủ công") : "—",
   }));
 

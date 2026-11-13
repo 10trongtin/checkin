@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { eq, and, sql, lte, inArray } from "drizzle-orm";
+import { eq, and, sql, lte, inArray, asc } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { sendRegistrationEmail } from "@/lib/email/service";
@@ -308,22 +308,41 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
  * Worker polling loop that executes queued jobs up to batchSize.
  */
 export async function processNextJobs(batchSize = 10, tenantId?: string): Promise<JobProcessResult> {
-  const conditions = [
-    eq(schema.jobs.status, "QUEUED"),
-    lte(schema.jobs.runAfter, new Date().toISOString()),
-  ];
-  if (tenantId) {
-    conditions.push(eq(schema.jobs.tenantId, tenantId));
-  }
+  const claimedJobs = await db.transaction(async (tx) => {
+    const conditions = [
+      eq(schema.jobs.status, "QUEUED"),
+      lte(schema.jobs.runAfter, new Date().toISOString()),
+    ];
+    if (tenantId) {
+      conditions.push(eq(schema.jobs.tenantId, tenantId));
+    }
 
-  const queuedJobs = await db
-    .select()
-    .from(schema.jobs)
-    .where(and(...conditions))
-    .orderBy(schema.jobs.createdAt)
-    .limit(batchSize);
+    const queuedJobs = await tx
+      .select()
+      .from(schema.jobs)
+      .where(and(...conditions))
+      .orderBy(asc(schema.jobs.attempts), asc(schema.jobs.createdAt))
+      .limit(batchSize)
+      .for("update", { skipLocked: true });
 
-  if (queuedJobs.length === 0) {
+    if (queuedJobs.length === 0) {
+      return [];
+    }
+
+    // Atomically mark claimed jobs as RUNNING before releasing row locks
+    const jobIds = queuedJobs.map((j) => j.id);
+    await tx
+      .update(schema.jobs)
+      .set({
+        status: "RUNNING",
+        updatedAt: new Date().toISOString(),
+      })
+      .where(inArray(schema.jobs.id, jobIds));
+
+    return queuedJobs;
+  });
+
+  if (claimedJobs.length === 0) {
     return {
       processed: 0,
       succeeded: 0,
@@ -332,21 +351,11 @@ export async function processNextJobs(batchSize = 10, tenantId?: string): Promis
     };
   }
 
-  // Atomically lock jobs by setting status = 'RUNNING'
-  const jobIds = queuedJobs.map((j) => j.id);
-  await db
-    .update(schema.jobs)
-    .set({
-      status: "RUNNING",
-      updatedAt: new Date().toISOString(),
-    })
-    .where(inArray(schema.jobs.id, jobIds));
-
   let succeeded = 0;
   let failed = 0;
   const results: JobProcessResult["results"] = [];
 
-  for (const job of queuedJobs) {
+  for (const job of claimedJobs) {
     const outcome = await processJob(job);
     if (outcome.status === "SUCCEEDED") {
       succeeded++;
@@ -363,7 +372,7 @@ export async function processNextJobs(batchSize = 10, tenantId?: string): Promis
   }
 
   return {
-    processed: queuedJobs.length,
+    processed: claimedJobs.length,
     succeeded,
     failed,
     results,

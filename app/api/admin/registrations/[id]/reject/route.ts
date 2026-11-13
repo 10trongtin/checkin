@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
 import { rejectRegistration } from "@/lib/registration/approval";
+import { triggerBackgroundJobDrain } from "@/lib/jobs/trigger";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
@@ -52,6 +53,8 @@ export async function POST(
         { status: result.statusCode }
       );
     }
+
+    triggerBackgroundJobDrain(10, ctx.tenantId);
 
     return NextResponse.json(
       { message: result.message },

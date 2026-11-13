@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { formatVietnamTicketDateTime } from "@/lib/format/datetime";
 
 interface TicketData {
   ticketCode: string;
@@ -24,16 +25,7 @@ export function TicketClientView({ ticketData }: { ticketData: TicketData }) {
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [emailStatus, setEmailStatus] = useState<string | null>(null);
 
-  const startDate = new Date(ticketData.eventStartsAt);
-  const formattedDateTime = `${startDate.toLocaleTimeString("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
-  })} • ${startDate.toLocaleDateString("vi-VN", {
-    weekday: "long",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  })}`;
+  const formattedDateTime = formatVietnamTicketDateTime(ticketData.eventStartsAt);
 
   const handleSendEmail = async () => {
     setIsSendingEmail(true);

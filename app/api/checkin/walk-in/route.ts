@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { walkInRegisterAndCheckIn } from "@/lib/checkin/service";
 import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
+import { triggerBackgroundJobDrain } from "@/lib/jobs/trigger";
 
 /**
  * API #29: POST /api/checkin/walk-in (§9.3, §25.6)
@@ -66,6 +67,8 @@ export async function POST(request: NextRequest) {
       const status = code.endsWith("_FULL") ? 409 : 422;
       return NextResponse.json({ error: result.error }, { status });
     }
+
+    triggerBackgroundJobDrain(10, ctx.tenantId);
 
     return NextResponse.json(result, { status: 201 });
   } catch (error: any) {

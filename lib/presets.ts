@@ -42,6 +42,24 @@ export interface EventPresetConfig {
   };
 }
 
+export const DEFAULT_CONSENT_PURPOSES: EventPresetConfig["consentConfig"]["purposes"] = [
+  {
+    purposeKey: "EVENT_PROCESSING",
+    label: "Đồng ý xử lý dữ liệu để xác nhận, cấp vé và tổ chức check-in sự kiện (bắt buộc).",
+    required: true,
+  },
+  {
+    purposeKey: "LCD_DISPLAY",
+    label: "Đồng ý hiển thị tên và ảnh chào mừng trên màn hình lớn LCD khi đón tiếp.",
+    required: false,
+  },
+  {
+    purposeKey: "MARKETING",
+    label: "Đồng ý nhận thông tin về các sự kiện và ưu đãi liên quan từ ban tổ chức.",
+    required: false,
+  },
+];
+
 export const EVENT_PRESETS: Record<string, EventPresetConfig> = {
   LE_MO_BAN: {
     presetKey: "LE_MO_BAN",
@@ -65,23 +83,7 @@ export const EVENT_PRESETS: Record<string, EventPresetConfig> = {
     },
     consentConfig: {
       textVersion: "DRAFT-0.0",
-      purposes: [
-        {
-          purposeKey: "EVENT_PROCESSING",
-          label: "Đồng ý xử lý dữ liệu để xác nhận và gửi vé check-in sự kiện (bắt buộc).",
-          required: true,
-        },
-        {
-          purposeKey: "LCD_DISPLAY",
-          label: "Đồng ý hiển thị tên và ảnh chào mừng trên màn hình lớn LCD khi check-in.",
-          required: false,
-        },
-        {
-          purposeKey: "MARKETING",
-          label: "Đồng ý nhận thông tin cập nhật các dự án tiếp theo của Pi Group.",
-          required: false,
-        },
-      ],
+      purposes: DEFAULT_CONSENT_PURPOSES.map((p) => ({ ...p })),
     },
   },
 
@@ -107,18 +109,7 @@ export const EVENT_PRESETS: Record<string, EventPresetConfig> = {
     },
     consentConfig: {
       textVersion: "DRAFT-0.0",
-      purposes: [
-        {
-          purposeKey: "EVENT_PROCESSING",
-          label: "Đồng ý xử lý dữ liệu để sắp xếp khung giờ tham quan nhà mẫu (bắt buộc).",
-          required: true,
-        },
-        {
-          purposeKey: "LCD_DISPLAY",
-          label: "Đồng ý hiển thị tên và ảnh chào mừng trên màn hình lớn LCD khi đón tiếp.",
-          required: false,
-        },
-      ],
+      purposes: DEFAULT_CONSENT_PURPOSES.map((p) => ({ ...p })),
     },
   },
 
@@ -144,13 +135,7 @@ export const EVENT_PRESETS: Record<string, EventPresetConfig> = {
     },
     consentConfig: {
       textVersion: "DRAFT-0.0",
-      purposes: [
-        {
-          purposeKey: "EVENT_PROCESSING",
-          label: "Đồng ý xử lý dữ liệu để nhận vé tham dự sự kiện (bắt buộc).",
-          required: true,
-        },
-      ],
+      purposes: DEFAULT_CONSENT_PURPOSES.map((p) => ({ ...p })),
     },
   },
 };

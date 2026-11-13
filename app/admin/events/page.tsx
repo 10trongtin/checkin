@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { formatVietnamCompactDateTime } from "@/lib/format/datetime";
 
 interface EventItem {
   id: string;
@@ -202,7 +203,7 @@ export default function AdminEventsPage() {
         </div>
         <Link
           href="/admin/events/new"
-          className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl font-bold text-sm text-white shadow-sm hover:opacity-95 transition-opacity"
+          className="inline-flex items-center justify-center min-h-11 px-5 py-2.5 rounded-xl font-bold text-sm text-white shadow-sm hover:opacity-95 transition-opacity w-full sm:w-auto"
           style={{ backgroundColor: "#0A2969" }}
         >
           <span className="mr-1.5 text-base leading-none">+</span> Tạo sự kiện mới
@@ -210,8 +211,8 @@ export default function AdminEventsPage() {
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-6">
-        <div className="flex items-center space-x-1 bg-white p-1 rounded-xl border border-slate-200 w-full sm:w-auto">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 mt-6">
+        <div className="flex flex-wrap items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 w-full sm:w-auto">
           {[
             { id: "ALL", label: "Tất cả" },
             { id: "OPEN", label: "Đang mở" },
@@ -222,7 +223,7 @@ export default function AdminEventsPage() {
               type="button"
               key={tab.id}
               onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              className={`min-h-[38px] px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 statusFilter === tab.id
                   ? "bg-slate-900 text-white shadow-xs"
                   : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
@@ -275,18 +276,14 @@ export default function AdminEventsPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4">
             {events.map((ev) => {
-              const starts = new Date(ev.startsAt);
-              const formattedDate = `${starts.toLocaleTimeString("vi-VN", {
-                hour: "2-digit",
-                minute: "2-digit",
-              })} • ${starts.toLocaleDateString("vi-VN")}`;
+              const formattedDate = formatVietnamCompactDateTime(ev.startsAt);
 
               return (
                 <div
                   key={ev.id}
-                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-slate-300 transition-colors flex flex-col md:flex-row items-start md:items-center justify-between gap-5"
+                  className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs hover:border-slate-300 transition-colors flex flex-col md:flex-row items-start md:items-center justify-between gap-5 overflow-hidden"
                 >
-                  <div className="flex-1 min-w-0">
+                  <div className="w-full md:flex-1 min-w-0">
                     <div className="flex items-center space-x-2.5 mb-1.5 flex-wrap gap-y-1">
                       {getStatusBadge(ev.status)}
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
@@ -300,18 +297,18 @@ export default function AdminEventsPage() {
                     </div>
                     <Link
                       href={`/admin/events/${ev.id}/dashboard`}
-                      className="text-base font-bold text-slate-900 hover:text-blue-800 transition-colors block truncate"
+                      className="text-base font-bold text-slate-900 hover:text-blue-800 transition-colors block w-full break-words"
                     >
                       {ev.name}
                     </Link>
-                    <div className="flex items-center text-xs text-slate-500 mt-1 space-x-4 flex-wrap gap-y-1">
+                    <div className="flex items-center text-xs text-slate-500 mt-1 gap-x-4 flex-wrap gap-y-1 min-w-0">
                       <span>⏰ {formattedDate}</span>
-                      <span>📍 {ev.location}</span>
+                      <span className="break-words">📍 {ev.location}</span>
                       <a
                         href={ev.effectiveUrls?.usesSubdomain ? ev.effectiveUrls.landingUrl : `/e/${ev.slug}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-mono text-[11px] text-blue-700 hover:underline truncate max-w-xs"
+                        className="font-mono text-[11px] text-blue-700 hover:underline truncate max-w-full sm:max-w-xs"
                       >
                         {ev.effectiveUrls?.usesSubdomain ? ev.effectiveUrls.landingUrl : `/e/${ev.slug}`}
                       </a>
@@ -319,7 +316,7 @@ export default function AdminEventsPage() {
                   </div>
 
                   {/* Summary Numbers */}
-                  <div className="flex items-center space-x-6 border-y md:border-y-0 md:border-x border-slate-100 py-3 md:py-0 md:px-6 w-full md:w-auto justify-around">
+                  <div className="flex items-center space-x-6 border-y md:border-y-0 md:border-x border-slate-100 py-3 md:py-0 md:px-6 w-full md:w-auto justify-around shrink-0">
                     <div className="text-center">
                       <div className="text-lg font-black text-slate-900 leading-none">
                         {ev.stats.registered}
@@ -338,24 +335,24 @@ export default function AdminEventsPage() {
                   </div>
 
                   {/* Action buttons */}
-                  <div className="flex items-center space-x-2 w-full md:w-auto justify-end">
+                  <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-start sm:justify-end shrink-0">
                     <Link
                       href={`/admin/events/${ev.id}/dashboard`}
-                      className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow-xs"
+                      className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow-xs"
                       style={{ backgroundColor: "#0A2969" }}
                     >
                       Bảng điều khiển
                     </Link>
                     <Link
                       href={`/admin/events/${ev.id}/wizard`}
-                      className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
+                      className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
                     >
                       Cấu hình
                     </Link>
                     <button
                       type="button"
                       onClick={() => openCloneModal(ev)}
-                      className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center min-h-[38px] px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                       title="Nhân bản cấu hình sự kiện"
                     >
                       Nhân bản

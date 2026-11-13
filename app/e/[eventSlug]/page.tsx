@@ -6,6 +6,7 @@ import { getPublicEventData } from "@/lib/registration/service";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
 import { SuspendedView } from "@/components/suspended-view";
 import { RegistrationForm } from "@/components/registration-form";
+import { formatVietnamLongDate, formatVietnamTime } from "@/lib/format/datetime";
 
 interface PageProps {
   params: Promise<{ eventSlug: string }>;
@@ -94,17 +95,8 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
   const primaryColor = branding.primaryColor || "#0A2969";
   const secondaryColor = branding.secondaryColor || "#00D2D3";
 
-  const startDate = new Date(event.startsAt);
-  const formattedDate = startDate.toLocaleDateString("vi-VN", {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-  const formattedTime = startDate.toLocaleTimeString("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const formattedDate = formatVietnamLongDate(event.startsAt);
+  const formattedTime = formatVietnamTime(event.startsAt);
 
   const heroImage = landingConfig.heroImageUrl || event.coverImageUrl;
   const showIntro = landingConfig.hideIntro !== true;

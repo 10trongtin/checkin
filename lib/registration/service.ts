@@ -205,14 +205,21 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
   ];
 
   if (Array.isArray(rawConsentConfig.purposes) && rawConsentConfig.purposes.length > 0) {
-    for (const p of rawConsentConfig.purposes) {
-      consentPurposes.push({
-        key: p.purposeKey || p.key,
-        label: p.label,
-        required: p.required ?? (p.purposeKey === "EVENT_PROCESSING"),
-        text: p.text || (defaultPurposes.find((d) => d.key === (p.purposeKey || p.key))?.text ?? p.label),
-        textVersion,
-      });
+    for (const def of defaultPurposes) {
+      const configured = rawConsentConfig.purposes.find(
+        (p: any) => (p.purposeKey || p.key) === def.key
+      );
+      if (configured) {
+        consentPurposes.push({
+          key: def.key,
+          label: configured.label || def.label,
+          required: configured.required ?? def.required,
+          text: configured.text || def.text,
+          textVersion,
+        });
+      } else {
+        consentPurposes.push(def);
+      }
     }
   } else {
     consentPurposes.push(...defaultPurposes);

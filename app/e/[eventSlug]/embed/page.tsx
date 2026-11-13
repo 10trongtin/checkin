@@ -6,6 +6,7 @@ import { getPublicEventData } from "@/lib/registration/service";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
 import { SuspendedView } from "@/components/suspended-view";
 import { RegistrationForm } from "@/components/registration-form";
+import { formatVietnamCompactDateTime } from "@/lib/format/datetime";
 
 interface PageProps {
   params: Promise<{ eventSlug: string }>;
@@ -78,15 +79,7 @@ export default async function EmbedFormPage({ params }: PageProps) {
   }
 
   const { event, branding } = eventData;
-  const startDate = new Date(event.startsAt);
-  const formattedDateTime = `${startDate.toLocaleTimeString("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
-  })} • ${startDate.toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  })}`;
+  const formattedDateTime = formatVietnamCompactDateTime(event.startsAt);
 
   return (
     <div

@@ -4,6 +4,7 @@ import { RegistrationInput } from "@/lib/registration/types";
 import { uploadAvatarImage } from "@/lib/storage";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
+import { triggerBackgroundJobDrain } from "@/lib/jobs/trigger";
 
 export async function POST(
   request: NextRequest,
@@ -128,6 +129,7 @@ export async function POST(
 
     if (result.success) {
       if (result.status === "REGISTERED") {
+        triggerBackgroundJobDrain(10, ev.tenantId);
         return NextResponse.json(
           {
             registrationId: result.registrationId,
