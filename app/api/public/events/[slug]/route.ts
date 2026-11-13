@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import * as schema from "@/db/schema";
 import { getPublicEventData } from "@/lib/registration/service";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
 
@@ -15,6 +18,66 @@ export async function GET(
       );
     }
 
+    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+
+    // Ultra-fast path for middleware CSP / 403 frame guard (§26.3): single joined query
+    if (request.headers.get("x-embed-policy") === "1") {
+      const cleanSlug = slug.trim().toLowerCase();
+      const rows = await db
+        .select({
+          eventId: schema.events.id,
+          eventSlug: schema.events.slug,
+          tenantId: schema.events.tenantId,
+          embedConfig: schema.events.embedConfig,
+          tenantStatus: schema.tenants.status,
+        })
+        .from(schema.events)
+        .leftJoin(schema.tenants, eq(schema.events.tenantId, schema.tenants.id))
+        .where(eq(schema.events.slug, cleanSlug))
+        .limit(1);
+
+      if (rows.length === 0) {
+        return NextResponse.json(
+          { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+          { status: 404 }
+        );
+      }
+
+      const row = rows[0];
+      const hostCheck = await assertHostAllowsEvent(host, row.eventId, row.eventSlug, row.tenantId);
+      if (!hostCheck.allowed) {
+        return NextResponse.json(
+          { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+          { status: 404 }
+        );
+      }
+      if (hostCheck.suspended || row.tenantStatus === "SUSPENDED") {
+        return NextResponse.json(
+          { error: { code: "TENANT_SUSPENDED", message: "Tạm dừng" } },
+          { status: 403 }
+        );
+      }
+
+      const rawEmbed = (row.embedConfig as any) || {};
+      return NextResponse.json(
+        {
+          slug: row.eventSlug,
+          embedConfig: {
+            enabled: Boolean(rawEmbed.enabled),
+            allowedOrigins: Array.isArray(rawEmbed.allowedOrigins) ? rawEmbed.allowedOrigins : [],
+          },
+        },
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        }
+      );
+    }
+
     const data = await getPublicEventData(slug);
     if (!data) {
       return NextResponse.json(
@@ -23,7 +86,6 @@ export async function GET(
       );
     }
 
-    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
     const hostCheck = await assertHostAllowsEvent(
       host,
       data.event.id,

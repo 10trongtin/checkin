@@ -250,7 +250,8 @@ export async function assertHostAllowsEvent(
   rawHost: string | null | undefined,
   eventId: string,
   eventSlug: string,
-  tenantId: string
+  tenantId: string,
+  prefetchedTenantStatus?: string | null
 ): Promise<{ allowed: boolean; suspended: boolean; unknownHost: boolean }> {
   if (!isSaasEnabled()) {
     const [tenant] = await db
@@ -281,16 +282,20 @@ export async function assertHostAllowsEvent(
     };
   }
 
-  // ADMIN_HOST: check tenant status directly
-  const [tenant] = await db
-    .select({ status: schema.tenants.status })
-    .from(schema.tenants)
-    .where(eq(schema.tenants.id, tenantId))
-    .limit(1);
+  // ADMIN_HOST: check tenant status directly (reuse prefetched status when provided)
+  let status = prefetchedTenantStatus ?? null;
+  if (!status) {
+    const [tenant] = await db
+      .select({ status: schema.tenants.status })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1);
+    status = tenant?.status ?? null;
+  }
 
   return {
     allowed: true,
-    suspended: tenant?.status === "SUSPENDED",
+    suspended: status === "SUSPENDED",
     unknownHost: false,
   };
 }

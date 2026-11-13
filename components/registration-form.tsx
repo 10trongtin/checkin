@@ -8,6 +8,46 @@ interface RegistrationFormProps {
   isEmbed?: boolean;
 }
 
+function resolveEmbedTargetOrigin(allowedOrigins: string[]): string | null {
+  if (typeof window === "undefined" || allowedOrigins.length === 0) return null;
+
+  let parentOrigin: string | null = null;
+  try {
+    const ancestor = (window.location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins;
+    if (ancestor && ancestor.length > 0 && ancestor[0]) {
+      parentOrigin = new URL(ancestor[0]).origin.toLowerCase();
+    } else if (document.referrer) {
+      parentOrigin = new URL(document.referrer).origin.toLowerCase();
+    }
+  } catch {
+    parentOrigin = null;
+  }
+
+  if (!parentOrigin) return null;
+
+  // §26.6: Send ONLY to parentOrigin if listed in allowedOrigins (or same-origin Admin preview), never '*'
+  const normalizedAllowed = allowedOrigins.map((o) => o.trim().toLowerCase());
+  if (normalizedAllowed.includes(parentOrigin)) {
+    return parentOrigin;
+  }
+  if (parentOrigin === window.location.origin.toLowerCase()) {
+    return window.location.origin;
+  }
+  return null;
+}
+
+function emitEmbedMessage(
+  isEmbed: boolean,
+  allowedOrigins: string[],
+  data: Record<string, unknown>
+): void {
+  if (!isEmbed || typeof window === "undefined" || window.parent === window) return;
+  const targetOrigin = resolveEmbedTargetOrigin(allowedOrigins);
+  if (targetOrigin) {
+    window.parent.postMessage(data, targetOrigin);
+  }
+}
+
 export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFormProps) {
   const { event, branding, agencies, attendeeTypes, timeSlots, consentPurposes } = eventData;
 
@@ -57,23 +97,8 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
 
     const allowedOrigins = eventData.embedConfig.allowedOrigins || [];
 
-    const sendEmbedMessage = (data: any) => {
-      // Find valid target origin
-      if (allowedOrigins.length === 0) return;
-      // In dev or matched origin, post to parent
-      const parentOrigin = document.referrer ? new URL(document.referrer).origin : null;
-      const targetOrigin =
-        parentOrigin && allowedOrigins.includes(parentOrigin)
-          ? parentOrigin
-          : allowedOrigins[0];
-
-      if (targetOrigin) {
-        window.parent.postMessage(data, targetOrigin);
-      }
-    };
-
     // Report ready
-    sendEmbedMessage({
+    emitEmbedMessage(true, allowedOrigins, {
       type: "picity:embed:ready",
       eventSlug: event.slug,
     });
@@ -81,7 +106,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     const reportHeight = () => {
       if (containerRef.current) {
         const height = containerRef.current.scrollHeight || document.body.scrollHeight;
-        sendEmbedMessage({
+        emitEmbedMessage(true, allowedOrigins, {
           type: "picity:embed:height",
           eventSlug: event.slug,
           height: height + 24, // safety margin
@@ -226,24 +251,11 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
         });
 
         // Send postMessage outcome (§26.6): strictly zero PII
-        if (isEmbed && typeof window !== "undefined" && window.parent !== window) {
-          const allowedOrigins = eventData.embedConfig.allowedOrigins || [];
-          const parentOrigin = document.referrer ? new URL(document.referrer).origin : null;
-          const targetOrigin =
-            parentOrigin && allowedOrigins.includes(parentOrigin)
-              ? parentOrigin
-              : allowedOrigins[0];
-          if (targetOrigin) {
-            window.parent.postMessage(
-              {
-                type: "picity:registration:submitted",
-                eventSlug: event.slug,
-                outcome: "REGISTERED",
-              },
-              targetOrigin
-            );
-          }
-        }
+        emitEmbedMessage(isEmbed, eventData.embedConfig.allowedOrigins || [], {
+          type: "picity:registration:submitted",
+          eventSlug: event.slug,
+          outcome: "REGISTERED",
+        });
       } else if (response.status === 202) {
         // Successful registration awaiting approval
         setResultState({
@@ -252,24 +264,11 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             "Đăng ký của bạn đã được ghi nhận. Ban tổ chức sẽ phê duyệt và gửi thiệp mời qua email của bạn.",
         });
 
-        if (isEmbed && typeof window !== "undefined" && window.parent !== window) {
-          const allowedOrigins = eventData.embedConfig.allowedOrigins || [];
-          const parentOrigin = document.referrer ? new URL(document.referrer).origin : null;
-          const targetOrigin =
-            parentOrigin && allowedOrigins.includes(parentOrigin)
-              ? parentOrigin
-              : allowedOrigins[0];
-          if (targetOrigin) {
-            window.parent.postMessage(
-              {
-                type: "picity:registration:submitted",
-                eventSlug: event.slug,
-                outcome: "PENDING_APPROVAL",
-              },
-              targetOrigin
-            );
-          }
-        }
+        emitEmbedMessage(isEmbed, eventData.embedConfig.allowedOrigins || [], {
+          type: "picity:registration:submitted",
+          eventSlug: event.slug,
+          outcome: "PENDING_APPROVAL",
+        });
       } else if (response.status === 409 && data.error?.code === "DUPLICATE_PHONE") {
         // Duplicate phone (§6.5) - DO NOT emit picity:registration:submitted
         setResultState({

@@ -4,15 +4,21 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
+import { logAudit } from "@/lib/audit/log";
+
+export const MAX_EMBED_ORIGINS = 10;
 
 /**
  * Normalizes an origin string according to §26.1:
  * - Adds https:// if missing
  * - Strips trailing slashes, paths, and queries
  * - Lowercases domain
- * - Validates host and protocol
+ * - Rejects wildcards, credentials, and non-HTTPS outside Dev/Staging localhost
  */
-export function normalizeOrigin(input: string): string | null {
+export function normalizeOrigin(
+  input: string,
+  options?: { allowLocalhostHttp?: boolean }
+): string | null {
   let cleaned = input.trim();
   if (!cleaned) return null;
 
@@ -27,15 +33,94 @@ export function normalizeOrigin(input: string): string | null {
 
   try {
     const url = new URL(cleaned);
-    // Protocol must be https unless localhost
-    if (url.protocol !== "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
+    if (url.username || url.password) {
       return null;
     }
-    // Return origin without trailing slash
+
+    const hostname = url.hostname.toLowerCase();
+    const isLocalHost = hostname === "localhost" || hostname === "127.0.0.1";
+    const allowLocalhostHttp =
+      options?.allowLocalhostHttp ?? process.env.APP_ENV !== "production";
+
+    if (url.protocol === "http:") {
+      if (!isLocalHost || !allowLocalhostHttp) {
+        return null;
+      }
+    } else if (url.protocol !== "https:") {
+      return null;
+    }
+
+    if (!isLocalHost && (!hostname.includes(".") || hostname.startsWith(".") || hostname.endsWith("."))) {
+      return null;
+    }
+
     return url.origin.toLowerCase();
-  } catch (e) {
+  } catch {
     return null;
   }
+}
+
+function buildListenerSnippet(embedOrigin: string): string {
+  return `window.addEventListener('message', (e) => {
+  if (e.origin !== '${embedOrigin}') return; // chỉ nhận từ khung của hệ thống
+  const d = e.data || {};
+  if (d.type === 'picity:embed:height') {
+    const f = document.querySelector('iframe[src*="/e/' + d.eventSlug + '/embed"]');
+    if (f) f.style.height = d.height + 'px';
+  }
+  if (d.type === 'picity:registration:submitted') {
+    // Gắn điểm đo chuyển đổi của bạn tại đây (chỉ nhận eventSlug + outcome)
+    // fbq('track', 'CompleteRegistration');
+    // gtag('event', 'sign_up', { event_category: d.eventSlug });
+  }
+});`;
+}
+
+async function buildEmbedResponsePayload(
+  event: { id: string; slug: string; name: string },
+  embedConfig: { enabled: boolean; allowedOrigins: string[] },
+  request: NextRequest,
+  canEdit: boolean
+) {
+  const host =
+    request.headers.get("x-forwarded-host") ||
+    request.headers.get("host") ||
+    "localhost:3000";
+  const forwardedProto = request.headers.get("x-forwarded-proto");
+  const protocol =
+    forwardedProto ||
+    (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
+  const requestOrigin = `${protocol}://${host}`;
+  const effective = await getEffectiveEventDomainInfo(event.id, event.slug, requestOrigin);
+
+  const embedUrl = effective.embedUrl;
+  let embedOrigin = requestOrigin;
+  try {
+    embedOrigin = new URL(embedUrl).origin;
+  } catch {
+    // Fallback to requestOrigin
+  }
+
+  const safeTitleName = event.name.replace(/"/g, "&quot;");
+  const iframeSnippet = `<iframe src="${embedUrl}" title="Form đăng ký ${safeTitleName}" style="width:100%;border:0;display:block" loading="lazy"></iframe>`;
+  const scriptSnippet = `<script async src="${effective.scriptSrc}" data-event="${event.slug}"></script>`;
+
+  return {
+    event: {
+      id: event.id,
+      slug: event.slug,
+      name: event.name,
+    },
+    canEdit,
+    embedConfig,
+    embedUrl,
+    embedOrigin,
+    iframeSnippet,
+    scriptSnippet,
+    listenerSnippet: buildListenerSnippet(embedOrigin),
+    usesSubdomain: effective.usesSubdomain,
+    usesCustomDomain: effective.usesCustomDomain,
+  };
 }
 
 /**
@@ -48,8 +133,9 @@ export async function GET(
   try {
     const { id } = await context.params;
     const ctx = await getAdminContext(request);
-    requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
-    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
+    // §11: Admin and Event Manager assigned to event can inspect embed configuration & snippets
+    requireRole(ctx, ["ADMIN", "EVENT_MANAGER"]);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER"]);
 
     const eventList = await db
       .select()
@@ -65,25 +151,15 @@ export async function GET(
     }
 
     const event = eventList[0];
-    const embedConfig = (event.embedConfig as any) || { enabled: false, allowedOrigins: [] };
+    const rawConfig = (event.embedConfig as any) || {};
+    const embedConfig = {
+      enabled: Boolean(rawConfig.enabled),
+      allowedOrigins: Array.isArray(rawConfig.allowedOrigins) ? rawConfig.allowedOrigins : [],
+    };
 
-    const host = request.headers.get("host") || "localhost:3000";
-    const protocol = host.startsWith("localhost") ? "http" : "https";
-    const requestOrigin = `${protocol}://${host}`;
-    const effective = await getEffectiveEventDomainInfo(event.id, event.slug, requestOrigin);
-
-    const embedUrl = effective.embedUrl;
-    const iframeSnippet = `<iframe src="${embedUrl}" title="Form đăng ký ${event.name}" style="width:100%;border:0;display:block" loading="lazy"></iframe>`;
-    const scriptSnippet = `<script async src="${effective.scriptSrc}" data-event="${event.slug}"></script>`;
-
-    return NextResponse.json({
-      embedConfig,
-      embedUrl,
-      iframeSnippet,
-      scriptSnippet,
-      usesSubdomain: effective.usesSubdomain,
-      usesCustomDomain: effective.usesCustomDomain,
-    });
+    return NextResponse.json(
+      await buildEmbedResponsePayload(event, embedConfig, request, ctx.role === "ADMIN")
+    );
   } catch (error: any) {
     return NextResponse.json(
       {
@@ -106,6 +182,7 @@ export async function PATCH(
     const ctx = await getAdminContext(request);
     // §11: Admin only can update embed settings
     requireRole(ctx, ["ADMIN"]);
+    await requireEventAccess(ctx, id, ["ADMIN"]);
 
     const eventList = await db
       .select()
@@ -135,7 +212,7 @@ export async function PATCH(
           {
             error: {
               code: "EMBED_ORIGIN_INVALID",
-              message: `Tên miền '${raw}' không hợp lệ hoặc chứa ký tự đại diện (*). Chỉ chấp nhận địa chỉ tên miền đầy đủ.`,
+              message: `Địa chỉ trang '${raw}' không hợp lệ hoặc không an toàn. Chỉ chấp nhận tên miền hợp lệ (không chứa *).`,
             },
           },
           { status: 422 }
@@ -144,6 +221,19 @@ export async function PATCH(
       if (!normalizedOrigins.includes(normalized)) {
         normalizedOrigins.push(normalized);
       }
+    }
+
+    // RULE §26.1: Maximum 10 allowed origins per event
+    if (normalizedOrigins.length > MAX_EMBED_ORIGINS) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "EMBED_ORIGINS_LIMIT",
+            message: `Tối đa ${MAX_EMBED_ORIGINS} trang web được phép nhúng cho mỗi sự kiện (hiện có ${normalizedOrigins.length}).`,
+          },
+        },
+        { status: 422 }
+      );
     }
 
     // RULE §26.1, §15: Bật nhúng mà danh sách allowedOrigins rỗng -> 422 EMBED_ORIGIN_REQUIRED
@@ -170,10 +260,23 @@ export async function PATCH(
         embedConfig: newEmbedConfig,
         updatedAt: new Date().toISOString(),
       })
-      .where(eq(schema.events.id, id));
+      .where(and(eq(schema.events.id, id), eq(schema.events.tenantId, ctx.tenantId)));
 
+    await logAudit({
+      tenantId: ctx.tenantId,
+      actorUserId: ctx.userId,
+      action: "event.embed.update",
+      entityType: "event",
+      entityId: id,
+      detail: {
+        enabled: newEmbedConfig.enabled,
+        originCount: newEmbedConfig.allowedOrigins.length,
+      },
+    });
+
+    const payload = await buildEmbedResponsePayload(event, newEmbedConfig, request, true);
     return NextResponse.json({
-      embedConfig: newEmbedConfig,
+      ...payload,
       message: "Cập nhật cấu hình nhúng thành công",
     });
   } catch (error: any) {

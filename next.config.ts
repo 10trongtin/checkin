@@ -7,8 +7,8 @@ const nextConfig: NextConfig = {
     return [
       {
         // Enforce frame-ancestors 'none' for all landing, ticket and admin pages (§26.3)
-        // The embed route /e/[slug]/embed is the ONLY surface permitted in an iframe
-        source: "/((?!api|_next|e/.*/embed|embed\\.js).*)",
+        // The embed route /e/[slug]/embed (and subdomain /embed) is the ONLY surface permitted in an iframe
+        source: "/((?!api|_next|e/.*/embed|embed$|embed\\.js).*)",
         headers: [
           { key: "Content-Security-Policy", value: "frame-ancestors 'none';" },
           { key: "X-Frame-Options", value: "DENY" },

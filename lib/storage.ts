@@ -1,7 +1,68 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import crypto from "crypto";
 
 const MAX_AVATAR_SIZE = 5 * 1024 * 1024; // 5 MB (§6.3)
+const AVATAR_PATH_RE = /^[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(jpg|png|webp)$/;
+const AVATAR_CACHE_MAX_ITEMS = 64;
+const AVATAR_CACHE_MAX_BYTES = 512 * 1024;
+
+interface CachedAvatarEntry {
+  buffer: Buffer;
+  mimeType: string;
+  etag: string;
+}
+
+const globalForStorage = globalThis as unknown as {
+  supabaseServerClient?: SupabaseClient | null;
+  avatarMemoryCache?: Map<string, CachedAvatarEntry>;
+};
+
+function getAvatarCache(): Map<string, CachedAvatarEntry> {
+  if (!globalForStorage.avatarMemoryCache) {
+    globalForStorage.avatarMemoryCache = new Map();
+  }
+  return globalForStorage.avatarMemoryCache;
+}
+
+function setCachedAvatar(storagePath: string, buffer: Buffer, mimeType: string): string {
+  const etag = `"${crypto.createHash("sha256").update(buffer).digest("hex").slice(0, 24)}"`;
+  if (buffer.length > AVATAR_CACHE_MAX_BYTES) return etag;
+
+  const cache = getAvatarCache();
+  if (cache.has(storagePath)) cache.delete(storagePath);
+  cache.set(storagePath, { buffer, mimeType, etag });
+
+  while (cache.size > AVATAR_CACHE_MAX_ITEMS) {
+    const oldestKey = cache.keys().next().value;
+    if (!oldestKey) break;
+    cache.delete(oldestKey);
+  }
+  return etag;
+}
+
+function getCachedAvatar(storagePath: string): CachedAvatarEntry | null {
+  const cache = getAvatarCache();
+  const hit = cache.get(storagePath);
+  if (!hit) return null;
+  // Refresh LRU order
+  cache.delete(storagePath);
+  cache.set(storagePath, hit);
+  return hit;
+}
+
+export function extractAvatarStoragePath(avatarUrl: string | null | undefined): string | null {
+  if (!avatarUrl || !avatarUrl.startsWith("/api/public/uploads/avatar")) return null;
+  try {
+    const u = new URL(avatarUrl, "https://local.invalid");
+    const rawPath = u.searchParams.get("path")?.trim() || "";
+    if (!rawPath || rawPath.includes("..") || !AVATAR_PATH_RE.test(rawPath)) {
+      return null;
+    }
+    return rawPath;
+  } catch {
+    return null;
+  }
+}
 
 export interface ImageValidationResult {
   valid: boolean;
@@ -94,9 +155,13 @@ export function validateImageBuffer(buffer: Buffer): ImageValidationResult {
 }
 
 /**
- * Creates Supabase server client using service role key (SERVER ONLY §20).
+ * Returns singleton Supabase server client using service role key (SERVER ONLY §20).
  */
 export function getSupabaseServerClient() {
+  if (globalForStorage.supabaseServerClient !== undefined) {
+    return globalForStorage.supabaseServerClient;
+  }
+
   const url = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -104,9 +169,10 @@ export function getSupabaseServerClient() {
     return null;
   }
 
-  return createClient(url, serviceKey, {
-    auth: { persistSession: false },
+  globalForStorage.supabaseServerClient = createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
   });
+  return globalForStorage.supabaseServerClient;
 }
 
 /**
@@ -135,7 +201,10 @@ export async function uploadAvatarImage(
       });
 
     if (!error && data?.path) {
-      // Private bucket "avatars" is served via our proxy route so browser <img> requests succeed
+      if (validation.mimeType) {
+        setCachedAvatar(data.path, buffer, validation.mimeType);
+      }
+      // Private bucket "avatars" is served via our proxy route or short-lived signed URL for LCD
       return `/api/public/uploads/avatar?path=${encodeURIComponent(data.path)}`;
     }
   }
@@ -146,14 +215,21 @@ export async function uploadAvatarImage(
 }
 
 /**
- * Downloads an avatar image from the private "avatars" bucket (§6.3, §13).
+ * Downloads an avatar image from the private "avatars" bucket (§6.3, §13),
+ * backed by bounded in-memory LRU cache to eliminate repeat Storage hops.
  */
 export async function downloadAvatarImage(storagePath: string): Promise<{
   buffer: Buffer;
   mimeType: string;
+  etag: string;
 } | null> {
+  if (!storagePath) return null;
+
+  const cached = getCachedAvatar(storagePath);
+  if (cached) return cached;
+
   const supabase = getSupabaseServerClient();
-  if (!supabase || !storagePath) return null;
+  if (!supabase) return null;
 
   const { data, error } = await supabase.storage.from("avatars").download(storagePath);
   if (error || !data) return null;
@@ -163,10 +239,37 @@ export async function downloadAvatarImage(storagePath: string): Promise<{
   const validation = validateImageBuffer(buffer);
   if (!validation.valid || !validation.mimeType) return null;
 
+  const etag = setCachedAvatar(storagePath, buffer, validation.mimeType);
   return {
     buffer,
     mimeType: validation.mimeType,
+    etag,
   };
+}
+
+/**
+ * Generates a short-lived signed URL for direct browser loading on consented LCD displays.
+ * Never call unless LCD_DISPLAY consent is verified true (§25.9).
+ */
+export async function getSignedAvatarUrl(
+  avatarUrl: string | null | undefined,
+  expiresInSeconds = 300
+): Promise<string | null> {
+  const storagePath = extractAvatarStoragePath(avatarUrl);
+  if (!storagePath) return null;
+
+  const supabase = getSupabaseServerClient();
+  if (!supabase) return null;
+
+  try {
+    const { data, error } = await supabase.storage
+      .from("avatars")
+      .createSignedUrl(storagePath, expiresInSeconds);
+    if (error || !data?.signedUrl) return null;
+    return data.signedUrl;
+  } catch {
+    return null;
+  }
 }
 
 /**

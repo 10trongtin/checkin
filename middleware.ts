@@ -68,39 +68,103 @@ async function resolveHostInMiddleware(
   }
 }
 
+function renderEmbedDisabledResponse(): NextResponse {
+  const html = `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Form đăng ký này chưa được mở nhúng | Picity</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#1e293b;font-family:'Be Vietnam Pro',system-ui,-apple-system,sans-serif;padding:24px}
+    .card{max-width:448px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;text-align:center;box-shadow:0 1px 2px rgba(15,23,42,.05)}
+    .icon{width:48px;height:48px;margin:0 auto 12px;border-radius:999px;background:#f1f5f9;color:#64748b;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700}
+    h1{margin:0 0 6px;font-size:16px;font-weight:700;color:#0f172a}
+    p{margin:0;font-size:12px;line-height:1.6;color:#64748b}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">🔒</div>
+    <h1>Form đăng ký này chưa được mở nhúng</h1>
+    <p>Tính năng nhúng vào trang web bên ngoài chưa được kích hoạt cho sự kiện này hoặc chưa có trang web được phê duyệt.</p>
+  </div>
+</body>
+</html>`;
+
+  return new NextResponse(html, {
+    status: 403,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": "frame-ancestors 'none';",
+      "X-Frame-Options": "DENY",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 async function applyEmbedCspResponse(
   eventSlug: string,
   request: NextRequest,
   rewriteUrl?: URL
 ): Promise<NextResponse> {
   let cspValue = "frame-ancestors 'none';";
+  let embedEnabled = false;
+  let passThroughStatus: "suspended" | "not_found" | null = null;
 
   try {
     const policyUrl = new URL(
       `/api/public/events/${encodeURIComponent(eventSlug)}`,
       request.url
     );
+    const reqHeaders: Record<string, string> = {
+      "x-embed-policy": "1",
+      host: request.headers.get("host") || "",
+    };
+    const forwardedHost = request.headers.get("x-forwarded-host");
+    if (forwardedHost) {
+      reqHeaders["x-forwarded-host"] = forwardedHost;
+    }
+
     const res = await fetch(policyUrl, {
-      headers: {
-        "x-embed-policy": "1",
-        host: request.headers.get("host") || "",
-      },
+      headers: reqHeaders,
       cache: "no-store",
     });
+
     if (res.ok) {
       const data = (await res.json()) as {
         embedConfig?: { enabled?: boolean; allowedOrigins?: unknown };
       };
       cspValue = buildEmbedFrameAncestorsHeader(data?.embedConfig);
+      embedEnabled =
+        Boolean(data?.embedConfig?.enabled) && cspValue !== "frame-ancestors 'none';";
+    } else if (res.status === 404) {
+      passThroughStatus = "not_found";
+    } else if (res.status === 403) {
+      passThroughStatus = "suspended";
     }
   } catch {
-    // Fail closed to frame-ancestors 'none'
+    cspValue = "frame-ancestors 'none';";
+    embedEnabled = false;
+  }
+
+  // §26.3: Disabled or empty allowlist returns HTTP 403 neutral HTML without rendering form
+  if (!passThroughStatus && !embedEnabled) {
+    return renderEmbedDisabledResponse();
   }
 
   const response = rewriteUrl
     ? NextResponse.rewrite(rewriteUrl)
     : NextResponse.next();
-  response.headers.set("Content-Security-Policy", cspValue);
+
+  // §26.3: When enabled, send ONLY Content-Security-Policy frame-ancestors without X-Frame-Options
+  if (embedEnabled) {
+    response.headers.set("Content-Security-Policy", cspValue);
+  } else {
+    response.headers.set("Content-Security-Policy", "frame-ancestors 'none';");
+    response.headers.set("X-Frame-Options", "DENY");
+  }
   response.headers.set("X-Content-Type-Options", "nosniff");
   return response;
 }
@@ -273,6 +337,14 @@ export async function middleware(request: NextRequest) {
           decodeURIComponent(embedSubMatch[1]),
           request
         );
+      }
+
+      if (pathname === "/embed" || pathname === "/embed/") {
+        const embedRewriteUrl = new URL(
+          `/e/${encodeURIComponent(resolved.eventSlug)}/embed${search}`,
+          request.url
+        );
+        return applyEmbedCspResponse(resolved.eventSlug, request, embedRewriteUrl);
       }
 
       const res = NextResponse.next();

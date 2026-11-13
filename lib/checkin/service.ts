@@ -4,6 +4,7 @@ import * as schema from "@/db/schema";
 import { verifyTicketSignature, signTicket } from "@/lib/ticket/crypto";
 import { generateTicketCode } from "@/lib/ticket/code";
 import { broadcastLcdWelcome, LcdWelcomeMessage } from "@/lib/lcd/events";
+import { getSignedAvatarUrl } from "@/lib/storage";
 import { dispatchDataPush } from "@/lib/integrations/push";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { getEffectiveEventCapacity } from "@/lib/saas/limits";
@@ -76,23 +77,15 @@ export function maskPhone(phone: string): string {
 }
 
 /**
- * Checks if the attendee has granted LCD_DISPLAY consent (§25.9, §10.2).
+ * Generates a short-lived signed URL for consented avatar with strict 250ms timeout cap
+ * so check-in response and LCD broadcast are never blocked by storage latency.
  */
-async function hasLcdDisplayConsent(registrationId: string): Promise<boolean> {
-  const consents = await db
-    .select()
-    .from(schema.registrationConsents)
-    .where(
-      and(
-        eq(schema.registrationConsents.registrationId, registrationId),
-        eq(schema.registrationConsents.purposeKey, "LCD_DISPLAY")
-      )
-    )
-    .orderBy(desc(schema.registrationConsents.createdAt))
-    .limit(1);
-
-  if (consents.length === 0) return false;
-  return consents[0].granted;
+async function resolveSignedAvatarFast(avatarUrl: string | null): Promise<string | null> {
+  if (!avatarUrl) return null;
+  return await Promise.race([
+    getSignedAvatarUrl(avatarUrl, 300).catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 250)),
+  ]);
 }
 
 /**
@@ -118,13 +111,21 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     return { result: "INVALID", message: "Mã không hợp lệ" };
   }
 
-  // 1. Look up registration by ticket code
+  // 1. Look up registration by ticket code (+ inline LCD_DISPLAY consent to eliminate extra RTT)
   const regList = await db
     .select({
       reg: schema.registrations,
       event: schema.events,
       agency: schema.agencies,
       attendeeType: schema.attendeeTypes,
+      lcdConsentGranted: sql<boolean | null>`(
+        SELECT rc."granted"
+        FROM "registration_consents" rc
+        WHERE rc."registrationId" = ${schema.registrations.id}
+          AND rc."purposeKey" = 'LCD_DISPLAY'
+        ORDER BY rc."createdAt" DESC
+        LIMIT 1
+      )`,
     })
     .from(schema.registrations)
     .innerJoin(schema.events, eq(schema.registrations.eventId, schema.events.id))
@@ -144,7 +145,7 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     return { result: "INVALID", message: "Mã không hợp lệ" };
   }
 
-  const { reg, event, agency, attendeeType } = regList[0];
+  const { reg, event, agency, attendeeType, lcdConsentGranted } = regList[0];
 
   // If status is CANCELLED, REJECTED, or PENDING_APPROVAL
   if (reg.status === "CANCELLED" || reg.status === "REJECTED") {
@@ -272,9 +273,10 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     };
   }
 
-  // 7. Check consent for LCD screen avatar display (§25.9, §10.2)
-  const consentLcd = await hasLcdDisplayConsent(reg.id);
+  // 7. Consent-gated avatar URL + fast direct signed URL for LCD display (§25.9, §10.2)
+  const consentLcd = Boolean(lcdConsentGranted);
   const displayAvatar = consentLcd ? reg.avatarUrl : null;
+  const avatarSignedUrl = await resolveSignedAvatarFast(displayAvatar);
 
   // 8. Publish welcome event to LCD screen (§10.2)
   const welcomeMsg: LcdWelcomeMessage = {
@@ -286,6 +288,7 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     attendeeTypeName: attendeeTypeSummary.name,
     attendeeTypeColorHex: attendeeTypeSummary.colorHex,
     avatarUrl: displayAvatar,
+    avatarSignedUrl,
     checkedInAt: checkinTime,
     checkedInPartySize,
     timestamp: Date.now(),
@@ -803,6 +806,9 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       receptionNote: typeRow.receptionNote,
     };
 
+    const displayAvatar = consentLcd ? reg.avatarUrl : null;
+    const avatarSignedUrl = await resolveSignedAvatarFast(displayAvatar);
+
     const welcomeMsg: LcdWelcomeMessage = {
       id: reg.id,
       registrationId: reg.id,
@@ -811,7 +817,8 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       agencyName: agencyRow.name || "Khách mời",
       attendeeTypeName: attendeeTypeSummary.name,
       attendeeTypeColorHex: attendeeTypeSummary.colorHex,
-      avatarUrl: consentLcd ? reg.avatarUrl : null,
+      avatarUrl: displayAvatar,
+      avatarSignedUrl,
       checkedInAt: nowIso,
       checkedInPartySize: effectivePartySize,
       timestamp: Date.now(),

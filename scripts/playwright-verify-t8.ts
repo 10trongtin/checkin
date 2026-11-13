@@ -1,6 +1,5 @@
 import "dotenv/config";
 import http from "http";
-import { spawn, ChildProcess } from "child_process";
 import { chromium } from "playwright";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "../lib/db";
@@ -10,7 +9,6 @@ const STAGING_URL = (process.env.STAGING_URL || "https://checkin-one-beta.vercel
   /\/$/,
   ""
 );
-const LOCAL_NEXT_PORT = 3088;
 const ALLOWED_HOST_PORT = 4101;
 const DISALLOWED_HOST_PORT = 4102;
 
@@ -29,20 +27,6 @@ function assertNoForbiddenStrings(label: string, text: string) {
       throw new Error(`[FORBIDDEN_WORD] Matched ${re} inside ${label}`);
     }
   }
-}
-
-async function waitForHttpReady(url: string, timeoutMs = 20000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const res = await fetch(url);
-      if (res.status < 500) return;
-    } catch {
-      // retry
-    }
-    await new Promise((r) => setTimeout(r, 400));
-  }
-  throw new Error(`Timed out waiting for ${url}`);
 }
 
 async function main() {
@@ -180,10 +164,10 @@ async function main() {
     }
     res.end(`<!doctype html>
 <html lang="vi">
-<head><meta charset="utf-8"><title>Allowed Local CSP Iframe</title></head>
+<head><meta charset="utf-8"><title>Allowed Staging CSP Iframe</title></head>
 <body>
   <h1>Allowed Host Origin</h1>
-  <iframe id="embed-frame" src="http://127.0.0.1:${LOCAL_NEXT_PORT}/e/${openSlug}/embed" style="width:100%;height:700px;border:0"></iframe>
+  <iframe id="embed-frame" src="${STAGING_URL}/e/${openSlug}/embed" style="width:100%;height:700px;border:0"></iframe>
 </body>
 </html>`);
   });
@@ -195,7 +179,7 @@ async function main() {
 <head><meta charset="utf-8"><title>Disallowed Host</title></head>
 <body>
   <h1>Disallowed Host Origin</h1>
-  <iframe id="blocked-frame" src="http://127.0.0.1:${LOCAL_NEXT_PORT}/e/${openSlug}/embed" style="width:100%;height:700px;border:0"></iframe>
+  <iframe id="blocked-frame" src="${STAGING_URL}/e/${openSlug}/embed" style="width:100%;height:700px;border:0"></iframe>
 </body>
 </html>`);
   });
@@ -206,15 +190,6 @@ async function main() {
   await new Promise<void>((resolve) =>
     disallowedServer.listen(DISALLOWED_HOST_PORT, "127.0.0.1", resolve)
   );
-
-  // Start local `next start` for local CSP frame-ancestors verification
-  let nextProc: ChildProcess | null = null;
-  nextProc = spawn(
-    process.platform === "win32" ? "npx.cmd" : "npx",
-    ["next", "start", "-p", String(LOCAL_NEXT_PORT), "-H", "127.0.0.1"],
-    { cwd: process.cwd(), stdio: "pipe", shell: process.platform === "win32" }
-  );
-  await waitForHttpReady(`http://127.0.0.1:${LOCAL_NEXT_PORT}/login`, 25000);
 
   const browser = await chromium.launch({ headless: true });
   const consoleErrors: string[] = [];
@@ -361,19 +336,32 @@ async function main() {
     await mobileCtx.close();
 
     // ---------------------------------------------------------
-    // SCENARIO 2: Embed Disabled + 1-Line embed.js + Zero-PII postMessage on STAGING
+    // SCENARIO 2: Embed Disabled (HTTP 403) + 1-Line embed.js + Zero-PII postMessage on STAGING
     // ---------------------------------------------------------
-    console.log("\n[2/5] Embed disabled state + 1-line embed.js host & zero-PII event on Staging...");
+    console.log("\n[2/5] Embed disabled state (403) + 1-line embed.js host & zero-PII event on Staging...");
     const embedCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const embedDisabledPage = await embedCtx.newPage();
-    attachListeners(embedDisabledPage, "embed-disabled");
-    await embedDisabledPage.goto(`${STAGING_URL}/e/${disabledSlug}/embed`, {
+    attachListeners(
+      embedDisabledPage,
+      "embed-disabled",
+      (url, status) => status === 403 && url.includes(`/e/${disabledSlug}/embed`)
+    );
+    const disabledNavRes = await embedDisabledPage.goto(`${STAGING_URL}/e/${disabledSlug}/embed`, {
       waitUntil: "networkidle",
     });
+    if (!disabledNavRes || disabledNavRes.status() !== 403) {
+      throw new Error(
+        `Expected HTTP 403 on disabled /e/${disabledSlug}/embed, got ${disabledNavRes?.status()}`
+      );
+    }
+    const disabledFormCount = await embedDisabledPage.locator("#reg-fullName").count();
+    if (disabledFormCount > 0) {
+      throw new Error("Disabled /embed rendered registration form HTML unexpectedly!");
+    }
     await embedDisabledPage.waitForSelector("text=Form đăng ký này chưa được mở nhúng", {
       timeout: 10000,
     });
-    console.log("  -> Embed disabled route renders lock notice cleanly");
+    console.log("  -> Embed disabled route returns HTTP 403 + neutral lock notice (no form rendered)");
 
     // Host page with 1-line embed.js pointing to STAGING
     const scriptHostPage = await embedCtx.newPage();
@@ -440,35 +428,57 @@ async function main() {
     await embedCtx.close();
 
     // ---------------------------------------------------------
-    // SCENARIO 3: CSP HTTP frame-ancestors Verification (Local Next Build + Live Staging check)
+    // SCENARIO 3: CSP HTTP frame-ancestors Verification directly on LIVE STAGING
     // ---------------------------------------------------------
-    console.log("\n[3/5] Browser CSP frame-ancestors enforcement check...");
-    // Check live staging CSP header first
+    console.log("\n[3/5] Live Staging CSP frame-ancestors enforcement check...");
+    const stagingDisabledRes = await fetch(`${STAGING_URL}/e/${disabledSlug}/embed`);
+    const stagingDisabledCsp = stagingDisabledRes.headers.get("content-security-policy");
+    const stagingDisabledXfo = stagingDisabledRes.headers.get("x-frame-options");
+    if (stagingDisabledRes.status !== 403 || !stagingDisabledCsp?.includes("frame-ancestors 'none'")) {
+      throw new Error(
+        `Disabled embed header mismatch: status=${stagingDisabledRes.status}, csp=${stagingDisabledCsp}`
+      );
+    }
+    console.log(
+      `  -> Staging disabled embed: HTTP ${stagingDisabledRes.status}, CSP=${stagingDisabledCsp}, XFO=${stagingDisabledXfo}`
+    );
+
     const stagingEmbedRes = await fetch(`${STAGING_URL}/e/${openSlug}/embed`);
     const stagingCsp = stagingEmbedRes.headers.get("content-security-policy");
-    console.log(`  -> Live Staging (commit 0f36ddd) embed CSP header: ${stagingCsp ?? "NULL (fixed locally in middleware.ts, pending redeploy)"}`);
+    const stagingXfo = stagingEmbedRes.headers.get("x-frame-options");
+    if (
+      stagingEmbedRes.status !== 200 ||
+      stagingCsp !== `frame-ancestors 'self' ${ALLOWED_ORIGIN};` ||
+      stagingXfo !== null
+    ) {
+      throw new Error(
+        `Enabled embed header mismatch: status=${stagingEmbedRes.status}, csp=${stagingCsp}, xfo=${stagingXfo}`
+      );
+    }
+    console.log(`  -> Staging enabled embed: HTTP 200, CSP=${stagingCsp}, XFO=${stagingXfo ?? "NONE"}`);
 
-    // Verify local `next start` CSP allow (127.0.0.1:4101) vs block (localhost:4102)
+    // Verify live Staging allows ALLOWED_ORIGIN (127.0.0.1:4101) and blocks DISALLOWED_ORIGIN (localhost:4102)
     const cspCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const allowedCspPage = await cspCtx.newPage();
+    attachListeners(allowedCspPage, "staging-csp-allow");
     await allowedCspPage.goto(`${ALLOWED_ORIGIN}/local-iframe-host.html`, { waitUntil: "networkidle" });
     await allowedCspPage.frameLocator("#embed-frame").locator("#reg-fullName").waitFor({
       state: "visible",
-      timeout: 10000,
+      timeout: 15000,
     });
-    console.log(`  -> Local next start ALLOWS allowed origin ${ALLOWED_ORIGIN}`);
+    console.log(`  -> Live Staging ALLOWS allowed origin ${ALLOWED_ORIGIN}`);
 
     const blockedCspPage = await cspCtx.newPage();
     await blockedCspPage.goto(`${DISALLOWED_ORIGIN}/disallowed-local.html`, { waitUntil: "networkidle" });
-    await blockedCspPage.waitForTimeout(1000);
+    await blockedCspPage.waitForTimeout(1200);
     const blockedCount = await blockedCspPage
       .frameLocator("#blocked-frame")
       .locator("#reg-fullName")
       .count();
     if (blockedCount > 0) {
-      throw new Error(`Disallowed origin ${DISALLOWED_ORIGIN} rendered embed form unexpectedly!`);
+      throw new Error(`Disallowed origin ${DISALLOWED_ORIGIN} rendered Staging embed form unexpectedly!`);
     }
-    console.log(`  -> Local next start + Chromium BLOCKED disallowed origin ${DISALLOWED_ORIGIN} via CSP frame-ancestors`);
+    console.log(`  -> Live Staging + Chromium BLOCKED disallowed origin ${DISALLOWED_ORIGIN} via CSP frame-ancestors`);
     await cspCtx.close();
 
     // ---------------------------------------------------------
@@ -530,26 +540,26 @@ async function main() {
       `  -> Guest 1 (LCD_DISPLAY=false) welcomed on LCD in ${lcdLatency1}ms with initials only (no avatar <img>)`
     );
 
-    // Wait for welcomeDurationSeconds (5s) + 1.5s so LCD returns to idle before testing Guest 2
-    await lcdPage.waitForTimeout(6500);
+    // Small 1.5s pause to observe Guest 1 welcome screen before scanning Guest 2 (also tests smooth preemption)
+    await lcdPage.waitForTimeout(1500);
 
-    // Scan Guest 2 (LCD_DISPLAY=true + uploaded avatar -> must show <img> avatar within <= 2s!)
+    // Scan Guest 2 (LCD_DISPLAY=true + uploaded avatar -> name AND loaded avatar <img> must render <= 2000ms!)
     await checkinPage.fill(scannerInput, ticketCode2);
     const t2Start = Date.now();
     await checkinPage.click('button:has-text("Quét")');
     await checkinPage.waitForSelector("text=Trần Văn Tám VIP", { timeout: 8000 });
     await lcdPage.waitForSelector('h2:has-text("Trần Văn Tám VIP")', { timeout: 6000 });
-    const lcdLatency2 = Date.now() - t2Start;
-    const avatarImgCount2 = await lcdPage.locator('img[alt="Trần Văn Tám VIP"]').count();
-    if (avatarImgCount2 === 0) {
-      throw new Error("Expected avatar <img> on LCD for Guest 2 (LCD_DISPLAY=true + avatar uploaded)");
-    }
+    const lcdNameLatency2 = Date.now() - t2Start;
     await lcdPage.waitForFunction(() => {
       const img = document.querySelector('img[alt="Trần Văn Tám VIP"]') as HTMLImageElement | null;
       return Boolean(img && img.complete && img.naturalWidth > 0);
     }, { timeout: 8000 });
+    const lcdLatency2 = Date.now() - t2Start;
+    if (lcdLatency2 > 2000) {
+      throw new Error(`LCD welcome + avatar SLA exceeded 2000ms: ${lcdLatency2}ms (name=${lcdNameLatency2}ms)`);
+    }
     console.log(
-      `  -> Guest 2 (LCD_DISPLAY=true + avatar) welcomed on LCD in ${lcdLatency2}ms with loaded avatar <img>`
+      `  -> Guest 2 (LCD_DISPLAY=true + avatar) welcomed on LCD in ${lcdLatency2}ms (name=${lcdNameLatency2}ms, avatar img loaded)`
     );
 
     // Check Manual Lookup & Offline Fallback modals + Forbidden string scan on Admin Events
@@ -565,11 +575,21 @@ async function main() {
     await checkinPage.click('button:has-text("✕")');
     console.log("  -> Manual lookup (masked phone) & offline modal verified");
 
-    // Admin events page check
+    // Admin events & Admin "Nhúng form" page check (#9 UI verification)
     await checkinPage.goto(`${STAGING_URL}/admin/events`, { waitUntil: "networkidle" });
     await checkinPage.waitForSelector("text=Sự kiện", { timeout: 15000 });
     const adminText = await checkinPage.evaluate(() => document.body.innerText);
     assertNoForbiddenStrings("Admin Events Page", adminText);
+
+    await checkinPage.goto(`${STAGING_URL}/admin/events/${openEvent.id}/embed`, {
+      waitUntil: "networkidle",
+    });
+    await checkinPage.waitForSelector("text=Nhúng form đăng ký lên website ngoài", { timeout: 15000 });
+    await checkinPage.waitForSelector("text=1 / 10 địa chỉ", { timeout: 5000 });
+    await checkinPage.frameLocator('iframe[title="Xem trước form nhúng"]')
+      .locator("#reg-fullName")
+      .waitFor({ state: "visible", timeout: 15000 });
+    console.log("  -> Admin UI 'Nhúng form' + live Preview iframe verified on Staging");
 
     await staffCtx.close();
 
@@ -590,9 +610,6 @@ async function main() {
     await browser.close();
     allowedServer.close();
     disallowedServer.close();
-    if (nextProc && !nextProc.killed) {
-      nextProc.kill("SIGTERM");
-    }
 
     // Cleanup temporary events and all child records
     if (createdEventIds.length > 0) {

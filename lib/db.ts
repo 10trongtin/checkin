@@ -12,14 +12,15 @@ declare global {
 
 export function getPool(): pg.Pool {
   if (!global.__globalPgPool) {
-    const connectionString = process.env.DATABASE_URL;
+    const connectionString =
+      process.env.DATABASE_URL_TRANSACTION || process.env.DATABASE_URL;
     if (!connectionString) {
       throw new Error("DATABASE_URL environment variable is missing");
     }
     const pool = new Pool({
       connectionString,
       ssl: { rejectUnauthorized: false },
-      max: 10,
+      max: 20,
       idleTimeoutMillis: 30000,
     });
     pool.on("error", (err) => {
@@ -80,10 +81,8 @@ export async function withTenantContext<T>(
   client.on("error", clientErrorHandler);
 
   try {
-    await client.query("BEGIN");
-    // Switch to application role without BYPASSRLS
-    await client.query("SET LOCAL ROLE checkin_app");
-    // Set tenant context for RLS
+    // Combine BEGIN + SET LOCAL ROLE in one round-trip, then bind tenant RLS context safely
+    await client.query("BEGIN; SET LOCAL ROLE checkin_app;");
     await client.query(
       "SELECT set_config('app.current_tenant_id', $1, true)",
       [tenantId]

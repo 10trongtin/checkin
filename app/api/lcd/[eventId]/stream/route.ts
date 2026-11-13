@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { validateLcdToken, getLcdState } from "@/lib/lcd/service";
+import { validateLcdToken, getLcdState, getLatestLcdWelcomeSnapshot } from "@/lib/lcd/service";
 import { lcdBus, LcdWelcomeMessage } from "@/lib/lcd/events";
 
 export const dynamic = "force-dynamic";
@@ -24,13 +24,19 @@ export async function GET(
   const { searchParams } = new URL(request.url);
   const token = searchParams.get("token") || request.headers.get("x-lcd-token") || undefined;
 
-  const { valid } = await validateLcdToken(eventId, token);
-  if (!valid) {
+  const { valid, event } = await validateLcdToken(eventId, token);
+  if (!valid || !event) {
     return NextResponse.json(
       { error: { code: "INVALID_LCD_TOKEN", message: "Sai token hiển thị màn hình LCD" } },
       { status: 403 }
     );
   }
+
+  const lcdConfig = (event.lcdConfig as any) || {};
+  const welcomeDurationSeconds =
+    typeof lcdConfig.welcomeDurationSeconds === "number"
+      ? lcdConfig.welcomeDurationSeconds
+      : 10;
 
   const encoder = new TextEncoder();
 
@@ -39,7 +45,7 @@ export async function GET(
       // 1. Send initial state event and track last seen welcome for cross-instance DB sync
       let lastWelcomeKey: string | null = null;
       try {
-        const initialState = await getLcdState(eventId, token);
+        const initialState = await getLcdState(eventId, token, event);
         if (initialState) {
           if (initialState.activeWelcome) {
             lastWelcomeKey = `${initialState.activeWelcome.id}:${initialState.activeWelcome.checkedInAt}`;
@@ -65,11 +71,17 @@ export async function GET(
       const eventName = `welcome:${eventId}`;
       lcdBus.on(eventName, onWelcome);
 
-      // 2b. Cross-instance DB check every 1.2s in case verify API ran on another Lambda
+      // 2b. Fast single-query DB fallback every 350ms with single-flight guard
+      let checkingSnapshot = false;
       const dbSyncInterval = setInterval(async () => {
+        if (checkingSnapshot) return;
+        checkingSnapshot = true;
         try {
-          const latestState = await getLcdState(eventId, token);
-          const welcome = latestState?.activeWelcome;
+          const welcome = await getLatestLcdWelcomeSnapshot(
+            eventId,
+            welcomeDurationSeconds,
+            lastWelcomeKey
+          );
           if (!welcome) return;
           const key = `${welcome.id}:${welcome.checkedInAt}`;
           if (key !== lastWelcomeKey) {
@@ -78,8 +90,10 @@ export async function GET(
           }
         } catch {
           // Ignore transient polling errors inside SSE stream
+        } finally {
+          checkingSnapshot = false;
         }
-      }, 1200);
+      }, 350);
 
       // 3. Heartbeat ping every 15 seconds
       const heartbeatInterval = setInterval(() => {

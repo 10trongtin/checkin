@@ -169,20 +169,37 @@ export async function checkCustomDomainLimit(
 }
 
 /**
+ * Computes effective event registration capacity synchronously from resolved plan & limits (§17.9).
+ */
+export function computeEffectiveEventCapacity(
+  plan: string,
+  planLimits: Partial<PlanLimits> | null | undefined,
+  eventCapacity: number | null
+): number | null {
+  const baseLimits = DEFAULT_PLAN_LIMITS[plan] || DEFAULT_PLAN_LIMITS.INTERNAL;
+  const maxRegistrationsPerEvent =
+    planLimits?.maxRegistrationsPerEvent !== undefined
+      ? planLimits.maxRegistrationsPerEvent
+      : baseLimits.maxRegistrationsPerEvent;
+
+  if (maxRegistrationsPerEvent === Infinity) {
+    return eventCapacity;
+  }
+  if (eventCapacity === null) {
+    return maxRegistrationsPerEvent;
+  }
+  return Math.min(eventCapacity, maxRegistrationsPerEvent);
+}
+
+/**
  * Calculates effective event registration capacity based on event configuration and plan limit (§17.9).
  */
 export async function getEffectiveEventCapacity(
   tenantId: string,
   eventCapacity: number | null
 ): Promise<number | null> {
-  const { limits } = await getTenantPlanLimits(tenantId);
-  if (limits.maxRegistrationsPerEvent === Infinity) {
-    return eventCapacity;
-  }
-  if (eventCapacity === null) {
-    return limits.maxRegistrationsPerEvent;
-  }
-  return Math.min(eventCapacity, limits.maxRegistrationsPerEvent);
+  const { plan, limits } = await getTenantPlanLimits(tenantId);
+  return computeEffectiveEventCapacity(plan, limits, eventCapacity);
 }
 
 /**

@@ -10,6 +10,7 @@ export interface LcdWelcomeMessage {
   attendeeTypeName: string;
   attendeeTypeColorHex: string;
   avatarUrl: string | null; // NULL if no LCD_DISPLAY consent (§25.9)
+  avatarSignedUrl?: string | null; // Short-lived direct Storage URL when LCD_DISPLAY consent is granted
   checkedInAt: string;
   checkedInPartySize: number;
   timestamp: number;
@@ -63,6 +64,7 @@ class LcdEventBus extends EventEmitter {
     for (const item of list) {
       if (item.registrationId === registrationId) {
         item.avatarUrl = null;
+        item.avatarSignedUrl = null;
       }
     }
   }
@@ -104,7 +106,7 @@ export async function broadcastLcdWelcome(welcome: LcdWelcomeMessage): Promise<v
     const channel = client.channel(`lcd:${welcome.eventId}`);
     await Promise.race([
       channel.httpSend("welcome", welcome),
-      new Promise<void>((resolve) => setTimeout(resolve, 800)),
+      new Promise<void>((resolve) => setTimeout(resolve, 500)),
     ]);
   } catch {
     // Non-blocking: DB-backed SSE & polling fallback remain active

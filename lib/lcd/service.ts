@@ -2,7 +2,16 @@ import { eq, and, sql, desc, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { timingSafeEqual } from "crypto";
+import { getSignedAvatarUrl } from "@/lib/storage";
 import { lcdBus, LcdWelcomeMessage } from "./events";
+
+async function resolveSignedAvatarFast(avatarUrl: string | null): Promise<string | null> {
+  if (!avatarUrl) return null;
+  return await Promise.race([
+    getSignedAvatarUrl(avatarUrl, 300).catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 250)),
+  ]);
+}
 
 export interface LcdStateResponse {
   event: {
@@ -75,54 +84,62 @@ export async function validateLcdToken(eventId: string, token?: string): Promise
 /**
  * Gets state snapshot for LCD screen polling / initial hydration (§10.2).
  */
-export async function getLcdState(eventId: string, token?: string): Promise<LcdStateResponse | null> {
-  const { valid, event } = await validateLcdToken(eventId, token);
-  if (!valid || !event) return null;
+export async function getLcdState(
+  eventId: string,
+  token?: string,
+  prevalidatedEvent?: any
+): Promise<LcdStateResponse | null> {
+  let event = prevalidatedEvent;
+  if (!event) {
+    const check = await validateLcdToken(eventId, token);
+    if (!check.valid || !check.event) return null;
+    event = check.event;
+  }
 
   const lcdConfig = (event.lcdConfig as any) || {};
   const welcomeDurationSeconds = typeof lcdConfig.welcomeDurationSeconds === "number"
     ? lcdConfig.welcomeDurationSeconds
     : 10;
 
-  // 1. Stats
-  const regCounts = await db
-    .select({
-      totalRegistered: sql<number>`count(*)::int`,
-      totalCheckedIn: sql<number>`count(case when ${schema.registrations.status} = 'CHECKED_IN' then 1 end)::int`,
-      totalPeople: sql<number>`coalesce(sum(case when ${schema.registrations.status} = 'CHECKED_IN' then ${schema.registrations.checkedInPartySize} else 0 end), 0)::int`,
-    })
-    .from(schema.registrations)
-    .where(
-      and(
-        eq(schema.registrations.eventId, eventId),
-        sql`${schema.registrations.status} not in ('CANCELLED', 'REJECTED')`
+  // 1 & 2. Run summary counts and recent check-ins in parallel
+  const [regCounts, recentRows] = await Promise.all([
+    db
+      .select({
+        totalRegistered: sql<number>`count(*)::int`,
+        totalCheckedIn: sql<number>`count(case when ${schema.registrations.status} = 'CHECKED_IN' then 1 end)::int`,
+        totalPeople: sql<number>`coalesce(sum(case when ${schema.registrations.status} = 'CHECKED_IN' then ${schema.registrations.checkedInPartySize} else 0 end), 0)::int`,
+      })
+      .from(schema.registrations)
+      .where(
+        and(
+          eq(schema.registrations.eventId, eventId),
+          sql`${schema.registrations.status} not in ('CANCELLED', 'REJECTED')`
+        )
+      ),
+    db
+      .select({
+        reg: schema.registrations,
+        agency: schema.agencies,
+        attendeeType: schema.attendeeTypes,
+      })
+      .from(schema.registrations)
+      .leftJoin(schema.agencies, eq(schema.registrations.agencyId, schema.agencies.id))
+      .leftJoin(schema.attendeeTypes, eq(schema.registrations.attendeeTypeId, schema.attendeeTypes.id))
+      .where(
+        and(
+          eq(schema.registrations.eventId, eventId),
+          eq(schema.registrations.status, "CHECKED_IN")
+        )
       )
-    );
+      .orderBy(desc(schema.registrations.checkedInAt))
+      .limit(5),
+  ]);
 
   const stats = {
     registered: regCounts[0]?.totalRegistered || 0,
     checkedIn: regCounts[0]?.totalCheckedIn || 0,
     checkedInPeople: regCounts[0]?.totalPeople || 0,
   };
-
-  // 2. Recent check-ins (last 5)
-  const recentRows = await db
-    .select({
-      reg: schema.registrations,
-      agency: schema.agencies,
-      attendeeType: schema.attendeeTypes,
-    })
-    .from(schema.registrations)
-    .leftJoin(schema.agencies, eq(schema.registrations.agencyId, schema.agencies.id))
-    .leftJoin(schema.attendeeTypes, eq(schema.registrations.attendeeTypeId, schema.attendeeTypes.id))
-    .where(
-      and(
-        eq(schema.registrations.eventId, eventId),
-        eq(schema.registrations.status, "CHECKED_IN")
-      )
-    )
-    .orderBy(desc(schema.registrations.checkedInAt))
-    .limit(5);
 
   // Check consent for avatar display on LCD (§25.9)
   const regIds = recentRows.map((r) => r.reg.id);
@@ -170,6 +187,8 @@ export async function getLcdState(eventId: string, token?: string): Promise<LcdS
     const ageMs = Date.now() - checkedInMs;
     if (Number.isFinite(checkedInMs) && ageMs >= -5000 && ageMs <= (welcomeDurationSeconds + 2) * 1000) {
       const hasConsent = consentsMap.get(latest.reg.id) ?? false;
+      const displayAvatar = hasConsent ? latest.reg.avatarUrl : null;
+      const avatarSignedUrl = await resolveSignedAvatarFast(displayAvatar);
       activeWelcome = {
         id: latest.reg.id,
         registrationId: latest.reg.id,
@@ -178,12 +197,18 @@ export async function getLcdState(eventId: string, token?: string): Promise<LcdS
         agencyName: latest.agency?.name || "Khách mời",
         attendeeTypeName: latest.attendeeType?.name || "Khách",
         attendeeTypeColorHex: latest.attendeeType?.colorHex || "#1E90FF",
-        avatarUrl: hasConsent ? latest.reg.avatarUrl : null,
+        avatarUrl: displayAvatar,
+        avatarSignedUrl,
         checkedInAt: latest.reg.checkedInAt!,
         checkedInPartySize: latest.reg.checkedInPartySize || 1,
         timestamp: checkedInMs,
       };
     }
+  } else if (activeWelcome && activeWelcome.avatarUrl && !activeWelcome.avatarSignedUrl) {
+    activeWelcome = {
+      ...activeWelcome,
+      avatarSignedUrl: await resolveSignedAvatarFast(activeWelcome.avatarUrl),
+    };
   }
 
   const supabaseUrl = process.env.SUPABASE_URL;
@@ -206,5 +231,75 @@ export async function getLcdState(eventId: string, token?: string): Promise<LcdS
       supabaseUrl && supabaseAnonKey
         ? { url: supabaseUrl, anonKey: supabaseAnonKey, channel: `lcd:${eventId}` }
         : null,
+  };
+}
+
+/**
+ * Lightweight single-query snapshot for SSE cross-instance welcome sync.
+ * Skips event re-auth and aggregate stats; only signs avatar when welcome changed.
+ */
+export async function getLatestLcdWelcomeSnapshot(
+  eventId: string,
+  welcomeDurationSeconds: number = 10,
+  lastSeenKey?: string | null
+): Promise<LcdWelcomeMessage | null> {
+  const recentRows = await db
+    .select({
+      reg: schema.registrations,
+      agency: schema.agencies,
+      attendeeType: schema.attendeeTypes,
+      lcdConsentGranted: sql<boolean | null>`(
+        SELECT rc."granted"
+        FROM "registration_consents" rc
+        WHERE rc."registrationId" = ${schema.registrations.id}
+          AND rc."purposeKey" = 'LCD_DISPLAY'
+        ORDER BY rc."createdAt" DESC
+        LIMIT 1
+      )`,
+    })
+    .from(schema.registrations)
+    .leftJoin(schema.agencies, eq(schema.registrations.agencyId, schema.agencies.id))
+    .leftJoin(schema.attendeeTypes, eq(schema.registrations.attendeeTypeId, schema.attendeeTypes.id))
+    .where(
+      and(
+        eq(schema.registrations.eventId, eventId),
+        eq(schema.registrations.status, "CHECKED_IN")
+      )
+    )
+    .orderBy(desc(schema.registrations.checkedInAt))
+    .limit(1);
+
+  if (recentRows.length === 0 || !recentRows[0].reg.checkedInAt) {
+    return null;
+  }
+
+  const latest = recentRows[0];
+  const key = `${latest.reg.id}:${latest.reg.checkedInAt}`;
+  if (lastSeenKey && key === lastSeenKey) {
+    return null;
+  }
+
+  const checkedInMs = new Date(latest.reg.checkedInAt!).getTime();
+  const ageMs = Date.now() - checkedInMs;
+  if (!Number.isFinite(checkedInMs) || ageMs < -5000 || ageMs > (welcomeDurationSeconds + 2) * 1000) {
+    return null;
+  }
+
+  const displayAvatar = latest.lcdConsentGranted ? latest.reg.avatarUrl : null;
+  const avatarSignedUrl = await resolveSignedAvatarFast(displayAvatar);
+
+  return {
+    id: latest.reg.id,
+    registrationId: latest.reg.id,
+    eventId,
+    fullName: latest.reg.fullName,
+    agencyName: latest.agency?.name || "Khách mời",
+    attendeeTypeName: latest.attendeeType?.name || "Khách",
+    attendeeTypeColorHex: latest.attendeeType?.colorHex || "#1E90FF",
+    avatarUrl: displayAvatar,
+    avatarSignedUrl,
+    checkedInAt: latest.reg.checkedInAt!,
+    checkedInPartySize: latest.reg.checkedInPartySize || 1,
+    timestamp: checkedInMs,
   };
 }

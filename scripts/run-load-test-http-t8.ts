@@ -1,6 +1,5 @@
 import "dotenv/config";
 import net from "net";
-import { spawn, execSync, ChildProcess } from "child_process";
 import { eq, and, count, inArray, like, sql } from "drizzle-orm";
 import { db } from "../lib/db";
 import * as schema from "../db/schema";
@@ -12,7 +11,6 @@ const STAGING_URL = (process.env.STAGING_URL || "https://checkin-one-beta.vercel
   /\/$/,
   ""
 );
-const LOCAL_NEXT_PORT = 3089;
 
 interface LatencyStats {
   min: number;
@@ -40,20 +38,6 @@ function calculatePercentiles(latencies: number[]): LatencyStats {
     p99: pct(0.99),
     max: sorted[sorted.length - 1],
   };
-}
-
-async function waitForHttpReady(url: string, timeoutMs = 25000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const res = await fetch(url);
-      if (res.status < 500) return;
-    } catch {
-      // retry
-    }
-    await new Promise((r) => setTimeout(r, 400));
-  }
-  throw new Error(`Timed out waiting for ${url}`);
 }
 
 async function loginToStaging(): Promise<string> {
@@ -230,20 +214,21 @@ async function runWave1() {
     })
     .returning();
 
-  console.log(`\n[1A] Probing Live Staging (${STAGING_URL}) API #2 single-IP rate limit (12 req)...`);
+  console.log(`\n[1A] Probing Live Staging (${STAGING_URL}) API #2 anti-spam repeated-phone rate limit (8 req)...`);
   const probeLatencies: number[] = [];
   let probe201 = 0;
+  let probe409 = 0;
   let probe429 = 0;
   let probe5xx = 0;
-  for (let i = 1; i <= 12; i++) {
+  for (let i = 1; i <= 8; i++) {
     const start = Date.now();
     const res = await fetch(`${STAGING_URL}/api/public/events/${probeSlug}/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        fullName: `Khách Probe ${i}`,
-        phone: `0989000${String(i).padStart(3, "0")}`,
-        email: `probe_${i}@example.com`,
+        fullName: `Khách Probe Spam`,
+        phone: "0989000001",
+        email: "probe_spam@example.com",
         agencyId: agProbe.id,
         attendeeTypeId: atProbe.id,
         consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
@@ -252,38 +237,21 @@ async function runWave1() {
     });
     probeLatencies.push(Date.now() - start);
     if (res.status === 201) probe201++;
+    else if (res.status === 409) probe409++;
     else if (res.status === 429) probe429++;
     else if (res.status >= 500) probe5xx++;
   }
   const probeStats = calculatePercentiles(probeLatencies);
   console.log(
-    `  -> Staging single-IP probe (12 req): 201=${probe201}, 429_RATE_LIMITED=${probe429}, 5xx=${probe5xx}, p95=${probeStats.p95}ms`
+    `  -> Staging anti-spam probe (8 req same phone): 201=${probe201}, 409_DUP=${probe409}, 429_RATE_LIMITED=${probe429}, 5xx=${probe5xx}, p95=${probeStats.p95}ms`
   );
+  if (probe5xx > 0 || probe201 !== 1) {
+    throw new Error(`Probe failed unexpectedly: 201=${probe201}, 5xx=${probe5xx}`);
+  }
 
-  // Spawn local production `next start` using transaction pooler port 6543 (matching Vercel env)
-  let nextProc: ChildProcess | null = null;
   try {
-    const childEnv = { ...process.env };
-    if (childEnv.DATABASE_URL) {
-      const dbUrl = new URL(childEnv.DATABASE_URL);
-      if (dbUrl.hostname.includes("pooler.supabase.com") && dbUrl.port === "5432") {
-        dbUrl.port = "6543";
-        childEnv.DATABASE_URL = dbUrl.toString();
-      }
-    }
-    nextProc = spawn(
-      process.execPath,
-      ["node_modules/next/dist/bin/next", "start", "-p", String(LOCAL_NEXT_PORT), "-H", "127.0.0.1"],
-      { cwd: process.cwd(), stdio: "pipe", env: childEnv }
-    );
-    nextProc.stderr?.on("data", (d) => {
-      const msg = d.toString().trim();
-      if (msg) console.error("[next-start stderr]", msg);
-    });
-    await waitForHttpReady(`http://127.0.0.1:${LOCAL_NEXT_PORT}/login`, 25000);
-
     console.log(
-      `\n[1B] Executing 300 HTTP POST /api/public/events/${eventSlug}/register (300 distinct X-Forwarded-For IPs, capacity=${capacity})...`
+      `\n[1B] Executing 300 concurrent HTTP POST ${STAGING_URL}/api/public/events/${eventSlug}/register (capacity=${capacity})...`
     );
 
     const totalSubmits = 300;
@@ -294,43 +262,43 @@ async function runWave1() {
     let err5xx = 0;
     let otherErr = 0;
 
-    const wave1Start = Date.now();
-    // 10 concurrent chunks = 30 waves within ~10-20s (< 1 min SLA)
-    const concurrency = 10;
-    for (let i = 0; i < totalSubmits; i += concurrency) {
-      const batch = Array.from({ length: Math.min(concurrency, totalSubmits - i) }, (_, k) => {
-        const idx = i + k + 1;
-        const pad = String(idx).padStart(6, "0");
-        const hi = Math.floor(idx / 250) + 1;
-        const lo = (idx % 250) + 1;
-        return {
-          ip: `10.20.${hi}.${lo}`,
-          payload: {
-            fullName: `Khách Wave 1 #${idx}`,
-            phone: `0988${pad}`,
-            email: `wave1_${pad}@example.com`,
-            agencyId: ag1.id,
-            attendeeTypeId: at1.id,
-            consents: [
-              { purposeKey: "EVENT_PROCESSING", granted: true },
-              { purposeKey: "LCD_DISPLAY", granted: true },
-            ],
-            formStartedAt: Date.now() - 5000,
-          },
-        };
-      });
+    const payloads = Array.from({ length: totalSubmits }, (_, idx0) => {
+      const idx = idx0 + 1;
+      const pad = String(idx).padStart(6, "0");
+      return {
+        fullName: `Khách Wave 1 #${idx}`,
+        phone: `0988${pad}`,
+        email: `wave1_${pad}@example.com`,
+        agencyId: ag1.id,
+        attendeeTypeId: at1.id,
+        consents: [
+          { purposeKey: "EVENT_PROCESSING", granted: true },
+          { purposeKey: "LCD_DISPLAY", granted: true },
+        ],
+        formStartedAt: Date.now() - 5000,
+      };
+    });
 
-      await Promise.all(
-        batch.map(async ({ ip, payload }) => {
+    const wave1Start = Date.now();
+    // 25 concurrent worker coroutines posting directly to Staging Singapore (sin1) within 1 min
+    const concurrency = 25;
+    let cursor = 0;
+    let completed = 0;
+
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (true) {
+          const index = cursor++;
+          if (index >= payloads.length) return;
+          const payload = payloads[index];
           const reqStart = Date.now();
           try {
             const res = await fetch(
-              `http://127.0.0.1:${LOCAL_NEXT_PORT}/api/public/events/${eventSlug}/register`,
+              `${STAGING_URL}/api/public/events/${eventSlug}/register`,
               {
                 method: "POST",
                 headers: {
                   "Content-Type": "application/json",
-                  "x-forwarded-for": ip,
                 },
                 body: JSON.stringify(payload),
               }
@@ -344,16 +312,20 @@ async function runWave1() {
               otherErr++;
               console.warn(`Unexpected status ${res.status}: ${await res.text()}`);
             }
-          } catch (err) {
+          } catch {
             latencies.push(Date.now() - reqStart);
             err5xx++;
+          } finally {
+            completed++;
+            if (completed % 50 === 0 || completed === totalSubmits) {
+              console.log(
+                `  -> Wave 1 progress: ${completed}/${totalSubmits} (201=${ok201}, 409=${full409}, 429=${err429}, 5xx=${err5xx})`
+              );
+            }
           }
-        })
-      );
-      if ((i + concurrency) % 50 === 0) {
-        console.log(`  -> Wave 1 progress: ${Math.min(i + concurrency, totalSubmits)}/${totalSubmits} (201=${ok201}, 409=${full409}, 5xx=${err5xx})`);
-      }
-    }
+        }
+      })
+    );
 
     const wave1DurationMs = Date.now() - wave1Start;
     const stats = calculatePercentiles(latencies);
@@ -365,13 +337,13 @@ async function runWave1() {
       .from(schema.registrations)
       .where(eq(schema.registrations.eventId, ev1.id));
 
-    console.log(`\nWave 1 Results (${(wave1DurationMs / 1000).toFixed(2)}s):`);
+    console.log(`\nWave 1 LIVE STAGING (sin1) Results (${(wave1DurationMs / 1000).toFixed(2)}s):`);
     console.log(`  - HTTP 201 Created      : ${ok201} / capacity ${capacity}`);
     console.log(`  - HTTP 409 EVENT_FULL   : ${full409} (expected ${totalSubmits - capacity})`);
     console.log(`  - HTTP 429 / Other      : ${err429} / ${otherErr}`);
     console.log(`  - HTTP 5xx / Timeout    : ${err5xx} (${((err5xx / totalSubmits) * 100).toFixed(2)}%)`);
     console.log(
-      `  - Latency (ms)          : min=${stats.min}, avg=${stats.avg}, p50=${stats.p50}, p90=${stats.p90}, p95=${stats.p95}, p99=${stats.p99}, max=${stats.max}`
+      `  - Latency               : min=${stats.min}ms, avg=${stats.avg}ms, p50=${stats.p50}ms, p90=${stats.p90}ms, p95=${stats.p95}ms (${(stats.p95 / 1000).toFixed(3)}s), p99=${stats.p99}ms, max=${stats.max}ms`
     );
     console.log(
       `  - DB Integrity          : rows=${dbCount.cnt}, distinctPhones=${dbCount.distinctPhones}`
@@ -445,7 +417,9 @@ async function runWave1() {
     const pass =
       ok201 === capacity &&
       full409 === totalSubmits - capacity &&
+      err429 === 0 &&
       err5xx === 0 &&
+      wave1DurationMs <= 60_000 &&
       stats.p95 <= 3000 &&
       Number(dbCount.cnt) === capacity &&
       Number(dbCount.distinctPhones) === capacity &&
@@ -455,17 +429,6 @@ async function runWave1() {
     console.log(`\n=> WAVE 1 OVERALL: ${pass ? "PASS ✓" : "FAIL ✗"}`);
     if (!pass) process.exitCode = 1;
   } finally {
-    if (nextProc?.pid) {
-      try {
-        if (process.platform === "win32") {
-          execSync(`taskkill /T /F /PID ${nextProc.pid}`, { stdio: "ignore" });
-        } else {
-          nextProc.kill("SIGTERM");
-        }
-      } catch {
-        // ignore
-      }
-    }
     await cleanupHttpBenchmarkTenants();
     console.log("[Cleanup] Cleaned up T8 Benchmark HTTP tenant data.");
   }

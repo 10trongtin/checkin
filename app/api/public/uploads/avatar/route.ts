@@ -21,11 +21,24 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const ifNoneMatch = request.headers.get("if-none-match");
+    if (ifNoneMatch && ifNoneMatch === file.etag) {
+      return new NextResponse(null, {
+        status: 304,
+        headers: {
+          ETag: file.etag,
+          "Cache-Control": "private, max-age=86400, immutable",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
+
     return new NextResponse(new Uint8Array(file.buffer), {
       status: 200,
       headers: {
         "Content-Type": file.mimeType,
-        "Cache-Control": "private, max-age=3600",
+        ETag: file.etag,
+        "Cache-Control": "private, max-age=86400, immutable",
         "X-Content-Type-Options": "nosniff",
       },
     });

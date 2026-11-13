@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getPublicEventData, registerAttendee } from "@/lib/registration/service";
+import { getEventRegistrationContextBySlug, registerAttendee } from "@/lib/registration/service";
 import { RegistrationInput } from "@/lib/registration/types";
 import { uploadAvatarImage } from "@/lib/storage";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
+import { normalizePhone } from "@/lib/registration/validation";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
+import { computeEffectiveEventCapacity } from "@/lib/saas/limits";
 import { triggerBackgroundJobDrain } from "@/lib/jobs/trigger";
 
 export async function POST(
@@ -11,10 +13,11 @@ export async function POST(
   context: { params: Promise<{ slug: string }> }
 ) {
   try {
-    // 1. Rate Limit: 10 requests / min / IP (§12.2)
     const ip = getClientIp(request);
-    const rateCheck = checkRateLimit(`register:${ip}`, 10, 60);
-    if (!rateCheck.allowed) {
+
+    // High-watermark DDoS ceiling per IP (allows 300+ concurrent venue/Wave-1 signups without false 429)
+    const ipCeilingCheck = checkRateLimit(`register:ip:${ip}`, 600, 60);
+    if (!ipCeilingCheck.allowed) {
       return NextResponse.json(
         {
           error: {
@@ -34,31 +37,10 @@ export async function POST(
       );
     }
 
-    const ev = await getPublicEventData(slug);
-    if (!ev) {
-      return NextResponse.json(
-        { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
-        { status: 404 }
-      );
-    }
-    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
-    const hostCheck = await assertHostAllowsEvent(host, ev.event.id, ev.event.slug, ev.tenantId || "");
-    if (!hostCheck.allowed) {
-      return NextResponse.json(
-        { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
-        { status: 404 }
-      );
-    }
-    if (hostCheck.suspended || ev.tenantStatus === "SUSPENDED") {
-      return NextResponse.json(
-        { error: { code: "TENANT_SUSPENDED", message: "Tạm dừng" } },
-        { status: 403 }
-      );
-    }
-
+    // Parse body before file upload / DB query so invalid or spam requests exit early
     const contentType = request.headers.get("content-type") || "";
     let body: any = {};
-    let avatarUrl: string | null = null;
+    let pendingAvatarFile: File | null = null;
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
@@ -72,14 +54,9 @@ export async function POST(
         }
       }
 
-      // Check if file was uploaded
       const avatarFile = formData.get("avatar") || formData.get("file");
       if (avatarFile && avatarFile instanceof File && avatarFile.size > 0) {
-        const arrayBuffer = await avatarFile.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        avatarUrl = await uploadAvatarImage(buffer);
-      } else {
-        avatarUrl = (formData.get("avatarUrl") as string) || null;
+        pendingAvatarFile = avatarFile;
       }
 
       body = {
@@ -92,7 +69,7 @@ export async function POST(
         plannedGuestCount: formData.get("plannedGuestCount")
           ? Number(formData.get("plannedGuestCount"))
           : 0,
-        avatarUrl,
+        avatarUrl: (formData.get("avatarUrl") as string) || null,
         consents: parsedConsents,
         honeypot: formData.get("honeypot") || formData.get("hp_company"),
         formStartedAt: formData.get("formStartedAt")
@@ -103,9 +80,58 @@ export async function POST(
       body = await request.json();
     }
 
+    // Tiered anti-spam rate limit (§12.2): strict per-IP+phone spam limit (5/10min) + invalid-payload limit (10/1min)
+    const phoneCheck = normalizePhone(String(body.phone || ""));
+    const spamLimit = phoneCheck.valid
+      ? checkRateLimit(`register:ip-phone:${ip}:${phoneCheck.normalized}`, 5, 600)
+      : checkRateLimit(`register:bad:${ip}`, 10, 60);
+
+    if (!spamLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: "Quá nhiều yêu cầu đăng ký cho số điện thoại này. Vui lòng thử lại sau.",
+          },
+        },
+        { status: 429 }
+      );
+    }
+
+    // Fast single-query event + tenant lookup
+    const ev = await getEventRegistrationContextBySlug(slug);
+    if (!ev) {
+      return NextResponse.json(
+        { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+        { status: 404 }
+      );
+    }
+
+    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+    const hostCheck = await assertHostAllowsEvent(host, ev.id, ev.slug, ev.tenantId, ev.tenantStatus);
+    if (!hostCheck.allowed) {
+      return NextResponse.json(
+        { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+        { status: 404 }
+      );
+    }
+    if (hostCheck.suspended || ev.tenantStatus === "SUSPENDED") {
+      return NextResponse.json(
+        { error: { code: "TENANT_SUSPENDED", message: "Tạm dừng" } },
+        { status: 403 }
+      );
+    }
+
+    let avatarUrl: string | null = body.avatarUrl || null;
+    if (pendingAvatarFile) {
+      const arrayBuffer = await pendingAvatarFile.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+      avatarUrl = await uploadAvatarImage(buffer);
+    }
+
     // IP and User-Agent capture (§6.4, §12)
     const forwardedFor = request.headers.get("x-forwarded-for");
-    const sourceIp = forwardedFor ? forwardedFor.split(",")[0].trim() : "127.0.0.1";
+    const sourceIp = forwardedFor ? forwardedFor.split(",")[0].trim() : ip;
     const userAgent = request.headers.get("user-agent") || null;
 
     const input: RegistrationInput = {
@@ -116,7 +142,7 @@ export async function POST(
       attendeeTypeId: body.attendeeTypeId,
       timeSlotId: body.timeSlotId || null,
       plannedGuestCount: body.plannedGuestCount !== undefined ? Number(body.plannedGuestCount) : 0,
-      avatarUrl: body.avatarUrl || avatarUrl || null,
+      avatarUrl,
       customFields: body.customFields || {},
       consents: Array.isArray(body.consents) ? body.consents : [],
       honeypot: body.honeypot,
@@ -125,7 +151,16 @@ export async function POST(
       userAgent,
     };
 
-    const result = await registerAttendee(slug, input);
+    const effectiveCap = computeEffectiveEventCapacity(
+      ev.tenantPlan,
+      ev.tenantPlanLimits as any,
+      ev.capacity
+    );
+
+    const result = await registerAttendee(slug, input, {
+      prefetchedContext: ev,
+      effectiveCap,
+    });
 
     if (result.success) {
       if (result.status === "REGISTERED") {

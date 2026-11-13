@@ -4,7 +4,7 @@ import * as schema from "@/db/schema";
 import { generateTicketCode } from "@/lib/ticket/code";
 import { signTicket } from "@/lib/ticket/crypto";
 import { resolveEventTemplateKey } from "@/lib/ticket/render-service";
-import { getEffectiveEventCapacity } from "@/lib/saas/limits";
+import { computeEffectiveEventCapacity } from "@/lib/saas/limits";
 import {
   RegistrationInput,
   PublicEventData,
@@ -330,25 +330,97 @@ export async function checkInvitePhone(slug: string, rawPhone: string) {
   };
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface EventRegistrationContext {
+  id: string;
+  tenantId: string;
+  slug: string;
+  name: string;
+  status: string;
+  capacity: number | null;
+  registrationDeadline: string;
+  ticketPrefix: string;
+  registrationMode: "OPEN" | "APPROVAL" | "INVITE_ONLY";
+  slotsEnabled: boolean;
+  companionsEnabled: boolean;
+  consentConfig: unknown;
+  tenantStatus: "ACTIVE" | "SUSPENDED";
+  tenantPlan: string;
+  tenantPlanLimits: Record<string, unknown> | null;
+}
+
+/**
+ * Fast single-query lookup used by POST /register to avoid loading full UI landing/slot lists.
+ */
+export async function getEventRegistrationContextBySlug(
+  slug: string
+): Promise<EventRegistrationContext | null> {
+  const cleanSlug = slug.trim().toLowerCase();
+  const rows = await db
+    .select({
+      id: schema.events.id,
+      tenantId: schema.events.tenantId,
+      slug: schema.events.slug,
+      name: schema.events.name,
+      status: schema.events.status,
+      capacity: schema.events.capacity,
+      registrationDeadline: schema.events.registrationDeadline,
+      ticketPrefix: schema.events.ticketPrefix,
+      registrationMode: schema.events.registrationMode,
+      slotsEnabled: schema.events.slotsEnabled,
+      companionsEnabled: schema.events.companionsEnabled,
+      consentConfig: schema.events.consentConfig,
+      tenantStatus: schema.tenants.status,
+      tenantPlan: schema.tenants.plan,
+      tenantPlanLimits: schema.tenants.planLimits,
+    })
+    .from(schema.events)
+    .leftJoin(schema.tenants, eq(schema.events.tenantId, schema.tenants.id))
+    .where(eq(schema.events.slug, cleanSlug))
+    .limit(1);
+
+  if (rows.length === 0) return null;
+  const r = rows[0];
+  return {
+    id: r.id,
+    tenantId: r.tenantId,
+    slug: r.slug,
+    name: r.name,
+    status: r.status,
+    capacity: r.capacity,
+    registrationDeadline: r.registrationDeadline,
+    ticketPrefix: r.ticketPrefix,
+    registrationMode: r.registrationMode,
+    slotsEnabled: r.slotsEnabled,
+    companionsEnabled: r.companionsEnabled,
+    consentConfig: r.consentConfig,
+    tenantStatus: (r.tenantStatus as "ACTIVE" | "SUSPENDED") || "ACTIVE",
+    tenantPlan: r.tenantPlan || "INTERNAL",
+    tenantPlanLimits: (r.tenantPlanLimits as Record<string, unknown> | null) || null,
+  };
+}
+
 /**
  * Atomic Registration Routine (§6, §25.2-§25.5, §25.9)
- * Executes inside withTenantContext for defense-in-depth isolation.
+ * Executes inside withTenantContext using consolidated lock+stats CTE and write CTE
+ * so Wave 1 concurrency (300/min) minimizes DB lock hold time and round-trips.
  */
 export async function registerAttendee(
   slug: string,
   input: RegistrationInput,
-  options?: { isWalkIn?: boolean; skipApproval?: boolean; isTest?: boolean }
+  options?: {
+    isWalkIn?: boolean;
+    skipApproval?: boolean;
+    isTest?: boolean;
+    prefetchedContext?: EventRegistrationContext;
+    effectiveCap?: number | null;
+  }
 ): Promise<RegistrationSubmitResult> {
-  const cleanSlug = slug.trim().toLowerCase();
+  const initialEvent =
+    options?.prefetchedContext ?? (await getEventRegistrationContextBySlug(slug));
 
-  // Find event first to obtain tenantId
-  const initialEventQuery = await db
-    .select()
-    .from(schema.events)
-    .where(eq(schema.events.slug, cleanSlug))
-    .limit(1);
-
-  if (initialEventQuery.length === 0) {
+  if (!initialEvent) {
     return {
       success: false,
       statusCode: 404,
@@ -357,16 +429,8 @@ export async function registerAttendee(
     };
   }
 
-  const initialEvent = initialEventQuery[0];
   const tenantId = initialEvent.tenantId;
-
-  const [tenantStatusRow] = await db
-    .select({ status: schema.tenants.status })
-    .from(schema.tenants)
-    .where(eq(schema.tenants.id, tenantId))
-    .limit(1);
-
-  if (!tenantStatusRow || tenantStatusRow.status === "SUSPENDED") {
+  if (initialEvent.tenantStatus === "SUSPENDED") {
     return {
       success: false,
       statusCode: 403,
@@ -375,22 +439,275 @@ export async function registerAttendee(
     };
   }
 
-  // Resolve plan capacity BEFORE opening transaction/withTenantContext to prevent pg.Pool self-deadlock under concurrency
-  const effectiveCap = await getEffectiveEventCapacity(tenantId, initialEvent.capacity);
+  // 1. Pre-lock status, deadline & anti-spam checks (§6.2, §6.4, §6.6)
+  if (!options?.isWalkIn && !options?.isTest) {
+    if (initialEvent.status !== "OPEN") {
+      return {
+        success: false,
+        statusCode: 400,
+        code: "EVENT_NOT_OPEN",
+        message: "Sự kiện chưa mở hoặc đã đóng đăng ký",
+      };
+    }
 
-  // Run inside isolated tenant context (§9.2, §17.3)
+    if (Date.now() > new Date(initialEvent.registrationDeadline).getTime()) {
+      return {
+        success: false,
+        statusCode: 400,
+        code: "REGISTRATION_CLOSED",
+        message: "Đã qua thời hạn đăng ký sự kiện",
+      };
+    }
+  }
+
+  if (input.honeypot && input.honeypot.trim().length > 0) {
+    return {
+      success: false,
+      statusCode: 400,
+      code: "SPAM_DETECTED",
+      message: "Yêu cầu bị từ chối do vi phạm quy tắc chống spam",
+    };
+  }
+
+  if (input.formStartedAt) {
+    const elapsedSeconds = (Date.now() - input.formStartedAt) / 1000;
+    if (elapsedSeconds < 2) {
+      return {
+        success: false,
+        statusCode: 400,
+        code: "SUBMITTED_TOO_FAST",
+        message: "Thao tác quá nhanh, vui lòng thử lại sau vài giây",
+      };
+    }
+  }
+
+  // 2. Pre-lock CPU-only field & consent validation (§6.1, §25.6, §25.9)
+  const fieldErrors: Record<string, string> = {};
+
+  const cleanFullName = stripHtml(input.fullName || "");
+  if (!cleanFullName || cleanFullName.length < 2 || cleanFullName.length > 80) {
+    fieldErrors.fullName = "Họ và tên phải từ 2 đến 80 ký tự";
+  }
+
+  const phoneValidation = normalizePhone(input.phone || "");
+  if (!phoneValidation.valid) {
+    fieldErrors.phone = "Số điện thoại chưa đúng định dạng";
+  }
+
+  const emailValidation = normalizeAndValidateEmail(input.email || "");
+  if (!options?.isWalkIn && !emailValidation.valid) {
+    fieldErrors.email = "Email chưa đúng định dạng";
+  }
+
+  if (!input.agencyId) {
+    fieldErrors.agencyId = "Vui lòng chọn Sàn / Đại lý";
+  } else if (!UUID_REGEX.test(input.agencyId)) {
+    fieldErrors.agencyId = "Sàn / Đại lý được chọn không hợp lệ";
+  }
+
+  if (!input.attendeeTypeId) {
+    fieldErrors.attendeeTypeId = "Vui lòng chọn loại người tham dự";
+  } else if (!UUID_REGEX.test(input.attendeeTypeId)) {
+    fieldErrors.attendeeTypeId = "Loại người tham dự không tồn tại";
+  }
+
+  let slotUuid: string | null = null;
+  if (initialEvent.slotsEnabled) {
+    if (!input.timeSlotId) {
+      fieldErrors.timeSlotId = "Vui lòng chọn khung giờ tham dự";
+    } else if (!UUID_REGEX.test(input.timeSlotId)) {
+      fieldErrors.timeSlotId = "Khung giờ tham dự không tồn tại";
+    } else {
+      slotUuid = input.timeSlotId;
+    }
+  }
+
+  let plannedGuestCount = 0;
+  if (initialEvent.companionsEnabled) {
+    const parsed = Number(input.plannedGuestCount);
+    if (isNaN(parsed) || parsed < 0 || parsed > 10) {
+      fieldErrors.plannedGuestCount = "Số người đi cùng từ 0 đến 10";
+    } else {
+      plannedGuestCount = Math.floor(parsed);
+    }
+  }
+
+  const eventProcessingConsent = input.consents?.find(
+    (c) => c.purposeKey === "EVENT_PROCESSING"
+  );
+  if (!eventProcessingConsent || eventProcessingConsent.granted !== true) {
+    return {
+      success: false,
+      statusCode: 422,
+      code: "CONSENT_REQUIRED",
+      message: "Vui lòng đồng ý mục đích xử lý dữ liệu tổ chức sự kiện",
+    };
+  }
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return {
+      success: false,
+      statusCode: 422,
+      code: "VALIDATION_ERROR",
+      message: "Thông tin đăng ký chưa hợp lệ",
+      fields: fieldErrors,
+    };
+  }
+
+  const normalizedPhone = phoneValidation.normalized;
+  const normalizedEmail = emailValidation.valid ? emailValidation.normalized : (input.email || "");
+
+  // Resolve effective plan capacity synchronously (already fetched via events LEFT JOIN tenants)
+  const effectiveCap =
+    options?.effectiveCap !== undefined
+      ? options.effectiveCap
+      : computeEffectiveEventCapacity(
+          initialEvent.tenantPlan,
+          initialEvent.tenantPlanLimits as any,
+          initialEvent.capacity
+        );
+
+  // Pre-generate 2 candidate ticket codes before acquiring DB lock
+  const prefixSeed = initialEvent.ticketPrefix || "PCT";
+  const cand1 = generateTicketCode(prefixSeed);
+  let cand2 = generateTicketCode(prefixSeed);
+  if (cand2 === cand1) {
+    cand2 = generateTicketCode(prefixSeed);
+  }
+
   return await withTenantContext(tenantId, async (tx) => {
-    // 1. Lock and retrieve current event record
-    const eventQuery = await tx
-      .select()
-      .from(schema.events)
-      .where(eq(schema.events.id, initialEvent.id))
-      .for("update")
-      .limit(1);
+    // 3. Single Lock + Validation + 4-Tier Capacity Scan + Candidate Code Check CTE
+    const readRes = await tx.execute(sql`
+      WITH locked_event AS (
+        SELECT
+          e."id",
+          e."tenantId",
+          e."name",
+          e."status",
+          e."capacity",
+          e."registrationDeadline",
+          e."ticketPrefix",
+          e."registrationMode",
+          e."slotsEnabled",
+          e."companionsEnabled",
+          e."consentConfig"
+        FROM "events" e
+        WHERE e."id" = ${initialEvent.id}::uuid
+          AND e."tenantId" = ${tenantId}::uuid
+        FOR UPDATE
+      ),
+      agency_row AS (
+        SELECT a."id", a."quota"
+        FROM "agencies" a
+        WHERE a."id" = ${input.agencyId}::uuid
+          AND a."eventId" = ${initialEvent.id}::uuid
+          AND a."tenantId" = ${tenantId}::uuid
+          AND a."isActive" = true
+        LIMIT 1
+      ),
+      type_row AS (
+        SELECT t."id", t."quota", t."publicSelectable"
+        FROM "attendee_types" t
+        WHERE t."id" = ${input.attendeeTypeId}::uuid
+          AND t."eventId" = ${initialEvent.id}::uuid
+          AND t."tenantId" = ${tenantId}::uuid
+          AND t."isActive" = true
+        LIMIT 1
+      ),
+      slot_row AS (
+        SELECT s."id", s."capacity"
+        FROM "event_time_slots" s
+        WHERE s."id" = ${slotUuid}::uuid
+          AND s."eventId" = ${initialEvent.id}::uuid
+          AND s."tenantId" = ${tenantId}::uuid
+          AND s."isActive" = true
+        LIMIT 1
+      ),
+      dup_reg AS (
+        SELECT r."id", r."fullName", r."status", r."ticketCode"
+        FROM "registrations" r
+        WHERE r."eventId" = ${initialEvent.id}::uuid
+          AND r."tenantId" = ${tenantId}::uuid
+          AND r."phone" = ${normalizedPhone}::text
+          AND r."status" NOT IN ('CANCELLED', 'REJECTED', 'EXPIRED')
+        LIMIT 1
+      ),
+      inv_entry AS (
+        SELECT i."id"
+        FROM "invite_list_entries" i
+        WHERE i."eventId" = ${initialEvent.id}::uuid
+          AND i."tenantId" = ${tenantId}::uuid
+          AND i."phone" = ${normalizedPhone}::text
+          AND i."status" = 'INVITED'
+        LIMIT 1
+      ),
+      cap_stats AS (
+        SELECT
+          COALESCE(SUM(1 + r."plannedGuestCount"), 0)::int AS event_people,
+          COALESCE(SUM(1 + r."plannedGuestCount") FILTER (WHERE r."timeSlotId" = ${slotUuid}::uuid), 0)::int AS slot_people,
+          COUNT(*) FILTER (WHERE r."agencyId" = ${input.agencyId}::uuid)::int AS agency_regs,
+          COUNT(*) FILTER (WHERE r."attendeeTypeId" = ${input.attendeeTypeId}::uuid)::int AS type_regs
+        FROM "registrations" r
+        WHERE r."eventId" = ${initialEvent.id}::uuid
+          AND r."tenantId" = ${tenantId}::uuid
+          AND r."status" IN ('PENDING_APPROVAL', 'REGISTERED', 'CHECKED_IN')
+      ),
+      code_chk AS (
+        SELECT
+          NOT EXISTS (SELECT 1 FROM "registrations" r WHERE r."ticketCode" = ${cand1}::text) AS c1_free,
+          NOT EXISTS (SELECT 1 FROM "registrations" r WHERE r."ticketCode" = ${cand2}::text) AS c2_free
+      )
+      SELECT
+        (SELECT row_to_json(le) FROM locked_event le) AS "event",
+        (SELECT row_to_json(ar) FROM agency_row ar) AS "agency",
+        (SELECT row_to_json(tr) FROM type_row tr) AS "attendeeType",
+        (SELECT row_to_json(sr) FROM slot_row sr) AS "timeSlot",
+        (SELECT row_to_json(dr) FROM dup_reg dr) AS "dupReg",
+        (SELECT i."id"::text FROM inv_entry i) AS "inviteEntryId",
+        (SELECT row_to_json(cs) FROM cap_stats cs) AS "stats",
+        (SELECT row_to_json(cc) FROM code_chk cc) AS "codeCheck"
+    `);
 
-    const event = eventQuery[0];
+    const row = readRes.rows[0] as
+      | {
+          event: {
+            id: string;
+            tenantId: string;
+            name: string;
+            status: string;
+            capacity: number | null;
+            registrationDeadline: string;
+            ticketPrefix: string;
+            registrationMode: "OPEN" | "APPROVAL" | "INVITE_ONLY";
+            slotsEnabled: boolean;
+            companionsEnabled: boolean;
+            consentConfig: unknown;
+          } | null;
+          agency: { id: string; quota: number | null } | null;
+          attendeeType: { id: string; quota: number | null; publicSelectable: boolean } | null;
+          timeSlot: { id: string; capacity: number | null } | null;
+          dupReg: { id: string; fullName: string; status: string; ticketCode: string | null } | null;
+          inviteEntryId: string | null;
+          stats: {
+            event_people: number;
+            slot_people: number;
+            agency_regs: number;
+            type_regs: number;
+          } | null;
+          codeCheck: { c1_free: boolean; c2_free: boolean } | null;
+        }
+      | undefined;
 
-    // Status and deadline check (§6.2, §6.6)
+    const event = row?.event ?? null;
+    if (!event) {
+      return {
+        success: false,
+        statusCode: 404,
+        code: "EVENT_NOT_FOUND",
+        message: "Sự kiện không tồn tại",
+      };
+    }
+
     if (!options?.isWalkIn && !options?.isTest) {
       if (event.status !== "OPEN") {
         return {
@@ -401,9 +718,7 @@ export async function registerAttendee(
         };
       }
 
-      const now = new Date();
-      const deadline = new Date(event.registrationDeadline);
-      if (now.getTime() > deadline.getTime()) {
+      if (Date.now() > new Date(event.registrationDeadline).getTime()) {
         return {
           success: false,
           statusCode: 400,
@@ -413,172 +728,36 @@ export async function registerAttendee(
       }
     }
 
-    // 2. Anti-spam check (§6.4)
-    if (input.honeypot && input.honeypot.trim().length > 0) {
-      return {
-        success: false,
-        statusCode: 400,
-        code: "SPAM_DETECTED",
-        message: "Yêu cầu bị từ chối do vi phạm quy tắc chống spam",
-      };
+    const dbFieldErrors: Record<string, string> = {};
+    if (!row?.agency) {
+      dbFieldErrors.agencyId = "Sàn / Đại lý được chọn không hợp lệ";
     }
-
-    if (input.formStartedAt) {
-      const elapsedSeconds = (Date.now() - input.formStartedAt) / 1000;
-      if (elapsedSeconds < 2) {
-        return {
-          success: false,
-          statusCode: 400,
-          code: "SUBMITTED_TOO_FAST",
-          message: "Thao tác quá nhanh, vui lòng thử lại sau vài giây",
-        };
-      }
+    if (!row?.attendeeType) {
+      dbFieldErrors.attendeeTypeId = "Loại người tham dự không tồn tại";
+    } else if (!options?.isWalkIn && !row.attendeeType.publicSelectable) {
+      dbFieldErrors.attendeeTypeId = "Loại người tham dự này không được phép tự chọn";
     }
-
-    // 3. Field validation (§6.1)
-    const fieldErrors: Record<string, string> = {};
-
-    const cleanFullName = stripHtml(input.fullName || "");
-    if (!cleanFullName || cleanFullName.length < 2 || cleanFullName.length > 80) {
-      fieldErrors.fullName = "Họ và tên phải từ 2 đến 80 ký tự";
-    }
-
-    const phoneValidation = normalizePhone(input.phone || "");
-    if (!phoneValidation.valid) {
-      fieldErrors.phone = "Số điện thoại chưa đúng định dạng";
-    }
-
-    const emailValidation = normalizeAndValidateEmail(input.email || "");
-    if (!options?.isWalkIn && !emailValidation.valid) {
-      fieldErrors.email = "Email chưa đúng định dạng";
-    }
-
-    // Validate Agency
-    if (!input.agencyId) {
-      fieldErrors.agencyId = "Vui lòng chọn Sàn / Đại lý";
-    } else {
-      const agency = await tx
-        .select()
-        .from(schema.agencies)
-        .where(
-          and(
-            eq(schema.agencies.id, input.agencyId),
-            eq(schema.agencies.eventId, event.id),
-            eq(schema.agencies.isActive, true)
-          )
-        )
-        .limit(1);
-
-      if (agency.length === 0) {
-        fieldErrors.agencyId = "Sàn / Đại lý được chọn không hợp lệ";
-      }
-    }
-
-    // Validate Attendee Type
-    let attendeeTypeRow: typeof schema.attendeeTypes.$inferSelect | null = null;
-    if (!input.attendeeTypeId) {
-      fieldErrors.attendeeTypeId = "Vui lòng chọn loại người tham dự";
-    } else {
-      const typeList = await tx
-        .select()
-        .from(schema.attendeeTypes)
-        .where(
-          and(
-            eq(schema.attendeeTypes.id, input.attendeeTypeId),
-            eq(schema.attendeeTypes.eventId, event.id),
-            eq(schema.attendeeTypes.isActive, true)
-          )
-        )
-        .limit(1);
-
-      if (typeList.length === 0) {
-        fieldErrors.attendeeTypeId = "Loại người tham dự không tồn tại";
-      } else {
-        attendeeTypeRow = typeList[0];
-        if (!options?.isWalkIn && !attendeeTypeRow.publicSelectable) {
-          fieldErrors.attendeeTypeId = "Loại người tham dự này không được phép tự chọn";
-        }
-      }
-    }
-
-    // Validate Time Slot
-    let timeSlotRow: typeof schema.eventTimeSlots.$inferSelect | null = null;
     if (event.slotsEnabled) {
-      if (!input.timeSlotId) {
-        fieldErrors.timeSlotId = "Vui lòng chọn khung giờ tham dự";
-      } else {
-        const slotList = await tx
-          .select()
-          .from(schema.eventTimeSlots)
-          .where(
-            and(
-              eq(schema.eventTimeSlots.id, input.timeSlotId),
-              eq(schema.eventTimeSlots.eventId, event.id),
-              eq(schema.eventTimeSlots.isActive, true)
-            )
-          )
-          .limit(1);
-
-        if (slotList.length === 0) {
-          fieldErrors.timeSlotId = "Khung giờ tham dự không tồn tại";
-        } else {
-          timeSlotRow = slotList[0];
-        }
+      if (!slotUuid) {
+        dbFieldErrors.timeSlotId = "Vui lòng chọn khung giờ tham dự";
+      } else if (!row?.timeSlot) {
+        dbFieldErrors.timeSlotId = "Khung giờ tham dự không tồn tại";
       }
     }
 
-    // Validate Planned Guest Count (0-10, §25.6)
-    let plannedGuestCount = 0;
-    if (event.companionsEnabled) {
-      const parsed = Number(input.plannedGuestCount);
-      if (isNaN(parsed) || parsed < 0 || parsed > 10) {
-        fieldErrors.plannedGuestCount = "Số người đi cùng từ 0 đến 10";
-      } else {
-        plannedGuestCount = Math.floor(parsed);
-      }
-    }
-
-    // Validate Mandatory Consent (§25.9)
-    const eventProcessingConsent = input.consents?.find(
-      (c) => c.purposeKey === "EVENT_PROCESSING"
-    );
-    if (!eventProcessingConsent || eventProcessingConsent.granted !== true) {
-      return {
-        success: false,
-        statusCode: 422,
-        code: "CONSENT_REQUIRED",
-        message: "Vui lòng đồng ý mục đích xử lý dữ liệu tổ chức sự kiện",
-      };
-    }
-
-    if (Object.keys(fieldErrors).length > 0) {
+    if (Object.keys(dbFieldErrors).length > 0) {
       return {
         success: false,
         statusCode: 422,
         code: "VALIDATION_ERROR",
         message: "Thông tin đăng ký chưa hợp lệ",
-        fields: fieldErrors,
+        fields: dbFieldErrors,
       };
     }
 
-    const normalizedPhone = phoneValidation.normalized;
-    const normalizedEmail = emailValidation.valid ? emailValidation.normalized : (input.email || "");
-
     // 4. Duplicate Phone Check (§6.5)
-    const existingRegistration = await tx
-      .select()
-      .from(schema.registrations)
-      .where(
-        and(
-          eq(schema.registrations.eventId, event.id),
-          eq(schema.registrations.phone, normalizedPhone),
-          notInArray(schema.registrations.status, ["CANCELLED", "REJECTED", "EXPIRED"])
-        )
-      )
-      .limit(1);
-
-    if (existingRegistration.length > 0) {
-      const existing = existingRegistration[0];
+    if (row?.dupReg) {
+      const existing = row.dupReg;
       const hasTicket =
         (existing.status === "REGISTERED" || existing.status === "CHECKED_IN") &&
         Boolean(existing.ticketCode);
@@ -597,22 +776,10 @@ export async function registerAttendee(
       };
     }
 
-    // 5. Check Invite List for INVITE_ONLY Mode (§25.4)
+    // 5. Invite List check for INVITE_ONLY Mode (§25.4)
     let matchedInviteEntryId: string | null = null;
     if (event.registrationMode === "INVITE_ONLY" && !options?.isWalkIn) {
-      const inviteEntries = await tx
-        .select()
-        .from(schema.inviteListEntries)
-        .where(
-          and(
-            eq(schema.inviteListEntries.eventId, event.id),
-            eq(schema.inviteListEntries.phone, normalizedPhone),
-            eq(schema.inviteListEntries.status, "INVITED")
-          )
-        )
-        .limit(1);
-
-      if (inviteEntries.length === 0) {
+      if (!row?.inviteEntryId) {
         return {
           success: false,
           statusCode: 422,
@@ -620,30 +787,20 @@ export async function registerAttendee(
           message: "Thông tin chưa có trong danh sách khách mời của sự kiện, vui lòng liên hệ BTC",
         };
       }
-
-      matchedInviteEntryId = inviteEntries[0].id;
+      matchedInviteEntryId = row.inviteEntryId;
     }
 
-    // 6. 4-Tier Atomic Capacity Check (§25.5)
+    // 6. 4-Tier Atomic Capacity Check from single scan (§25.5)
+    const stats = row?.stats || {
+      event_people: 0,
+      slot_people: 0,
+      agency_regs: 0,
+      type_regs: 0,
+    };
     const partySize = 1 + plannedGuestCount;
 
-    // Tier 1: Overall Event Capacity (counts persons: 1 + plannedGuestCount)
-    // §17.9: Respects effective capacity = min(event.capacity, planLimit)
     if (effectiveCap !== null && effectiveCap !== undefined) {
-      const eventPeopleQuery = await tx
-        .select({
-          totalPeople: sql<number>`COALESCE(SUM(1 + ${schema.registrations.plannedGuestCount}), 0)::int`,
-        })
-        .from(schema.registrations)
-        .where(
-          and(
-            eq(schema.registrations.eventId, event.id),
-            inArray(schema.registrations.status, ["PENDING_APPROVAL", "REGISTERED", "CHECKED_IN"])
-          )
-        );
-
-      const currentEventPeople = eventPeopleQuery[0]?.totalPeople || 0;
-      if (currentEventPeople + partySize > effectiveCap) {
+      if (stats.event_people + partySize > effectiveCap) {
         return {
           success: false,
           statusCode: 409,
@@ -653,22 +810,8 @@ export async function registerAttendee(
       }
     }
 
-    // Tier 2: Time Slot Capacity (counts persons)
-    if (event.slotsEnabled && timeSlotRow && timeSlotRow.capacity !== null) {
-      const slotPeopleQuery = await tx
-        .select({
-          totalPeople: sql<number>`COALESCE(SUM(1 + ${schema.registrations.plannedGuestCount}), 0)::int`,
-        })
-        .from(schema.registrations)
-        .where(
-          and(
-            eq(schema.registrations.timeSlotId, timeSlotRow.id),
-            inArray(schema.registrations.status, ["PENDING_APPROVAL", "REGISTERED", "CHECKED_IN"])
-          )
-        );
-
-      const currentSlotPeople = slotPeopleQuery[0]?.totalPeople || 0;
-      if (currentSlotPeople + partySize > timeSlotRow.capacity) {
+    if (event.slotsEnabled && row?.timeSlot && row.timeSlot.capacity !== null) {
+      if (stats.slot_people + partySize > row.timeSlot.capacity) {
         return {
           success: false,
           statusCode: 409,
@@ -678,30 +821,8 @@ export async function registerAttendee(
       }
     }
 
-    // Tier 3: Agency Quota (counts registrations)
-    const agencyRecord = (
-      await tx
-        .select()
-        .from(schema.agencies)
-        .where(eq(schema.agencies.id, input.agencyId))
-        .limit(1)
-    )[0];
-
-    if (agencyRecord && agencyRecord.quota !== null) {
-      const agencyRegsQuery = await tx
-        .select({
-          totalRegs: sql<number>`COUNT(*)::int`,
-        })
-        .from(schema.registrations)
-        .where(
-          and(
-            eq(schema.registrations.agencyId, agencyRecord.id),
-            inArray(schema.registrations.status, ["PENDING_APPROVAL", "REGISTERED", "CHECKED_IN"])
-          )
-        );
-
-      const currentAgencyRegs = agencyRegsQuery[0]?.totalRegs || 0;
-      if (currentAgencyRegs + 1 > agencyRecord.quota) {
+    if (row?.agency && row.agency.quota !== null) {
+      if (stats.agency_regs + 1 > row.agency.quota) {
         return {
           success: false,
           statusCode: 409,
@@ -711,22 +832,8 @@ export async function registerAttendee(
       }
     }
 
-    // Tier 4: Attendee Type Quota (counts registrations)
-    if (attendeeTypeRow && attendeeTypeRow.quota !== null) {
-      const typeRegsQuery = await tx
-        .select({
-          totalRegs: sql<number>`COUNT(*)::int`,
-        })
-        .from(schema.registrations)
-        .where(
-          and(
-            eq(schema.registrations.attendeeTypeId, attendeeTypeRow.id),
-            inArray(schema.registrations.status, ["PENDING_APPROVAL", "REGISTERED", "CHECKED_IN"])
-          )
-        );
-
-      const currentTypeRegs = typeRegsQuery[0]?.totalRegs || 0;
-      if (currentTypeRegs + 1 > attendeeTypeRow.quota) {
+    if (row?.attendeeType && row.attendeeType.quota !== null) {
+      if (stats.type_regs + 1 > row.attendeeType.quota) {
         return {
           success: false,
           statusCode: 409,
@@ -736,7 +843,7 @@ export async function registerAttendee(
       }
     }
 
-    // 7. Determine Registration Status (§25.4)
+    // 7. Determine Registration Status & Ticket Code (§25.4)
     let registrationStatus: "REGISTERED" | "PENDING_APPROVAL" = "REGISTERED";
     if (options?.isWalkIn || options?.skipApproval) {
       registrationStatus = "REGISTERED";
@@ -746,31 +853,33 @@ export async function registerAttendee(
       registrationStatus = "PENDING_APPROVAL";
     }
 
-    // 8. Generate Ticket Code & Signature if REGISTERED
     let ticketCode: string | null = null;
     let ticketSignature: string | null = null;
     let invitationImageUrl: string | null = null;
 
     if (registrationStatus === "REGISTERED") {
-      const prefix = event.ticketPrefix || "PCT";
-      let uniqueCodeFound = false;
+      const eventPrefix = event.ticketPrefix || "PCT";
+      if (eventPrefix === prefixSeed && row?.codeCheck?.c1_free) {
+        ticketCode = cand1;
+      } else if (eventPrefix === prefixSeed && row?.codeCheck?.c2_free) {
+        ticketCode = cand2;
+      } else {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const candidate = generateTicketCode(eventPrefix);
+          const existingCode = await tx
+            .select({ id: schema.registrations.id })
+            .from(schema.registrations)
+            .where(eq(schema.registrations.ticketCode, candidate))
+            .limit(1);
 
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const candidate = generateTicketCode(prefix);
-        const existingCode = await tx
-          .select({ id: schema.registrations.id })
-          .from(schema.registrations)
-          .where(eq(schema.registrations.ticketCode, candidate))
-          .limit(1);
-
-        if (existingCode.length === 0) {
-          ticketCode = candidate;
-          uniqueCodeFound = true;
-          break;
+          if (existingCode.length === 0) {
+            ticketCode = candidate;
+            break;
+          }
         }
       }
 
-      if (!uniqueCodeFound || !ticketCode) {
+      if (!ticketCode) {
         return {
           success: false,
           statusCode: 500,
@@ -783,155 +892,184 @@ export async function registerAttendee(
       invitationImageUrl = `/api/public/tickets/${ticketCode}/image`;
     }
 
-    // 9. Insert Registration Record
-    const insertedRegs = await tx
-      .insert(schema.registrations)
-      .values({
-        tenantId: event.tenantId,
-        eventId: event.id,
-        agencyId: input.agencyId,
-        attendeeTypeId: input.attendeeTypeId,
-        timeSlotId: event.slotsEnabled ? input.timeSlotId : null,
-        fullName: cleanFullName,
-        phone: normalizedPhone,
-        email: normalizedEmail,
-        avatarUrl: input.avatarUrl || null,
-        customFields: input.customFields || {},
-        status: registrationStatus,
-        plannedGuestCount,
-        registrationSource: options?.isWalkIn ? "WALK_IN" : "PUBLIC",
-        inviteEntryId: matchedInviteEntryId,
-        ticketCode,
-        ticketSignature,
-        ticketVersion: 1,
-        invitationImageUrl,
-        sourceIp: input.sourceIp || null,
-        userAgent: input.userAgent || null,
-      })
-      .returning();
-
-    const createdRegistration = insertedRegs[0];
-
-    // If invite entry was matched, update it to CLAIMED
-    if (matchedInviteEntryId) {
-      await tx
-        .update(schema.inviteListEntries)
-        .set({
-          status: "CLAIMED",
-          registrationId: createdRegistration.id,
-        })
-        .where(eq(schema.inviteListEntries.id, matchedInviteEntryId));
-    }
-
-    // 10. Record Consents into `registration_consents` (§25.9, §25.11)
+    // 8. Single Write CTE: registration + invite claim + 3 consents + email_log + 3 jobs
     const rawConsentConfig = (event.consentConfig as any) || {};
     const textVersion = rawConsentConfig.textVersion || "v1.0";
     const consentChoices = input.consents || [];
 
-    const purposesToRecord: Array<"EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING"> = [
-      "EVENT_PROCESSING",
-      "LCD_DISPLAY",
-      "MARKETING",
-    ];
+    const epGranted = Boolean(consentChoices.find((c) => c.purposeKey === "EVENT_PROCESSING")?.granted);
+    const lcdGranted = Boolean(consentChoices.find((c) => c.purposeKey === "LCD_DISPLAY")?.granted);
+    const mktGranted = Boolean(consentChoices.find((c) => c.purposeKey === "MARKETING")?.granted);
 
-    await tx.insert(schema.registrationConsents).values(
-      purposesToRecord.map((purpose) => {
-        const match = consentChoices.find((c) => c.purposeKey === purpose);
-        const isGranted = Boolean(match?.granted);
-        const purposeText = `${purpose} consent text ${textVersion}`;
-        return {
-          tenantId: event.tenantId,
-          registrationId: createdRegistration.id,
-          purposeKey: purpose,
-          granted: isGranted,
-          textVersion,
-          textHash: hashConsentText(purposeText),
-          source: (options?.isWalkIn ? "WALK_IN" : "PUBLIC") as "WALK_IN" | "PUBLIC",
-          ip: input.sourceIp || null,
-          userAgent: input.userAgent || null,
-        };
-      })
-    );
+    const epHash = hashConsentText(`EVENT_PROCESSING consent text ${textVersion}`);
+    const lcdHash = hashConsentText(`LCD_DISPLAY consent text ${textVersion}`);
+    const mktHash = hashConsentText(`MARKETING consent text ${textVersion}`);
 
-    // 11. Enqueue Background Jobs for REGISTERED attendees (§8.4, §19.1, §25.8)
-    if (registrationStatus === "REGISTERED" && ticketCode) {
-      // 11a. Create QUEUED email_logs entry (§8.4)
-      const [queuedEmailLog] = await tx
-        .insert(schema.emailLogs)
-        .values({
-          tenantId: event.tenantId,
-          registrationId: createdRegistration.id,
-          eventId: event.id,
-          type: "INVITATION",
-          toEmail: createdRegistration.email,
-          subject: `Thiệp mời: ${event.name} — Mã vé ${ticketCode}`,
-          status: "QUEUED",
-          sentBy: "SYSTEM",
-        })
-        .returning({ id: schema.emailLogs.id });
+    const registrationSource = options?.isWalkIn ? "WALK_IN" : "PUBLIC";
+    const consentSource = options?.isWalkIn ? "WALK_IN" : "PUBLIC";
+    const slotIdToSave = event.slotsEnabled ? slotUuid : null;
+    const avatarUrlVal = input.avatarUrl || null;
+    const customFieldsJson = JSON.stringify(input.customFields || {});
+    const sourceIpVal = input.sourceIp || null;
+    const userAgentVal = input.userAgent || null;
+    const shouldEnqueueEmailAndJobs = registrationStatus === "REGISTERED" && Boolean(ticketCode);
+    const emailSubject = `Thiệp mời: ${event.name} — Mã vé ${ticketCode || ""}`;
 
-      // 11b. Batch enqueue RENDER_INVITATION, SEND_EMAIL, PUSH_REGISTRATION
-      await tx
-        .insert(schema.jobs)
-        .values([
-          {
-            tenantId: event.tenantId,
-            type: "RENDER_INVITATION",
-            payload: {
-              registrationId: createdRegistration.id,
-              eventId: event.id,
-              tenantId: event.tenantId,
-            },
-            dedupeKey: `render:${createdRegistration.id}`,
-            status: "QUEUED",
-            attempts: 0,
-          },
-          {
-            tenantId: event.tenantId,
-            type: "SEND_EMAIL",
-            payload: {
-              registrationId: createdRegistration.id,
-              type: "INVITATION",
-              sentBy: "SYSTEM",
-              emailLogId: queuedEmailLog.id,
-            },
-            dedupeKey: `email_invitation:${createdRegistration.id}`,
-            status: "QUEUED",
-            attempts: 0,
-          },
-          {
-            tenantId: event.tenantId,
-            type: "PUSH_REGISTRATION",
-            payload: {
-              eventId: event.id,
-              tenantId: event.tenantId,
-              registrationId: createdRegistration.id,
-              eventKind: "REGISTRATION_CREATED",
-              dedupeKey: `push:created:${createdRegistration.id}`,
-            },
-            dedupeKey: `push:created:${createdRegistration.id}`,
-            status: "QUEUED",
-            attempts: 0,
-          },
-        ])
-        .onConflictDoNothing();
+    const writeRes = await tx.execute(sql`
+      WITH ins_reg AS (
+        INSERT INTO "registrations" (
+          "tenantId", "eventId", "agencyId", "attendeeTypeId", "timeSlotId",
+          "fullName", "phone", "email", "avatarUrl", "customFields",
+          "status", "plannedGuestCount", "registrationSource", "inviteEntryId",
+          "ticketCode", "ticketSignature", "ticketVersion", "invitationImageUrl",
+          "sourceIp", "userAgent"
+        )
+        VALUES (
+          ${tenantId}::uuid,
+          ${event.id}::uuid,
+          ${input.agencyId}::uuid,
+          ${input.attendeeTypeId}::uuid,
+          ${slotIdToSave}::uuid,
+          ${cleanFullName}::text,
+          ${normalizedPhone}::text,
+          ${normalizedEmail}::text,
+          ${avatarUrlVal}::text,
+          ${customFieldsJson}::jsonb,
+          ${registrationStatus}::registration_status,
+          ${plannedGuestCount}::int,
+          ${registrationSource}::registration_source,
+          ${matchedInviteEntryId}::uuid,
+          ${ticketCode}::text,
+          ${ticketSignature}::text,
+          1,
+          ${invitationImageUrl}::text,
+          ${sourceIpVal}::text,
+          ${userAgentVal}::text
+        )
+        RETURNING "id"
+      ),
+      upd_invite AS (
+        UPDATE "invite_list_entries" i
+        SET "status" = 'CLAIMED'::invite_entry_status,
+            "registrationId" = (SELECT "id" FROM ins_reg)
+        WHERE ${matchedInviteEntryId}::uuid IS NOT NULL
+          AND i."id" = ${matchedInviteEntryId}::uuid
+          AND i."tenantId" = ${tenantId}::uuid
+      ),
+      ins_consents AS (
+        INSERT INTO "registration_consents" (
+          "tenantId", "registrationId", "purposeKey", "granted",
+          "textVersion", "textHash", "source", "ip", "userAgent"
+        )
+        SELECT
+          ${tenantId}::uuid,
+          ins_reg."id",
+          v.purpose::consent_purpose_key,
+          v.granted,
+          ${textVersion}::text,
+          v.text_hash,
+          ${consentSource}::consent_source,
+          ${sourceIpVal}::text,
+          ${userAgentVal}::text
+        FROM ins_reg
+        CROSS JOIN (
+          VALUES
+            ('EVENT_PROCESSING', ${epGranted}::boolean, ${epHash}::text),
+            ('LCD_DISPLAY', ${lcdGranted}::boolean, ${lcdHash}::text),
+            ('MARKETING', ${mktGranted}::boolean, ${mktHash}::text)
+        ) AS v(purpose, granted, text_hash)
+      ),
+      ins_email AS (
+        INSERT INTO "email_logs" (
+          "tenantId", "registrationId", "eventId", "type",
+          "toEmail", "subject", "status", "sentBy"
+        )
+        SELECT
+          ${tenantId}::uuid,
+          ins_reg."id",
+          ${event.id}::uuid,
+          'INVITATION'::email_type,
+          ${normalizedEmail}::text,
+          ${emailSubject}::text,
+          'QUEUED'::email_status,
+          'SYSTEM'::email_sent_by
+        FROM ins_reg
+        WHERE ${shouldEnqueueEmailAndJobs}::boolean = true
+        RETURNING "id"
+      ),
+      ins_jobs AS (
+        INSERT INTO "jobs" (
+          "tenantId", "type", "payload", "dedupeKey", "status", "attempts"
+        )
+        SELECT
+          ${tenantId}::uuid,
+          j.job_type::job_type,
+          j.payload,
+          j.dedupe_key,
+          'QUEUED'::job_status,
+          0
+        FROM ins_reg
+        JOIN ins_email ON true
+        CROSS JOIN LATERAL (
+          VALUES
+            (
+              'RENDER_INVITATION',
+              jsonb_build_object(
+                'registrationId', ins_reg."id"::text,
+                'eventId', ${event.id}::text,
+                'tenantId', ${tenantId}::text
+              ),
+              'render:' || ins_reg."id"::text
+            ),
+            (
+              'SEND_EMAIL',
+              jsonb_build_object(
+                'registrationId', ins_reg."id"::text,
+                'type', 'INVITATION',
+                'sentBy', 'SYSTEM',
+                'emailLogId', ins_email."id"::text
+              ),
+              'email_invitation:' || ins_reg."id"::text
+            ),
+            (
+              'PUSH_REGISTRATION',
+              jsonb_build_object(
+                'eventId', ${event.id}::text,
+                'tenantId', ${tenantId}::text,
+                'registrationId', ins_reg."id"::text,
+                'eventKind', 'REGISTRATION_CREATED',
+                'dedupeKey', 'push:created:' || ins_reg."id"::text
+              ),
+              'push:created:' || ins_reg."id"::text
+            )
+        ) AS j(job_type, payload, dedupe_key)
+        ON CONFLICT ("dedupeKey") DO NOTHING
+      )
+      SELECT "id"::text AS "registrationId" FROM ins_reg
+    `);
 
+    const createdId = (writeRes.rows[0] as { registrationId: string } | undefined)?.registrationId;
+    if (!createdId) {
+      throw new Error("REGISTRATION_INSERT_EMPTY");
+    }
+
+    if (shouldEnqueueEmailAndJobs && ticketCode) {
       return {
         success: true,
         statusCode: 201,
-        registrationId: createdRegistration.id,
+        registrationId: createdId,
         status: "REGISTERED",
         ticketCode,
         ticketUrl: `/t/${ticketCode}`,
         invitationImageUrl: invitationImageUrl || `/api/public/tickets/${ticketCode}/image`,
       };
-    } else {
-      return {
-        success: true,
-        statusCode: 202,
-        registrationId: createdRegistration.id,
-        status: "PENDING_APPROVAL",
-      };
     }
+
+    return {
+      success: true,
+      statusCode: 202,
+      registrationId: createdId,
+      status: "PENDING_APPROVAL",
+    };
   });
 }

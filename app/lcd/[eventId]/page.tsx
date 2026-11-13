@@ -37,6 +37,7 @@ interface LcdWelcomeItem {
   attendeeTypeName: string;
   attendeeTypeColorHex: string;
   avatarUrl: string | null;
+  avatarSignedUrl?: string | null;
   checkedInAt: string;
   checkedInPartySize: number;
   timestamp: number;
@@ -65,13 +66,36 @@ export default function LcdDisplayPage() {
   } | null>(null);
 
   const welcomeTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const preemptTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const welcomeShownAtRef = useRef<number>(0);
   const seenWelcomeKeysRef = useRef<Set<string>>(new Set());
+  const preloadedAvatarsRef = useRef<Set<string>>(new Set());
+  const [avatarSrcState, setAvatarSrcState] = useState<{
+    welcomeId: string;
+    useFallback: boolean;
+    failed: boolean;
+  }>({ welcomeId: "", useFallback: false, failed: false });
+
+  const preloadAvatar = useCallback((url?: string | null) => {
+    if (!url || typeof window === "undefined") return;
+    if (preloadedAvatarsRef.current.has(url)) return;
+    preloadedAvatarsRef.current.add(url);
+    if (preloadedAvatarsRef.current.size > 60) {
+      const first = preloadedAvatarsRef.current.values().next().value;
+      if (first) preloadedAvatarsRef.current.delete(first);
+    }
+    const img = new window.Image();
+    img.src = url;
+  }, []);
 
   const enqueueWelcome = useCallback((item: LcdWelcomeItem, incrementStats = true) => {
     if (!item || !item.id) return;
     const key = `${item.id}:${item.checkedInAt || ""}`;
     if (seenWelcomeKeysRef.current.has(key)) return;
     seenWelcomeKeysRef.current.add(key);
+
+    // Preload consented avatar immediately upon receiving event before render transition
+    preloadAvatar(item.avatarSignedUrl || item.avatarUrl);
 
     setWelcomeQueue((prev) => {
       const next = [...prev, item];
@@ -85,7 +109,7 @@ export default function LcdDisplayPage() {
         checkedInPeople: prev.checkedInPeople + (item.checkedInPartySize || 1),
       }));
     }
-  }, []);
+  }, [preloadAvatar]);
 
   // 1. Token Initialization & Persistence (§10.2) — requires explicit lcdConfig.token
   useEffect(() => {
@@ -213,9 +237,13 @@ export default function LcdDisplayPage() {
   }, [realtimeConfig, tokenError, enqueueWelcome]);
 
   // 4. Welcome Queue Processor (§10.2)
+  // Displays a welcome for full welcomeDurationSeconds when idle queue,
+  // or smoothly preempts after MIN_QUEUED_DISPLAY_MS (1200ms) when the next guest arrives.
   useEffect(() => {
     if (!currentWelcome && welcomeQueue.length > 0) {
       const next = welcomeQueue[0];
+      welcomeShownAtRef.current = Date.now();
+      setAvatarSrcState({ welcomeId: next.id, useFallback: false, failed: false });
       setCurrentWelcome(next);
       setWelcomeQueue((prev) => prev.slice(1));
 
@@ -224,7 +252,24 @@ export default function LcdDisplayPage() {
       welcomeTimerRef.current = setTimeout(() => {
         setCurrentWelcome(null);
       }, duration);
+    } else if (currentWelcome && welcomeQueue.length > 0) {
+      const MIN_QUEUED_DISPLAY_MS = 1200;
+      const elapsed = Date.now() - welcomeShownAtRef.current;
+      const waitMs = Math.max(0, MIN_QUEUED_DISPLAY_MS - elapsed);
+
+      if (preemptTimerRef.current) clearTimeout(preemptTimerRef.current);
+      preemptTimerRef.current = setTimeout(() => {
+        if (welcomeTimerRef.current) clearTimeout(welcomeTimerRef.current);
+        setCurrentWelcome(null);
+      }, waitMs);
     }
+
+    return () => {
+      if (preemptTimerRef.current) {
+        clearTimeout(preemptTimerRef.current);
+        preemptTimerRef.current = null;
+      }
+    };
   }, [currentWelcome, welcomeQueue, eventInfo]);
 
   // Helper for initials
@@ -406,38 +451,72 @@ export default function LcdDisplayPage() {
               alignItems: "center",
               marginBottom: "28px"
             }}>
-              {currentWelcome.avatarUrl ? (
-                <img
-                  src={currentWelcome.avatarUrl}
-                  alt={currentWelcome.fullName}
-                  width={204}
-                  height={204}
-                  style={{
+              {(() => {
+                const isSameWelcome = avatarSrcState.welcomeId === currentWelcome.id;
+                const useFallback = isSameWelcome && avatarSrcState.useFallback;
+                const failed = isSameWelcome && avatarSrcState.failed;
+                const activeSrc = useFallback
+                  ? currentWelcome.avatarUrl
+                  : currentWelcome.avatarSignedUrl || currentWelcome.avatarUrl;
+
+                if (activeSrc && !failed) {
+                  return (
+                    <img
+                      key={`${currentWelcome.id}:${useFallback ? "proxy" : "signed"}`}
+                      src={activeSrc}
+                      alt={currentWelcome.fullName}
+                      width={204}
+                      height={204}
+                      onError={() => {
+                        if (
+                          !useFallback &&
+                          currentWelcome.avatarSignedUrl &&
+                          currentWelcome.avatarUrl &&
+                          currentWelcome.avatarSignedUrl !== currentWelcome.avatarUrl
+                        ) {
+                          setAvatarSrcState({
+                            welcomeId: currentWelcome.id,
+                            useFallback: true,
+                            failed: false,
+                          });
+                        } else {
+                          setAvatarSrcState({
+                            welcomeId: currentWelcome.id,
+                            useFallback,
+                            failed: true,
+                          });
+                        }
+                      }}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        borderRadius: "50%",
+                        objectFit: "cover",
+                        backgroundColor: "#0A2969",
+                      }}
+                    />
+                  );
+                }
+
+                return (
+                  /* Fallback initials when LCD_DISPLAY consent is NOT granted (§25.9) */
+                  <div style={{
                     width: "100%",
                     height: "100%",
                     borderRadius: "50%",
-                    objectFit: "cover",
-                    backgroundColor: "#0A2969"
-                  }}
-                />
-              ) : (
-                /* Fallback initials when LCD_DISPLAY consent is NOT granted (§25.9) */
-                <div style={{
-                  width: "100%",
-                  height: "100%",
-                  borderRadius: "50%",
-                  backgroundColor: "#0A2969",
-                  display: "flex",
-                  justifyContent: "center",
-                  alignItems: "center",
-                  fontSize: "64px",
-                  fontWeight: 900,
-                  color: "#00D2D3",
-                  letterSpacing: "2px"
-                }}>
-                  {getInitials(currentWelcome.fullName)}
-                </div>
-              )}
+                    backgroundColor: "#0A2969",
+                    display: "flex",
+                    justifyContent: "center",
+                    alignItems: "center",
+                    fontSize: "64px",
+                    fontWeight: 900,
+                    color: "#00D2D3",
+                    letterSpacing: "2px",
+                  }}>
+                    {getInitials(currentWelcome.fullName)}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Welcoming Text */}
