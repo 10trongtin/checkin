@@ -5,7 +5,7 @@ import { verifyTicketSignature, signTicket } from "@/lib/ticket/crypto";
 import { generateTicketCode } from "@/lib/ticket/code";
 import { broadcastLcdWelcome, LcdWelcomeMessage } from "@/lib/lcd/events";
 import { dispatchDataPush } from "@/lib/integrations/push";
-import { getEffectiveEventBaseUrl } from "@/lib/saas/config";
+import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import {
   CheckinResultCode,
   AttendeeTypeSummary,
@@ -519,8 +519,8 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     });
   }
 
-  const appBaseUrl = getEffectiveEventBaseUrl(event.slug);
-  const ticketUrl = `${appBaseUrl}/t/${ticketCode}`;
+  const effectiveDomain = await getEffectiveEventDomainInfo(event.id, event.slug);
+  const ticketUrl = `${effectiveDomain.baseUrl}/t/${ticketCode}`;
 
   let checkinResult: VerifyCheckinResult | undefined;
   if (checkInNow) {

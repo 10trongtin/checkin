@@ -171,6 +171,12 @@ export default function EventDashboardPage() {
             </Link>
           )}
           <Link
+            href={`/admin/events/${eventId}/domains`}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200"
+          >
+            🌐 Tên miền riêng
+          </Link>
+          <Link
             href={`/admin/events/${eventId}/wizard`}
             className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200"
           >

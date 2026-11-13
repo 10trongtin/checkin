@@ -3,7 +3,7 @@ import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/con
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
-import { getEffectiveEventUrls } from "@/lib/saas/config";
+import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 
 /**
  * Normalizes an origin string according to §26.1:
@@ -70,7 +70,7 @@ export async function GET(
     const host = request.headers.get("host") || "localhost:3000";
     const protocol = host.startsWith("localhost") ? "http" : "https";
     const requestOrigin = `${protocol}://${host}`;
-    const effective = getEffectiveEventUrls(event.slug, requestOrigin);
+    const effective = await getEffectiveEventDomainInfo(event.id, event.slug, requestOrigin);
 
     const embedUrl = effective.embedUrl;
     const iframeSnippet = `<iframe src="${embedUrl}" title="Form đăng ký ${event.name}" style="width:100%;border:0;display:block" loading="lazy"></iframe>`;
@@ -82,6 +82,7 @@ export async function GET(
       iframeSnippet,
       scriptSnippet,
       usesSubdomain: effective.usesSubdomain,
+      usesCustomDomain: effective.usesCustomDomain,
     });
   } catch (error: any) {
     return NextResponse.json(

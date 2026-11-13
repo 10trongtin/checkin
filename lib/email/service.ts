@@ -25,7 +25,35 @@ import { sendViaSendGrid } from "./providers/sendgrid";
 import { sendViaSes } from "./providers/ses";
 import { sendViaBrevo } from "./providers/brevo";
 import { renderInvitationCard } from "@/lib/ticket/render";
-import { getEffectiveEventBaseUrl } from "@/lib/saas/config";
+import {
+  type DnsLookupAdapter,
+  getEffectiveEventDomainInfo,
+  verifyEmailSenderDomainDns,
+} from "@/lib/saas/domains";
+
+const SENDER_DNS_CACHE_TTL_MS = 5 * 60 * 1000;
+const senderDnsVerificationCache = new Map<
+  string,
+  { verified: boolean; checkedAt: number }
+>();
+
+export function clearSenderDnsVerificationCache(domain?: string) {
+  if (domain) {
+    senderDnsVerificationCache.delete(domain.toLowerCase());
+  } else {
+    senderDnsVerificationCache.clear();
+  }
+}
+
+export function doesEmailDomainMatchCustomHost(
+  senderDomain: string,
+  customHostname: string
+): boolean {
+  const s = senderDomain.trim().toLowerCase();
+  const h = customHostname.trim().toLowerCase();
+  if (!s || !h) return false;
+  return h === s || h.endsWith(`.${s}`);
+}
 
 /**
  * Resolves active email settings following priority:
@@ -36,7 +64,8 @@ import { getEffectiveEventBaseUrl } from "@/lib/saas/config";
  */
 export async function resolveEmailSettings(
   tenantId?: string | null,
-  eventDomainId?: string | null
+  eventDomainId?: string | null,
+  options?: { dnsAdapter?: DnsLookupAdapter; forceFreshDnsCheck?: boolean }
 ): Promise<EmailSettingsResolved> {
   const fallbackFromEmail =
     process.env.EMAIL_FALLBACK_FROM_EMAIL ||
@@ -68,44 +97,84 @@ export async function resolveEmailSettings(
     return defaultFallback;
   }
 
-  // 1. Check DOMAIN scope if eventDomainId provided
+  // 1. Check DOMAIN scope if eventDomainId provided (§10.6, §17.9, §18.7)
+  // Only use Level 2 when event_domains is ACTIVE and sender domain passes SPF/DKIM/DMARC.
+  // Otherwise automatically fall back to TENANT / SYSTEM (Level 1) so mail never stalls or fails DMARC.
   if (eventDomainId && tenantId) {
-    const domainSettings = await db
+    const [domainRow] = await db
       .select()
-      .from(schema.emailSettings)
+      .from(schema.eventDomains)
       .where(
         and(
-          eq(schema.emailSettings.tenantId, tenantId),
-          eq(schema.emailSettings.scope, "DOMAIN"),
-          eq(schema.emailSettings.eventDomainId, eventDomainId)
+          eq(schema.eventDomains.id, eventDomainId),
+          eq(schema.eventDomains.tenantId, tenantId)
         )
       )
       .limit(1);
 
-    if (domainSettings.length > 0) {
-      const s = domainSettings[0];
-      const fromDomain = s.fromEmail.split("@")[1] || "picity.vn";
-      return {
-        id: s.id,
-        tenantId: s.tenantId,
-        providerType: (s.providerType as EmailProviderType) || "SMTP",
-        fromName: s.fromName,
-        fromEmail: s.fromEmail,
-        replyTo: s.replyTo,
-        smtpHost: s.smtpHost,
-        smtpPort: s.smtpPort,
-        smtpUser: s.smtpUser,
-        smtpPass: s.smtpPassEncrypted ? decryptSecret(s.smtpPassEncrypted) : null,
-        apiKey: s.apiKeyEncrypted ? decryptSecret(s.apiKeyEncrypted) : null,
-        level: "LEVEL_2",
-        fromDomain,
-        invitationSubject: s.invitationSubject,
-        invitationBodyHtml: s.invitationBodyHtml,
-        reminderSubject: s.reminderSubject,
-        reminderBodyHtml: s.reminderBodyHtml,
-        thankYouSubject: s.thankYouSubject,
-        thankYouBodyHtml: s.thankYouBodyHtml,
-      };
+    if (domainRow && domainRow.status === "ACTIVE") {
+      const domainSettings = await db
+        .select()
+        .from(schema.emailSettings)
+        .where(
+          and(
+            eq(schema.emailSettings.tenantId, tenantId),
+            eq(schema.emailSettings.scope, "DOMAIN"),
+            eq(schema.emailSettings.eventDomainId, eventDomainId)
+          )
+        )
+        .limit(1);
+
+      if (domainSettings.length > 0) {
+        const s = domainSettings[0];
+        const fromDomain = (s.fromEmail.split("@")[1] || "").trim().toLowerCase();
+
+        if (fromDomain && doesEmailDomainMatchCustomHost(fromDomain, domainRow.hostname)) {
+          let dnsVerified = false;
+          const useCache = !options?.dnsAdapter && !options?.forceFreshDnsCheck;
+          const cached = useCache ? senderDnsVerificationCache.get(fromDomain) : undefined;
+
+          if (cached && Date.now() - cached.checkedAt < SENDER_DNS_CACHE_TTL_MS) {
+            dnsVerified = cached.verified;
+          } else {
+            const dnsResult = await verifyEmailSenderDomainDns(
+              fromDomain,
+              options?.dnsAdapter
+            ).catch(() => ({ verified: false }));
+            dnsVerified = Boolean(dnsResult.verified);
+            if (!options?.dnsAdapter) {
+              senderDnsVerificationCache.set(fromDomain, {
+                verified: dnsVerified,
+                checkedAt: Date.now(),
+              });
+            }
+          }
+
+          if (dnsVerified) {
+            return {
+              id: s.id,
+              tenantId: s.tenantId,
+              providerType: (s.providerType as EmailProviderType) || "SMTP",
+              fromName: s.fromName,
+              fromEmail: s.fromEmail,
+              replyTo: s.replyTo,
+              smtpHost: s.smtpHost,
+              smtpPort: s.smtpPort,
+              smtpUser: s.smtpUser,
+              smtpPass: s.smtpPassEncrypted ? decryptSecret(s.smtpPassEncrypted) : null,
+              apiKey: s.apiKeyEncrypted ? decryptSecret(s.apiKeyEncrypted) : null,
+              level: "LEVEL_2",
+              fromDomain,
+              invitationSubject: s.invitationSubject,
+              invitationBodyHtml: s.invitationBodyHtml,
+              reminderSubject: s.reminderSubject,
+              reminderBodyHtml: s.reminderBodyHtml,
+              thankYouSubject: s.thankYouSubject,
+              thankYouBodyHtml: s.thankYouBodyHtml,
+            };
+          }
+        }
+      }
     }
   }
 
@@ -338,12 +407,15 @@ export async function sendRegistrationEmail(params: {
     if (slotList[0]) timeSlotLabel = slotList[0].label;
   }
 
-  // 3. Resolve email settings
-  const emailSettings = await resolveEmailSettings(reg.tenantId);
+  // 3. Resolve effective event domain & email settings (§17.9, §19.1)
+  const effectiveDomain = await getEffectiveEventDomainInfo(event.id, event.slug);
+  const emailSettings = await resolveEmailSettings(
+    reg.tenantId,
+    effectiveDomain.activePrimaryDomainId
+  );
 
   // Template variables
-  const appBaseUrl = getEffectiveEventBaseUrl(event.slug);
-  const ticketUrl = `${appBaseUrl}/t/${reg.ticketCode || ""}`;
+  const ticketUrl = `${effectiveDomain.baseUrl}/t/${reg.ticketCode || ""}`;
   const startDate = new Date(event.startsAt);
   const eventDateTime = startDate.toLocaleString("vi-VN", {
     timeZone: "Asia/Ho_Chi_Minh",
@@ -407,6 +479,7 @@ export async function sendRegistrationEmail(params: {
           agencyName,
           attendeeTypeName,
           avatarUrl: reg.avatarUrl || undefined,
+          domain: effectiveDomain.baseUrl,
         });
         cardBuffer = renderResult;
       } catch (err: any) {
@@ -519,8 +592,8 @@ export async function sendRegistrationEmail(params: {
     Boolean(u && u.startsWith("https://") && !u.includes("localhost") && !u.includes("127.0.0.1"));
   const inlineImageUrl = isPublicHttps(reg.invitationImageUrl)
     ? reg.invitationImageUrl!
-    : reg.ticketCode && isPublicHttps(appBaseUrl)
-      ? `${appBaseUrl.replace(/\/$/, "")}/api/public/tickets/${reg.ticketCode}/image`
+    : reg.ticketCode && isPublicHttps(effectiveDomain.baseUrl)
+      ? `${effectiveDomain.baseUrl.replace(/\/$/, "")}/api/public/tickets/${reg.ticketCode}/image`
       : undefined;
 
   // 5. Send via provider

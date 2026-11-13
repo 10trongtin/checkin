@@ -34,11 +34,23 @@ export default function AdminEmailSettingsPage() {
     null
   );
 
-  async function loadSettings() {
+  // Level-2 Custom Domain Email State (§10.6, §17.9, §18.6, §18.7)
+  const [showLevel2, setShowLevel2] = useState(false);
+  const [selectedDomainId, setSelectedDomainId] = useState("");
+  const [domainFromEmail, setDomainFromEmail] = useState("");
+  const [savingDomainEmail, setSavingDomainEmail] = useState(false);
+  const [verifyingDomainDns, setVerifyingDomainDns] = useState(false);
+  const [domainDnsResult, setDomainDnsResult] = useState<any>(null);
+  const [showDnsTech, setShowDnsTech] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  async function loadSettings(withDns = false) {
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch("/api/admin/settings/email");
+      const res = await fetch(
+        withDns ? "/api/admin/settings/email?checkDns=1" : "/api/admin/settings/email"
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error?.message || "Lỗi tải cấu hình email");
 
@@ -55,6 +67,17 @@ export default function AdminEmailSettingsPage() {
       setInvitationBodyHtml(s.invitationBodyHtml || "");
       setReminderSubject(s.reminderSubject || "");
       setReminderBodyHtml(s.reminderBodyHtml || "");
+
+      const configs: any[] = s.domainEmailConfigs || [];
+      if (configs.length > 0) {
+        const chosen =
+          configs.find((c) => c.eventDomainId === selectedDomainId) || configs[0];
+        setSelectedDomainId(chosen.eventDomainId);
+        setDomainFromEmail(chosen.fromEmail || `ve-moi@${chosen.senderDomain}`);
+        if (chosen.configured || chosen.level2Ready) {
+          setShowLevel2(true);
+        }
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -63,8 +86,108 @@ export default function AdminEmailSettingsPage() {
   }
 
   useEffect(() => {
-    loadSettings();
+    loadSettings(true);
   }, []);
+
+  const selectedDomainConfig =
+    (settings?.domainEmailConfigs || []).find(
+      (c: any) => c.eventDomainId === selectedDomainId
+    ) || null;
+
+  async function handleVerifyDomainDns(silent = false) {
+    if (!selectedDomainId) return;
+    try {
+      if (!silent) setVerifyingDomainDns(true);
+      const res = await fetch("/api/admin/settings/email/verify-domain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventDomainId: selectedDomainId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (!silent) setError(data.error?.message || "Không thể kiểm tra DNS email");
+        return;
+      }
+      setDomainDnsResult(data);
+    } catch {
+      // keep silent polling non-disruptive
+    } finally {
+      if (!silent) setVerifyingDomainDns(false);
+    }
+  }
+
+  // Auto-poll every 30s when a custom domain email is configured & still waiting for SPF/DKIM/DMARC (§18.6)
+  useEffect(() => {
+    if (!showLevel2 || !selectedDomainConfig?.configured) return;
+    const isReady = domainDnsResult
+      ? Boolean(domainDnsResult.level2Ready)
+      : Boolean(selectedDomainConfig.level2Ready);
+    if (isReady) return;
+
+    const timer = setInterval(() => {
+      handleVerifyDomainDns(true);
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [showLevel2, selectedDomainId, selectedDomainConfig?.configured, selectedDomainConfig?.level2Ready, domainDnsResult]);
+
+  async function handleSaveDomainEmail() {
+    if (!selectedDomainId || !domainFromEmail.includes("@")) {
+      setError("Vui lòng nhập địa chỉ email gửi hợp lệ thuộc tên miền sự kiện.");
+      return;
+    }
+    try {
+      setSavingDomainEmail(true);
+      setError(null);
+      setSuccess(null);
+      const res = await fetch("/api/admin/settings/email", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventDomainId: selectedDomainId,
+          fromName,
+          fromEmail: domainFromEmail.trim().toLowerCase(),
+          replyTo: replyTo.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi lưu địa chỉ email tên miền riêng");
+      setSuccess("Đã lưu địa chỉ email tên miền riêng. Hãy gửi 3 dòng cấu hình dưới đây cho kỹ thuật.");
+      await loadSettings(true);
+      await handleVerifyDomainDns(true);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingDomainEmail(false);
+    }
+  }
+
+  async function handleDisableDomainEmail() {
+    if (!selectedDomainId) return;
+    try {
+      setSavingDomainEmail(true);
+      setError(null);
+      const res = await fetch("/api/admin/settings/email", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ removeDomainEmailId: selectedDomainId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Không thể chuyển về Mức 1");
+      setDomainDnsResult(null);
+      setSuccess("Đã chuyển sự kiện về gửi email mặc định (Mức 1).");
+      await loadSettings(true);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingDomainEmail(false);
+    }
+  }
+
+  function copyLine(key: string, text: string) {
+    navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -168,25 +291,253 @@ export default function AdminEmailSettingsPage() {
         </div>
       )}
 
-      {/* Sending Level Badge (§10.5) */}
-      <div className="bg-blue-50 border border-blue-200 rounded-2xl p-5 flex items-start space-x-3.5">
-        <div className="w-8 h-8 rounded-xl bg-blue-900 text-white font-bold flex items-center justify-center shrink-0 text-sm">
-          M1
+      {/* Sending Level Badge (§10.5, §10.6) */}
+      <div
+        className={`border rounded-2xl p-5 flex items-start space-x-3.5 ${
+          settings?.level === 2
+            ? "bg-emerald-50 border-emerald-200"
+            : "bg-blue-50 border-blue-200"
+        }`}
+      >
+        <div
+          className={`w-8 h-8 rounded-xl text-white font-bold flex items-center justify-center shrink-0 text-sm ${
+            settings?.level === 2 ? "bg-emerald-700" : "bg-blue-900"
+          }`}
+        >
+          {settings?.level === 2 ? "M2" : "M1"}
         </div>
         <div className="flex-1">
-          <div className="flex items-center space-x-2">
-            <span className="text-xs font-bold text-blue-950">
-              Mức 1 — Gửi từ hạ tầng mặc định của hệ thống
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-slate-900">
+              {settings?.level === 2
+                ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
+                : "Mức 1 — Gửi từ hạ tầng mặc định của hệ thống"}
             </span>
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-100 text-blue-800">
-              Mặc định sẵn sàng
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                settings?.level === 2
+                  ? "bg-emerald-100 text-emerald-800"
+                  : "bg-blue-100 text-blue-800"
+              }`}
+            >
+              {settings?.level === 2 ? "Tên miền riêng sẵn sàng" : "Mặc định sẵn sàng"}
             </span>
           </div>
-          <p className="text-xs text-blue-800/80 mt-1 leading-relaxed">
-            Email gửi từ hạ tầng tối ưu của hệ thống Picity. Các bản ghi chống thư rác đã được cấu hình
-            sẵn sàng, đảm bảo tỷ lệ vào hộp thư chính cao nhất.
+          <p className="text-xs text-slate-700 mt-1 leading-relaxed">
+            {settings?.level === 2
+              ? "Email gửi từ tên miền riêng của bạn cho sự kiện đã xác thực đủ SPF, DKIM và DMARC. Nếu có trục trặc DNS, hệ thống tự động quay về Mức 1 để khách luôn nhận được vé."
+              : "Email gửi từ hạ tầng tối ưu của hệ thống Picity. Các bản ghi chống thư rác đã được cấu hình sẵn sàng, đảm bảo tỷ lệ vào hộp thư chính cao nhất."}
           </p>
         </div>
+      </div>
+
+      {/* SECTION: MỨC 2 — TÊN MIỀN EMAIL RIÊNG (§10.6, §17.9, §18.6, §18.7) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">
+              Gửi bằng địa chỉ email tên miền riêng (Mức 2 — Tùy chọn)
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Chỉ dùng được khi bạn đã gắn tên miền riêng cho sự kiện và nhờ IT thêm 3 dòng xác thực chống thư rác.
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-expanded={showLevel2}
+            onClick={() => setShowLevel2(!showLevel2)}
+            className="text-xs font-bold text-[#0A2969] hover:underline shrink-0 cursor-pointer"
+          >
+            {showLevel2 ? "Thu gọn ▲" : "Thiết lập ▼"}
+          </button>
+        </div>
+
+        {showLevel2 && (
+          <div className="pt-4 border-t border-slate-100 space-y-4">
+            {(settings?.domainEmailConfigs || []).length === 0 ? (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600">
+                Bạn chưa gắn tên miền riêng cho sự kiện nào. Vào{" "}
+                <span className="font-bold text-slate-900">Sự kiện → Tên miền riêng</span> để gắn tên miền trước, sau đó quay lại đây cấu hình địa chỉ email riêng.
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="level2-domain-select"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      Chọn tên miền sự kiện
+                    </label>
+                    <select
+                      id="level2-domain-select"
+                      value={selectedDomainId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setSelectedDomainId(nextId);
+                        setDomainDnsResult(null);
+                        const match = (settings?.domainEmailConfigs || []).find(
+                          (c: any) => c.eventDomainId === nextId
+                        );
+                        if (match) {
+                          setDomainFromEmail(match.fromEmail || `ve-moi@${match.senderDomain}`);
+                        }
+                      }}
+                      className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
+                    >
+                      {(settings?.domainEmailConfigs || []).map((c: any) => (
+                        <option key={c.eventDomainId} value={c.eventDomainId}>
+                          {c.hostname} — {c.eventName} ({c.domainStatus === "ACTIVE" ? "Đang hoạt động" : "Đang chờ DNS/SSL"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="level2-from-email"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      Địa chỉ gửi email riêng
+                    </label>
+                    <input
+                      id="level2-from-email"
+                      type="email"
+                      placeholder={
+                        selectedDomainConfig
+                          ? `Ví dụ: ve-moi@${selectedDomainConfig.senderDomain}`
+                          : "ve-moi@ten-mien-cua-ban.vn"
+                      }
+                      value={domainFromEmail}
+                      onChange={(e) => setDomainFromEmail(e.target.value)}
+                      className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
+                    />
+                  </div>
+                </div>
+
+                {selectedDomainConfig && (
+                  <>
+                    <div
+                      className={`rounded-xl p-3.5 text-xs border ${
+                        (domainDnsResult?.level2Ready ?? selectedDomainConfig.level2Ready)
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                          : "bg-amber-50 border-amber-200 text-amber-900"
+                      }`}
+                    >
+                      <div className="font-bold">
+                        {domainDnsResult?.statusMessage || selectedDomainConfig.statusMessage}
+                      </div>
+                      {!(domainDnsResult?.level2Ready ?? selectedDomainConfig.level2Ready) && (
+                        <div className="mt-1 text-[11px] opacity-90">
+                          {selectedDomainConfig.domainStatus !== "ACTIVE"
+                            ? "Tên miền sự kiện chưa hoàn tất trỏ web & HTTPS nên hệ thống tạm gửi từ địa chỉ mặc định."
+                            : "Chưa đủ 3 bản ghi chống thư rác hoặc chưa bấm Kiểm tra. Trong lúc chờ, vé mời vẫn gửi đi bình thường từ địa chỉ mặc định để không bị rơi vào mục Spam."}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-bold text-slate-800">
+                          3 dòng cấu hình gửi cho kỹ thuật / quản trị tên miền:
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setShowDnsTech(!showDnsTech)}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                        >
+                          {showDnsTech ? "Ẩn chi tiết kỹ thuật" : "Chi tiết kỹ thuật"}
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        {(domainDnsResult?.dnsRecords || selectedDomainConfig.dnsRecords || []).map(
+                          (rec: any) => {
+                            const copyText = `Loại: ${rec.type} | Tên/Host: ${rec.host} | Giá trị: ${rec.recommendedValue}`;
+                            return (
+                              <div
+                                key={rec.key}
+                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-bold text-slate-900">{rec.key}</span>
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                        rec.verified
+                                          ? "bg-emerald-100 text-emerald-800"
+                                          : "bg-slate-200 text-slate-700"
+                                      }`}
+                                    >
+                                      {rec.verified ? "Đã xác thực" : "Chưa thấy"}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-600">{rec.label}</div>
+                                  <div className="font-mono text-[11px] text-slate-800 break-all">
+                                    {rec.type} · {rec.host} → {rec.recommendedValue}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => copyLine(rec.key, copyText)}
+                                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-800 hover:bg-slate-100 shrink-0 cursor-pointer"
+                                >
+                                  {copiedKey === rec.key ? "Đã sao chép ✓" : "Sao chép"}
+                                </button>
+                              </div>
+                            );
+                          }
+                        )}
+                      </div>
+
+                      {showDnsTech && domainDnsResult && (
+                        <div className="rounded-xl bg-slate-900 text-slate-100 p-3 font-mono text-[11px] space-y-1">
+                          <div>senderDomain: {domainDnsResult.senderDomain}</div>
+                          <div>
+                            spfOk={String(domainDnsResult.spfOk)} | dkimOk=
+                            {String(domainDnsResult.dkimOk)} | dmarcOk=
+                            {String(domainDnsResult.dmarcOk)}
+                          </div>
+                          <div>missing: {(domainDnsResult.missing || []).join(", ") || "none"}</div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleSaveDomainEmail}
+                        disabled={savingDomainEmail}
+                        className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                        style={{ backgroundColor: "#0A2969" }}
+                      >
+                        {savingDomainEmail ? "Đang lưu…" : "Lưu địa chỉ gửi riêng"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyDomainDns(false)}
+                        disabled={verifyingDomainDns}
+                        className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-800 border border-slate-200 hover:bg-slate-200 cursor-pointer disabled:opacity-50"
+                      >
+                        {verifyingDomainDns ? "Đang kiểm tra…" : "Kiểm tra lại ngay"}
+                      </button>
+                      {selectedDomainConfig.configured && (
+                        <button
+                          type="button"
+                          onClick={handleDisableDomainEmail}
+                          disabled={savingDomainEmail}
+                          className="px-3 py-2 rounded-xl text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                        >
+                          Quay về địa chỉ mặc định (Mức 1)
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">

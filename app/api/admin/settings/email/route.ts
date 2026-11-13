@@ -15,7 +15,8 @@ export async function GET(request: NextRequest) {
     // §11, §10.5: Admin only
     requireRole(ctx, ["ADMIN"]);
 
-    const settings = await getTenantEmailSettings(ctx.tenantId);
+    const checkDns = request.nextUrl.searchParams.get("checkDns") === "1";
+    const settings = await getTenantEmailSettings(ctx.tenantId, { checkDns });
     return NextResponse.json({ settings });
   } catch (error: any) {
     return NextResponse.json(

@@ -1,8 +1,49 @@
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq, and } from "drizzle-orm";
-import { encryptSecret, decryptSecret } from "@/lib/crypto/encryption";
-import { resolveEmailSettings, sendEmailWithProvider } from "@/lib/email/service";
+import { eq, and, ne } from "drizzle-orm";
+import { encryptSecret } from "@/lib/crypto/encryption";
+import {
+  clearSenderDnsVerificationCache,
+  doesEmailDomainMatchCustomHost,
+  resolveEmailSettings,
+  sendEmailWithProvider,
+} from "@/lib/email/service";
+import {
+  type DnsLookupAdapter,
+  verifyEmailSenderDomainDns,
+} from "@/lib/saas/domains";
+
+export interface DomainEmailDnsRecord {
+  key: "SPF" | "DKIM" | "DMARC";
+  label: string;
+  type: "TXT" | "CNAME";
+  host: string;
+  recommendedValue: string;
+  verified: boolean;
+}
+
+export interface DomainEmailConfigView {
+  eventDomainId: string;
+  eventId: string;
+  eventName: string;
+  hostname: string;
+  domainStatus: string;
+  configured: boolean;
+  emailSettingsId: string | null;
+  fromName: string | null;
+  fromEmail: string | null;
+  replyTo: string | null;
+  senderDomain: string;
+  level2Ready: boolean;
+  statusMessage: string;
+  dnsRecords: DomainEmailDnsRecord[];
+  dnsDetails?: {
+    spfOk: boolean;
+    dkimOk: boolean;
+    dmarcOk: boolean;
+    missing: string[];
+  };
+}
 
 export interface AdminEmailSettingsView {
   id: string;
@@ -24,6 +65,7 @@ export interface AdminEmailSettingsView {
   reminderBodyHtml: string;
   thankYouSubject: string | null;
   thankYouBodyHtml: string | null;
+  domainEmailConfigs: DomainEmailConfigView[];
 }
 
 export interface UpdateEmailSettingsInput {
@@ -42,12 +84,68 @@ export interface UpdateEmailSettingsInput {
   reminderBodyHtml?: string;
   thankYouSubject?: string | null;
   thankYouBodyHtml?: string | null;
+  eventDomainId?: string;
+  removeDomainEmailId?: string;
+}
+
+export function buildEmailDnsInstructions(
+  senderDomain: string,
+  check?: { spfOk: boolean; dkimOk: boolean; dmarcOk: boolean }
+): DomainEmailDnsRecord[] {
+  const cleanDomain = senderDomain.trim().toLowerCase() || "ten-mien-cua-ban.vn";
+  return [
+    {
+      key: "SPF",
+      label: "Bản ghi SPF (cho phép hệ thống thay mặt gửi thư)",
+      type: "TXT",
+      host: cleanDomain,
+      recommendedValue: "v=spf1 include:spf.brevo.com include:_spf.resend.com ~all",
+      verified: Boolean(check?.spfOk),
+    },
+    {
+      key: "DKIM",
+      label: "Bản ghi DKIM (chữ ký xác thực chống giả mạo)",
+      type: "TXT",
+      host: `mail._domainkey.${cleanDomain}`,
+      recommendedValue: "(Lấy giá trị khóa DKIM từ nhà cung cấp email hoặc mục tích hợp SMTP/Brevo)",
+      verified: Boolean(check?.dkimOk),
+    },
+    {
+      key: "DMARC",
+      label: "Bản ghi DMARC (bảo vệ tên miền không bị đánh dấu spam)",
+      type: "TXT",
+      host: `_dmarc.${cleanDomain}`,
+      recommendedValue: `v=DMARC1; p=none; rua=mailto:dmarc@${cleanDomain}`,
+      verified: Boolean(check?.dmarcOk),
+    },
+  ];
+}
+
+function computeMissingDnsRecords(check: {
+  spfOk: boolean;
+  dkimOk: boolean;
+  dmarcOk: boolean;
+}): string[] {
+  const missing: string[] = [];
+  if (!check.spfOk) missing.push("SPF");
+  if (!check.dkimOk) missing.push("DKIM");
+  if (!check.dmarcOk) missing.push("DMARC");
+  return missing;
+}
+
+function getRootSenderDomainFromHost(hostname: string): string {
+  const parts = hostname.trim().toLowerCase().split(".").filter(Boolean);
+  if (parts.length <= 2) return hostname.trim().toLowerCase();
+  return parts.slice(-2).join(".");
 }
 
 /**
- * Gets or creates tenant email settings (§10.5, API #15).
+ * Gets or creates tenant email settings (§10.5, §10.6, API #15).
  */
-export async function getTenantEmailSettings(tenantId: string): Promise<AdminEmailSettingsView> {
+export async function getTenantEmailSettings(
+  tenantId: string,
+  options?: { checkDns?: boolean; dnsAdapter?: DnsLookupAdapter }
+): Promise<AdminEmailSettingsView> {
   const list = await db
     .select()
     .from(schema.emailSettings)
@@ -72,18 +170,118 @@ export async function getTenantEmailSettings(tenantId: string): Promise<AdminEma
         fromEmail: "ve-moi@picity.vn",
         replyTo: "hotro@picity.vn",
         invitationSubject: "Vé mời tham dự sự kiện - [Tên Sự Kiện]",
-        invitationBodyHtml: "<p>Kính gửi Quý khách, dưới đây là vé mời tham dự sự kiện của Quý khách.</p>",
+        invitationBodyHtml:
+          "<p>Kính gửi Quý khách, dưới đây là vé mời tham dự sự kiện của Quý khách.</p>",
         reminderSubject: "Nhắc lịch tham dự sự kiện - [Tên Sự Kiện]",
-        reminderBodyHtml: "<p>Kính gửi Quý khách, sự kiện sẽ diễn ra trong thời gian sắp tới.</p>",
+        reminderBodyHtml:
+          "<p>Kính gửi Quý khách, sự kiện sẽ diễn ra trong thời gian sắp tới.</p>",
       })
       .returning();
     record = created;
   }
 
-  // Level determination: Level 2 if domain is verified with SPF/DKIM/DMARC (§10.5)
-  // For Phase 1 tenant default, it is Level 1 unless configured
-  const level: 1 | 2 = 1;
-  const levelName = "Mức 1 — Gửi từ địa chỉ mặc định của hệ thống";
+  // Load tenant custom domains and any DOMAIN-scoped email settings (§10.6)
+  const customDomains = await db
+    .select({
+      id: schema.eventDomains.id,
+      eventId: schema.eventDomains.eventId,
+      hostname: schema.eventDomains.hostname,
+      status: schema.eventDomains.status,
+      eventName: schema.events.name,
+    })
+    .from(schema.eventDomains)
+    .innerJoin(schema.events, eq(schema.eventDomains.eventId, schema.events.id))
+    .where(
+      and(
+        eq(schema.eventDomains.tenantId, tenantId),
+        ne(schema.eventDomains.status, "DISABLED")
+      )
+    );
+
+  const domainEmailRows = await db
+    .select()
+    .from(schema.emailSettings)
+    .where(
+      and(
+        eq(schema.emailSettings.tenantId, tenantId),
+        eq(schema.emailSettings.scope, "DOMAIN")
+      )
+    );
+
+  const domainEmailByDomainId = new Map<string, (typeof domainEmailRows)[number]>();
+  for (const row of domainEmailRows) {
+    if (row.eventDomainId) {
+      domainEmailByDomainId.set(row.eventDomainId, row);
+    }
+  }
+
+  const domainEmailConfigs: DomainEmailConfigView[] = [];
+  let hasVerifiedLevel2 = false;
+
+  for (const dom of customDomains) {
+    const saved = domainEmailByDomainId.get(dom.id);
+    const senderDomain = saved?.fromEmail
+      ? (saved.fromEmail.split("@")[1] || "").trim().toLowerCase()
+      : getRootSenderDomainFromHost(dom.hostname);
+
+    let dnsCheck:
+      | { verified: boolean; spfOk: boolean; dkimOk: boolean; dmarcOk: boolean; missing: string[] }
+      | undefined;
+    if (options?.checkDns && senderDomain) {
+      const checkRes = await verifyEmailSenderDomainDns(
+        senderDomain,
+        options.dnsAdapter
+      ).catch(() => ({
+        domain: senderDomain,
+        verified: false,
+        spfOk: false,
+        dkimOk: false,
+        dmarcOk: false,
+      }));
+      dnsCheck = {
+        verified: checkRes.verified,
+        spfOk: checkRes.spfOk,
+        dkimOk: checkRes.dkimOk,
+        dmarcOk: checkRes.dmarcOk,
+        missing: computeMissingDnsRecords(checkRes),
+      };
+    }
+
+    const level2Ready = Boolean(
+      dom.status === "ACTIVE" && saved && dnsCheck?.verified
+    );
+    if (level2Ready) {
+      hasVerifiedLevel2 = true;
+    }
+
+    const statusMessage = level2Ready
+      ? "Email đã sẵn sàng, hạn chế vào thư rác"
+      : "Email đang gửi từ địa chỉ mặc định để tránh vào thư rác";
+
+    domainEmailConfigs.push({
+      eventDomainId: dom.id,
+      eventId: dom.eventId,
+      eventName: dom.eventName,
+      hostname: dom.hostname,
+      domainStatus: dom.status,
+      configured: Boolean(saved),
+      emailSettingsId: saved?.id || null,
+      fromName: saved?.fromName || null,
+      fromEmail: saved?.fromEmail || null,
+      replyTo: saved?.replyTo || null,
+      senderDomain,
+      level2Ready,
+      statusMessage,
+      dnsRecords: buildEmailDnsInstructions(senderDomain, dnsCheck),
+      dnsDetails: dnsCheck,
+    });
+  }
+
+  const level: 1 | 2 = hasVerifiedLevel2 ? 2 : 1;
+  const levelName =
+    level === 2
+      ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
+      : "Mức 1 — Gửi từ địa chỉ mặc định của hệ thống";
 
   return {
     id: record.id,
@@ -105,11 +303,12 @@ export async function getTenantEmailSettings(tenantId: string): Promise<AdminEma
     reminderBodyHtml: record.reminderBodyHtml,
     thankYouSubject: record.thankYouSubject,
     thankYouBodyHtml: record.thankYouBodyHtml,
+    domainEmailConfigs,
   };
 }
 
 /**
- * Updates tenant email settings (§10.5, API #15).
+ * Updates tenant (or custom-domain Mức 2) email settings (§10.5, §10.6, API #15).
  */
 export async function updateTenantEmailSettings(
   tenantId: string,
@@ -117,6 +316,20 @@ export async function updateTenantEmailSettings(
   input: UpdateEmailSettingsInput
 ): Promise<AdminEmailSettingsView> {
   const current = await getTenantEmailSettings(tenantId);
+
+  if (input.removeDomainEmailId) {
+    await db
+      .delete(schema.emailSettings)
+      .where(
+        and(
+          eq(schema.emailSettings.tenantId, tenantId),
+          eq(schema.emailSettings.scope, "DOMAIN"),
+          eq(schema.emailSettings.eventDomainId, input.removeDomainEmailId)
+        )
+      );
+    clearSenderDnsVerificationCache();
+    return await getTenantEmailSettings(tenantId);
+  }
 
   // Validate 3 separate fields (§10.5)
   if (input.fromName !== undefined) {
@@ -144,6 +357,118 @@ export async function updateTenantEmailSettings(
       error.code = "INVALID_REPLY_TO";
       throw error;
     }
+  }
+
+  // Handle DOMAIN-scoped email settings (Level 2)
+  if (input.eventDomainId) {
+    const [domainRow] = await db
+      .select()
+      .from(schema.eventDomains)
+      .where(
+        and(
+          eq(schema.eventDomains.id, input.eventDomainId),
+          eq(schema.eventDomains.tenantId, tenantId),
+          ne(schema.eventDomains.status, "DISABLED")
+        )
+      )
+      .limit(1);
+
+    if (!domainRow) {
+      const error: any = new Error("Không tìm thấy tên miền sự kiện thuộc tổ chức của bạn");
+      error.statusCode = 404;
+      error.code = "DOMAIN_NOT_FOUND";
+      throw error;
+    }
+
+    const cleanFromEmail = input.fromEmail?.trim().toLowerCase() || "";
+    const senderDomain = cleanFromEmail.split("@")[1] || "";
+    if (!cleanFromEmail || !senderDomain || !doesEmailDomainMatchCustomHost(senderDomain, domainRow.hostname)) {
+      const error: any = new Error(
+        `Địa chỉ gửi phải thuộc tên miền đã gắn (${domainRow.hostname} hoặc tên miền gốc của nó).`
+      );
+      error.statusCode = 422;
+      error.code = "DOMAIN_EMAIL_MISMATCH";
+      throw error;
+    }
+
+    const existingDomainRow = await db
+      .select()
+      .from(schema.emailSettings)
+      .where(
+        and(
+          eq(schema.emailSettings.tenantId, tenantId),
+          eq(schema.emailSettings.scope, "DOMAIN"),
+          eq(schema.emailSettings.eventDomainId, domainRow.id)
+        )
+      )
+      .limit(1);
+
+    const [tenantRecord] = await db
+      .select()
+      .from(schema.emailSettings)
+      .where(eq(schema.emailSettings.id, current.id))
+      .limit(1);
+
+    if (existingDomainRow.length > 0) {
+      const patchDomain: any = {
+        fromEmail: cleanFromEmail,
+        updatedBy: userId,
+        updatedAt: new Date().toISOString(),
+      };
+      if (input.fromName) patchDomain.fromName = input.fromName.trim();
+      if (input.replyTo !== undefined) {
+        patchDomain.replyTo = input.replyTo ? input.replyTo.trim().toLowerCase() : null;
+      }
+      if (input.providerType) patchDomain.providerType = input.providerType;
+      if (input.smtpHost !== undefined) patchDomain.smtpHost = input.smtpHost;
+      if (input.smtpPort !== undefined) patchDomain.smtpPort = input.smtpPort;
+      if (input.smtpUser !== undefined) patchDomain.smtpUser = input.smtpUser;
+      if (input.smtpPass) patchDomain.smtpPassEncrypted = encryptSecret(input.smtpPass);
+      if (input.apiKey) patchDomain.apiKeyEncrypted = encryptSecret(input.apiKey);
+
+      await db
+        .update(schema.emailSettings)
+        .set(patchDomain)
+        .where(eq(schema.emailSettings.id, existingDomainRow[0].id));
+    } else {
+      await db.insert(schema.emailSettings).values({
+        tenantId,
+        scope: "DOMAIN",
+        eventDomainId: domainRow.id,
+        providerType: (input.providerType || tenantRecord?.providerType || "SMTP") as any,
+        fromName: input.fromName?.trim() || tenantRecord?.fromName || current.fromName,
+        fromEmail: cleanFromEmail,
+        replyTo:
+          input.replyTo !== undefined
+            ? input.replyTo
+              ? input.replyTo.trim().toLowerCase()
+              : null
+            : tenantRecord?.replyTo || current.replyTo,
+        smtpHost: input.smtpHost !== undefined ? input.smtpHost : tenantRecord?.smtpHost,
+        smtpPort: input.smtpPort !== undefined ? input.smtpPort : tenantRecord?.smtpPort,
+        smtpUser: input.smtpUser !== undefined ? input.smtpUser : tenantRecord?.smtpUser,
+        smtpPassEncrypted: input.smtpPass
+          ? encryptSecret(input.smtpPass)
+          : tenantRecord?.smtpPassEncrypted,
+        apiKeyEncrypted: input.apiKey
+          ? encryptSecret(input.apiKey)
+          : tenantRecord?.apiKeyEncrypted,
+        invitationSubject:
+          input.invitationSubject || tenantRecord?.invitationSubject || current.invitationSubject,
+        invitationBodyHtml:
+          input.invitationBodyHtml || tenantRecord?.invitationBodyHtml || current.invitationBodyHtml,
+        reminderSubject:
+          input.reminderSubject || tenantRecord?.reminderSubject || current.reminderSubject,
+        reminderBodyHtml:
+          input.reminderBodyHtml || tenantRecord?.reminderBodyHtml || current.reminderBodyHtml,
+        thankYouSubject: tenantRecord?.thankYouSubject || null,
+        thankYouBodyHtml: tenantRecord?.thankYouBodyHtml || null,
+        updatedBy: userId,
+      });
+    }
+
+    clearSenderDnsVerificationCache(senderDomain);
+    return await getTenantEmailSettings(tenantId, { checkDns: true });
   }
 
   const patchData: any = {
@@ -182,37 +507,114 @@ export async function updateTenantEmailSettings(
 }
 
 /**
+ * Verifies SPF/DKIM/DMARC DNS records for a configured custom domain email (§10.6, §17.9, §18.7).
+ */
+export async function verifyDomainSenderEmailDns(
+  tenantId: string,
+  eventDomainId: string,
+  dnsAdapter?: DnsLookupAdapter
+) {
+  const [dom] = await db
+    .select()
+    .from(schema.eventDomains)
+    .where(
+      and(
+        eq(schema.eventDomains.id, eventDomainId),
+        eq(schema.eventDomains.tenantId, tenantId),
+        ne(schema.eventDomains.status, "DISABLED")
+      )
+    )
+    .limit(1);
+
+  if (!dom) {
+    const error: any = new Error("Không tìm thấy tên miền riêng");
+    error.statusCode = 404;
+    error.code = "DOMAIN_NOT_FOUND";
+    throw error;
+  }
+
+  const [domainEmail] = await db
+    .select()
+    .from(schema.emailSettings)
+    .where(
+      and(
+        eq(schema.emailSettings.tenantId, tenantId),
+        eq(schema.emailSettings.scope, "DOMAIN"),
+        eq(schema.emailSettings.eventDomainId, dom.id)
+      )
+    )
+    .limit(1);
+
+  const senderDomain = domainEmail?.fromEmail
+    ? (domainEmail.fromEmail.split("@")[1] || "").trim().toLowerCase()
+    : getRootSenderDomainFromHost(dom.hostname);
+
+  const dnsResult = await verifyEmailSenderDomainDns(senderDomain, dnsAdapter);
+  clearSenderDnsVerificationCache(senderDomain);
+
+  const level2Ready = Boolean(
+    dom.status === "ACTIVE" && domainEmail && dnsResult.verified
+  );
+
+  const missing = computeMissingDnsRecords(dnsResult);
+
+  return {
+    eventDomainId: dom.id,
+    hostname: dom.hostname,
+    domainStatus: dom.status,
+    senderDomain,
+    fromEmail: domainEmail?.fromEmail || null,
+    level2Ready,
+    spfOk: dnsResult.spfOk,
+    dkimOk: dnsResult.dkimOk,
+    dmarcOk: dnsResult.dmarcOk,
+    missing,
+    statusMessage: level2Ready
+      ? "Email đã sẵn sàng, hạn chế vào thư rác"
+      : "Email đang gửi từ địa chỉ mặc định để tránh vào thư rác",
+    dnsRecords: buildEmailDnsInstructions(senderDomain, dnsResult),
+  };
+}
+
+/**
  * Sends a test email to verify configuration (§10.5, API #15).
  */
 export async function testSendEmail(
   tenantId: string,
-  toEmail: string
+  toEmail: string,
+  eventDomainId?: string | null
 ): Promise<{ success: boolean; message: string }> {
   if (!toEmail || !toEmail.includes("@")) {
     return { success: false, message: "Địa chỉ email nhận không hợp lệ" };
   }
 
-  const settings = await getTenantEmailSettings(tenantId);
-  const resolved = await resolveEmailSettings(tenantId);
+  const resolved = await resolveEmailSettings(tenantId, eventDomainId, {
+    forceFreshDnsCheck: true,
+  });
+  const levelLabel =
+    resolved.level === "LEVEL_2"
+      ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
+      : "Mức 1 — Gửi từ địa chỉ mặc định của hệ thống";
 
   const result = await sendEmailWithProvider(
     {
       to: toEmail,
-      fromName: settings.fromName,
-      fromEmail: settings.fromEmail,
+      fromName: resolved.fromName,
+      fromEmail: resolved.fromEmail,
+      replyTo: resolved.replyTo || undefined,
       subject: `[Kiểm tra] Thư thử nghiệm cấu hình email Picity Check-in`,
       html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #0A2969;">
           <h2>Kiểm tra kết nối email thành công!</h2>
           <p>Đây là thư thử nghiệm gửi từ hệ thống Picity Check-in theo cấu hình hiện tại của bạn.</p>
           <ul>
-            <li><strong>Người gửi:</strong> ${settings.fromName} &lt;${settings.fromEmail}&gt;</li>
-            <li><strong>Mức gửi:</strong> ${settings.levelName}</li>
+            <li><strong>Người gửi:</strong> ${resolved.fromName} &lt;${resolved.fromEmail}&gt;</li>
+            <li><strong>Mức gửi:</strong> ${levelLabel}</li>
             <li><strong>Thời gian:</strong> ${new Date().toLocaleString("vi-VN")}</li>
           </ul>
         </div>
       `,
-      text: `Kiểm tra kết nối email thành công! Thư thử nghiệm gửi từ ${settings.fromName}.`,
+      text: `Kiểm tra kết nối email thành công! Thư thử nghiệm gửi từ ${resolved.fromName}.`,
     },
     resolved
   );
@@ -220,7 +622,7 @@ export async function testSendEmail(
   return {
     success: result.success,
     message: result.success
-      ? `Email kiểm tra đã được gửi thành công tới ${toEmail}`
+      ? `Email kiểm tra đã được gửi thành công tới ${toEmail} (${resolved.fromEmail})`
       : `Gửi email kiểm tra thất bại: ${result.errorMessage || "Lỗi nhà cung cấp"}`,
   };
 }

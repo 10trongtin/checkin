@@ -10,7 +10,12 @@ import {
 const ACCESS_TOKEN_COOKIE = "picity_sb_access_token";
 
 interface EdgeResolvedHost {
-  kind: "ADMIN_HOST" | "EVENT_SUBDOMAIN" | "UNKNOWN_HOST";
+  kind:
+    | "ADMIN_HOST"
+    | "EVENT_SUBDOMAIN"
+    | "EVENT_CUSTOM_DOMAIN"
+    | "DOMAIN_CONFIGURING"
+    | "UNKNOWN_HOST";
   saasEnabled: boolean;
   host: string;
   tenantId: string | null;
@@ -25,6 +30,14 @@ const edgeHostCache = new Map<
   string,
   { value: EdgeResolvedHost; expiresAt: number }
 >();
+
+export function invalidateEdgeHostCache(host?: string): void {
+  if (host) {
+    edgeHostCache.delete(normalizeHost(host));
+  } else {
+    edgeHostCache.clear();
+  }
+}
 
 async function resolveHostInMiddleware(
   host: string,
@@ -43,10 +56,12 @@ async function resolveHostInMiddleware(
     const res = await fetch(resolveUrl, { cache: "no-store" });
     if (!res.ok) return null;
     const data = (await res.json()) as EdgeResolvedHost;
-    edgeHostCache.set(host, {
-      value: data,
-      expiresAt: Date.now() + EDGE_HOST_CACHE_TTL_MS,
-    });
+    if (data.kind === "EVENT_SUBDOMAIN" || data.kind === "EVENT_CUSTOM_DOMAIN") {
+      edgeHostCache.set(host, {
+        value: data,
+        expiresAt: Date.now() + EDGE_HOST_CACHE_TTL_MS,
+      });
+    }
     return data;
   } catch {
     return null;
@@ -151,7 +166,51 @@ export async function middleware(request: NextRequest) {
       return unknownHostResponse(pathname);
     }
 
-    if (resolved.kind === "EVENT_SUBDOMAIN" && resolved.eventSlug) {
+    if (resolved.kind === "DOMAIN_CONFIGURING") {
+      if (pathname.startsWith("/api/")) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "DOMAIN_CONFIGURING",
+              message: "Tên miền đang được cấu hình, vui lòng thử lại sau.",
+            },
+          },
+          { status: 404 }
+        );
+      }
+      const html = `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tên miền đang được cấu hình</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,sans-serif;padding:24px}
+    .card{max-width:420px;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:32px;text-align:center}
+    h1{margin:0 0 8px;font-size:20px}
+    p{margin:0;color:#64748b;font-size:14px;line-height:1.5}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Domain đang được cấu hình</h1>
+    <p>Tên miền này đang chờ hoàn tất thiết lập kết nối và bảo mật. Vui lòng quay lại sau ít phút.</p>
+  </div>
+</body>
+</html>`;
+      return new NextResponse(html, {
+        status: 404,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
+
+    if (
+      (resolved.kind === "EVENT_SUBDOMAIN" || resolved.kind === "EVENT_CUSTOM_DOMAIN") &&
+      resolved.eventSlug
+    ) {
       // Admin / Check-in / LCD paths are not served on public event subdomains (§17.6)
       if (
         pathname.startsWith("/admin") ||
@@ -252,6 +311,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|icon.svg|images/|assets/|embed.js|api/public/resolve-host).*)",
+    "/((?!_next/static|_next/image|favicon.ico|icon.svg|images/|assets/|embed.js|api/public/resolve-host|api/public/resolve).*)",
   ],
 };

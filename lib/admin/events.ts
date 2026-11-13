@@ -5,7 +5,7 @@ import { EVENT_PRESETS, DEFAULT_ATTENDEE_TYPES } from "@/lib/presets";
 import { resolveBranding } from "@/lib/registration/service";
 import { checkOpenEventsLimit } from "@/lib/saas/limits";
 import { invalidateHostCache } from "@/lib/saas/host";
-import { getEffectiveEventUrls } from "@/lib/saas/config";
+import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { logAudit } from "@/lib/audit/log";
 import * as XLSX from "xlsx";
 import { randomBytes } from "crypto";
@@ -137,7 +137,7 @@ export async function listAdminEvents(
 
     results.push({
       ...ev,
-      effectiveUrls: getEffectiveEventUrls(ev.slug),
+      effectiveUrls: await getEffectiveEventDomainInfo(ev.id, ev.slug),
       stats: {
         total: Number(stats.total) || 0,
         registered: Number(stats.registered) || 0,
@@ -226,6 +226,8 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     )
     .orderBy(schema.eventTimeSlots.sortOrder);
 
+  const effectiveUrls = await getEffectiveEventDomainInfo(event.id, event.slug);
+
   return {
     event,
     branding,
@@ -233,6 +235,7 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     agencies: agencyList,
     attendeeTypes: attendeeTypeList,
     timeSlots: slotList,
+    effectiveUrls,
   };
 }
 

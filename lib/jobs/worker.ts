@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { sendRegistrationEmail } from "@/lib/email/service";
 import { renderInvitationCard } from "@/lib/ticket/render";
+import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { uploadInvitationCard } from "@/lib/storage";
 import { dispatchDataPush } from "@/lib/integrations/push";
 import { enqueueJob } from "./queue";
@@ -85,6 +86,11 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
             throw new Error(`Cannot render invitation card: registration ${reg.id} has no ticket code or signature`);
           }
 
+          const effectiveDomain = await getEffectiveEventDomainInfo(
+            eventId,
+            event ? event.slug : ""
+          );
+
           const card = await renderInvitationCard({
             ticketCode: reg.ticketCode,
             signature: reg.ticketSignature,
@@ -95,6 +101,7 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
             agencyName: agency?.name || "Khách mời",
             attendeeTypeName,
             avatarUrl: reg.avatarUrl || undefined,
+            domain: effectiveDomain.baseUrl,
           });
 
           const imageUrl = await uploadInvitationCard(card, {

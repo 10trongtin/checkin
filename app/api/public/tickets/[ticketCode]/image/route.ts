@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { renderInvitationCard, getInvitationFilename } from "@/lib/ticket/render";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
+import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 
 export async function GET(
   request: NextRequest,
@@ -84,6 +85,9 @@ export async function GET(
 
     const isDownload = request.nextUrl.searchParams.get("download") === "true";
     const filename = getInvitationFilename(ticketCodeVal);
+    const effectiveDomain = event
+      ? await getEffectiveEventDomainInfo(event.id, event.slug)
+      : null;
 
     const pngBuffer = await renderInvitationCard({
       ticketCode: ticketCodeVal,
@@ -97,6 +101,7 @@ export async function GET(
       timeSlotLabel,
       avatarUrl: reg.avatarUrl,
       brandOverride: (event?.brandOverride as any) || undefined,
+      domain: effectiveDomain?.baseUrl,
     });
 
     const disposition = isDownload

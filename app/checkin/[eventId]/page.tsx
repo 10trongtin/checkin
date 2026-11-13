@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
-import { useParams, useRouter } from "next/navigation";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { useParams } from "next/navigation";
+import jsQR from "jsqr";
 import { LogoutButton } from "@/components/admin/logout-button";
 import { formatVietnamTime, formatVietnamTimestamp } from "@/lib/format/datetime";
 
@@ -71,12 +72,24 @@ export default function ReceptionCheckinPage() {
   });
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const autoHideTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastScannedRef = useRef<{ value: string; at: number }>({ value: "", at: 0 });
+  const isCheckingInRef = useRef(false);
+  const handleCheckinRef = useRef<(payloadOrCode: string) => Promise<void>>(async () => {});
+
+  const [cameraStatus, setCameraStatus] = useState<"starting" | "ready" | "error" | "unsupported">("starting");
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraRestartNonce, setCameraRestartNonce] = useState(0);
+  const soundEnabledRef = useRef(soundEnabled);
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
 
   // Web Audio Synth for Beeps
   const playSound = (type: "success" | "warning" | "error") => {
-    if (!soundEnabled || typeof window === "undefined") return;
+    if (!soundEnabledRef.current || typeof window === "undefined") return;
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return;
@@ -152,34 +165,237 @@ export default function ReceptionCheckinPage() {
     loadAuxData();
   }, [eventId]);
 
-  // Camera Setup
+  // Camera Setup (iOS Safari + Android Chrome compatible)
   useEffect(() => {
     let active = true;
 
-    async function startCamera() {
-      if (!navigator.mediaDevices?.getUserMedia) return;
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
-        });
-        if (active && videoRef.current) {
-          videoRef.current.srcObject = stream;
-          mediaStreamRef.current = stream;
+    async function acquireStream(): Promise<MediaStream> {
+      const mediaDevices = navigator.mediaDevices;
+      const attempts: MediaStreamConstraints[] = [
+        {
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        },
+        {
+          video: { facingMode: "environment" },
+          audio: false,
+        },
+        {
+          video: true,
+          audio: false,
+        },
+      ];
+
+      let lastErr: any = null;
+      for (const constraints of attempts) {
+        try {
+          return await mediaDevices.getUserMedia(constraints);
+        } catch (err: any) {
+          lastErr = err;
+          if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
+            throw err;
+          }
         }
-      } catch (err) {
-        console.warn("Camera access denied or unavailable:", err);
+      }
+      throw lastErr || new Error("Không thể mở camera");
+    }
+
+    async function startCamera() {
+      if (typeof window === "undefined") return;
+      if (!window.isSecureContext && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
+        setCameraStatus("unsupported");
+        setCameraError("Trình duyệt di động yêu cầu HTTPS để bật camera. Vui lòng mở lại bằng đường dẫn https://.");
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraStatus("unsupported");
+        setCameraError("Trình duyệt này không hỗ trợ truy cập camera. Hãy dùng Safari / Chrome phiên bản mới hoặc nút Tra tay.");
+        return;
+      }
+
+      setCameraStatus("starting");
+      setCameraError(null);
+
+      try {
+        if (mediaStreamRef.current) {
+          mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+          mediaStreamRef.current = null;
+        }
+
+        const stream = await acquireStream();
+        if (!active) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        mediaStreamRef.current = stream;
+        const video = videoRef.current;
+        if (video) {
+          video.setAttribute("playsinline", "true");
+          video.setAttribute("webkit-playsinline", "true");
+          video.muted = true;
+          video.srcObject = stream;
+          try {
+            await video.play();
+          } catch {
+            // Safari may wait for metadata before play() resolves
+          }
+        }
+        if (active) {
+          setCameraStatus("ready");
+        }
+      } catch (err: any) {
+        if (!active) return;
+        const msg =
+          err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError"
+            ? "Trình duyệt chưa được cấp quyền Camera. Hãy mở Cài đặt quyền trang web cho Safari/Chrome và bấm Bật lại camera."
+            : err?.name === "NotFoundError"
+            ? "Không tìm thấy camera trên thiết bị."
+            : "Không thể khởi động camera. Kiểm tra xem có ứng dụng khác đang giữ camera không rồi thử lại.";
+        setCameraStatus("error");
+        setCameraError(msg);
       }
     }
 
     startCamera();
 
-    return () => {
-      active = false;
-      if (mediaStreamRef.current) {
-        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        const video = videoRef.current;
+        const tracks = mediaStreamRef.current?.getVideoTracks() || [];
+        const hasLiveTrack = tracks.some((t) => t.readyState === "live");
+        if (!hasLiveTrack) {
+          setCameraRestartNonce((n) => n + 1);
+        } else if (video && video.paused) {
+          video.play().catch(() => {});
+        }
       }
     };
-  }, []);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+      }
+    };
+  }, [cameraRestartNonce]);
+
+  // Real-time QR Frame Decoder Loop (Native BarcodeDetector + jsQR universal fallback for iOS/Android)
+  const shouldPauseScanning =
+    !scanning ||
+    cameraStatus !== "ready" ||
+    showManualModal ||
+    showWalkInModal ||
+    showOfflineModal ||
+    (lastResult !== null && lastResult.result !== "SUCCESS");
+
+  useEffect(() => {
+    if (shouldPauseScanning) return;
+
+    let cancelled = false;
+    let rafId = 0;
+    let lastDecodeAt = 0;
+    let isDecoding = false;
+
+    const BarcodeDetectorCtor =
+      typeof window !== "undefined" ? (window as any).BarcodeDetector : undefined;
+    let barcodeDetector: any = null;
+    if (BarcodeDetectorCtor) {
+      try {
+        barcodeDetector = new BarcodeDetectorCtor({ formats: ["qr_code"] });
+      } catch {
+        barcodeDetector = null;
+      }
+    }
+
+    const decodeTick = async (now: number) => {
+      if (cancelled) return;
+      rafId = window.requestAnimationFrame(decodeTick);
+
+      if (now - lastDecodeAt < 130 || isDecoding || isCheckingInRef.current) {
+        return;
+      }
+
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+        return;
+      }
+
+      lastDecodeAt = now;
+      isDecoding = true;
+
+      try {
+        let decodedText = "";
+
+        // Scale down large mobile camera feeds (e.g. 1920x1080) to max 720px for fast mobile decoding
+        const maxDim = 720;
+        const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
+        const targetWidth = Math.max(1, Math.round(video.videoWidth * scale));
+        const targetHeight = Math.max(1, Math.round(video.videoHeight * scale));
+
+        if (!canvasRef.current) {
+          canvasRef.current = document.createElement("canvas");
+        }
+        const canvas = canvasRef.current;
+        if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+          canvas.width = targetWidth;
+          canvas.height = targetHeight;
+        }
+
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+
+        ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
+
+        if (barcodeDetector) {
+          try {
+            const codes = await barcodeDetector.detect(canvas);
+            if (codes && codes.length > 0 && codes[0]?.rawValue) {
+              decodedText = String(codes[0].rawValue).trim();
+            }
+          } catch {
+            // Fall through to jsQR
+          }
+        }
+
+        if (!decodedText) {
+          const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+          const qr = jsQR(imageData.data, targetWidth, targetHeight, {
+            inversionAttempts: "attemptBoth",
+          });
+          if (qr?.data) {
+            decodedText = qr.data.trim();
+          }
+        }
+
+        if (decodedText && !cancelled) {
+          const currentTime = Date.now();
+          const last = lastScannedRef.current;
+          // 3s cooldown on the identical QR payload prevents instant double-triggering ALREADY_CHECKED_IN
+          if (decodedText !== last.value || currentTime - last.at > 3000) {
+            lastScannedRef.current = { value: decodedText, at: currentTime };
+            await handleCheckinRef.current(decodedText);
+          }
+        }
+      } finally {
+        isDecoding = false;
+      }
+    };
+
+    rafId = window.requestAnimationFrame(decodeTick);
+
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [shouldPauseScanning]);
 
   // Torch Toggle
   const toggleTorch = async () => {
@@ -204,8 +420,9 @@ export default function ReceptionCheckinPage() {
   };
 
   // Perform Checkin Request
-  const handleCheckin = async (payloadOrCode: string) => {
-    if (loading || !payloadOrCode.trim()) return;
+  const handleCheckin = useCallback(async (payloadOrCode: string) => {
+    if (isCheckingInRef.current || !payloadOrCode.trim()) return;
+    isCheckingInRef.current = true;
     setLoading(true);
 
     try {
@@ -243,10 +460,15 @@ export default function ReceptionCheckinPage() {
       });
       playSound("error");
     } finally {
+      isCheckingInRef.current = false;
       setLoading(false);
       setManualCodeInput("");
     }
-  };
+  }, [eventId]);
+
+  useEffect(() => {
+    handleCheckinRef.current = handleCheckin;
+  }, [handleCheckin]);
 
   // Manual Lookup Step 1
   const handleManualSearch = async () => {
@@ -550,10 +772,52 @@ export default function ReceptionCheckinPage() {
             padding: "4px 14px",
             borderRadius: "20px",
             fontSize: "12px",
-            color: "#E2E8F0"
+            color: "#E2E8F0",
+            whiteSpace: "nowrap"
           }}>
-            Hướng camera vào mã QR trên thiệp mời
+            {cameraStatus === "ready"
+              ? "Hướng camera vào mã QR trên thiệp mời"
+              : cameraStatus === "starting"
+              ? "Đang khởi động camera…"
+              : "Chế độ nhập tay / máy đọc mã"}
           </div>
+
+          {(cameraStatus === "error" || cameraStatus === "unsupported") && cameraError && (
+            <div style={{
+              position: "absolute",
+              inset: 0,
+              backgroundColor: "rgba(6, 19, 45, 0.92)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "20px",
+              textAlign: "center",
+              gap: "12px",
+              zIndex: 5
+            }}>
+              <p style={{ margin: 0, fontSize: "14px", lineHeight: 1.5, color: "#FCA5A5", maxWidth: "360px" }}>
+                {cameraError}
+              </p>
+              <button
+                type="button"
+                onClick={() => setCameraRestartNonce((n) => n + 1)}
+                style={{
+                  padding: "10px 18px",
+                  minHeight: "44px",
+                  borderRadius: "8px",
+                  border: "none",
+                  backgroundColor: "#00D2D3",
+                  color: "#0A2969",
+                  fontWeight: "bold",
+                  fontSize: "13px",
+                  cursor: "pointer"
+                }}
+              >
+                Bật lại camera
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Barcode/USB Gun/Manual Input (§10.1) */}

@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import {
   isSaasEnabled,
   isAdminHost,
@@ -10,7 +10,12 @@ import {
 
 export * from "./config";
 
-export type HostKind = "ADMIN_HOST" | "EVENT_SUBDOMAIN" | "UNKNOWN_HOST";
+export type HostKind =
+  | "ADMIN_HOST"
+  | "EVENT_SUBDOMAIN"
+  | "EVENT_CUSTOM_DOMAIN"
+  | "DOMAIN_CONFIGURING"
+  | "UNKNOWN_HOST";
 
 export interface ResolvedHostTarget {
   kind: HostKind;
@@ -21,6 +26,8 @@ export interface ResolvedHostTarget {
   tenantStatus: "ACTIVE" | "SUSPENDED" | null;
   eventId: string | null;
   eventSlug: string | null;
+  domainId?: string | null;
+  isPrimaryCustomDomain?: boolean;
 }
 
 const HOST_CACHE_TTL_MS = 60_000; // <= 60s per §17.5
@@ -149,6 +156,76 @@ export async function resolveHostTarget(
     }
   }
 
+  // Custom domain lookup (§17.5: exact host first, strip www. ONLY if non-www record exists)
+  const findCustomDomainRow = async (candidateHost: string) => {
+    const [row] = await db
+      .select({
+        domainId: schema.eventDomains.id,
+        domainStatus: schema.eventDomains.status,
+        isPrimary: schema.eventDomains.isPrimary,
+        eventId: schema.events.id,
+        eventSlug: schema.events.slug,
+        tenantId: schema.tenants.id,
+        tenantSlug: schema.tenants.slug,
+        tenantStatus: schema.tenants.status,
+      })
+      .from(schema.eventDomains)
+      .innerJoin(schema.events, eq(schema.eventDomains.eventId, schema.events.id))
+      .innerJoin(schema.tenants, eq(schema.eventDomains.tenantId, schema.tenants.id))
+      .where(
+        and(
+          eq(schema.eventDomains.hostname, candidateHost),
+          ne(schema.eventDomains.status, "DISABLED")
+        )
+      )
+      .limit(1);
+    return row;
+  };
+
+  let customRow = await findCustomDomainRow(host);
+  if (!customRow && host.startsWith("www.")) {
+    customRow = await findCustomDomainRow(host.slice(4));
+  }
+
+  if (customRow) {
+    if (customRow.domainStatus === "ACTIVE") {
+      const resolved: ResolvedHostTarget = {
+        kind: "EVENT_CUSTOM_DOMAIN",
+        saasEnabled: true,
+        host,
+        tenantId: customRow.tenantId,
+        tenantSlug: customRow.tenantSlug,
+        tenantStatus: customRow.tenantStatus as "ACTIVE" | "SUSPENDED",
+        eventId: customRow.eventId,
+        eventSlug: customRow.eventSlug,
+        domainId: customRow.domainId,
+        isPrimaryCustomDomain: customRow.isPrimary,
+      };
+      cache.set(host, {
+        value: resolved,
+        expiresAt: Date.now() + HOST_CACHE_TTL_MS,
+      });
+      return resolved;
+    }
+
+    // Non-ACTIVE custom domain returns neutral state without leaking tenant/event (§17.5)
+    const configuring: ResolvedHostTarget = {
+      kind: "DOMAIN_CONFIGURING",
+      saasEnabled: true,
+      host,
+      tenantId: null,
+      tenantSlug: null,
+      tenantStatus: null,
+      eventId: null,
+      eventSlug: null,
+    };
+    cache.set(host, {
+      value: configuring,
+      expiresAt: Date.now() + 10_000,
+    });
+    return configuring;
+  }
+
   const unknown: ResolvedHostTarget = {
     kind: "UNKNOWN_HOST",
     saasEnabled: true,
@@ -189,11 +266,11 @@ export async function assertHostAllowsEvent(
   }
 
   const target = await resolveHostTarget(rawHost);
-  if (target.kind === "UNKNOWN_HOST") {
+  if (target.kind === "UNKNOWN_HOST" || target.kind === "DOMAIN_CONFIGURING") {
     return { allowed: false, suspended: false, unknownHost: true };
   }
 
-  if (target.kind === "EVENT_SUBDOMAIN") {
+  if (target.kind === "EVENT_SUBDOMAIN" || target.kind === "EVENT_CUSTOM_DOMAIN") {
     if (target.eventId !== eventId || target.eventSlug !== eventSlug || target.tenantId !== tenantId) {
       return { allowed: false, suspended: false, unknownHost: false };
     }

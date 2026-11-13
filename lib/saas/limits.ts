@@ -93,6 +93,7 @@ export async function checkOpenEventsLimit(
   const conditions = [
     eq(schema.events.tenantId, tenantId),
     eq(schema.events.status, "OPEN"),
+    sql`COALESCE((${schema.events.formConfig}->>'isSample')::boolean, false) = false`,
   ];
 
   if (excludeEventId) {
@@ -193,7 +194,13 @@ export async function getTenantPlanUsageSummary(tenantId: string) {
   const [eventRow] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(schema.events)
-    .where(and(eq(schema.events.tenantId, tenantId), eq(schema.events.status, "OPEN")));
+    .where(
+      and(
+        eq(schema.events.tenantId, tenantId),
+        eq(schema.events.status, "OPEN"),
+        sql`COALESCE((${schema.events.formConfig}->>'isSample')::boolean, false) = false`
+      )
+    );
 
   const [userRow] = await db
     .select({ count: sql<number>`count(*)::int` })
