@@ -67,6 +67,7 @@ export const emailProviderTypeEnum = pgEnum("email_provider_type", [
   "RESEND",
   "SENDGRID",
   "SES",
+  "BREVO",
 ]);
 export const jobTypeEnum = pgEnum("job_type", [
   "RENDER_INVITATION",

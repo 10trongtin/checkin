@@ -149,7 +149,21 @@ export async function approveRegistration(
       })
       .onConflictDoNothing();
 
-    // 5b. Send email
+    // 5b. Create QUEUED email_logs entry + Send email (§8.4)
+    const [queuedEmailLog] = await tx
+      .insert(schema.emailLogs)
+      .values({
+        tenantId: event.tenantId,
+        registrationId: reg.id,
+        eventId: event.id,
+        type: "INVITATION",
+        toEmail: reg.email,
+        subject: `Thiệp mời: ${event.name} — Mã vé ${ticketCode}`,
+        status: "QUEUED",
+        sentBy: "SYSTEM",
+      })
+      .returning({ id: schema.emailLogs.id });
+
     await tx
       .insert(schema.jobs)
       .values({
@@ -159,6 +173,7 @@ export async function approveRegistration(
           registrationId: reg.id,
           type: "INVITATION",
           sentBy: "SYSTEM",
+          emailLogId: queuedEmailLog.id,
         },
         dedupeKey: `email_invitation:${reg.id}`,
         status: "QUEUED",
@@ -265,6 +280,20 @@ export async function rejectRegistration(
 
     // If event has notifyOnRejection: true, queue rejection email (§25.4)
     if (event && event.notifyOnRejection && reg.email) {
+      const [queuedRejectionLog] = await tx
+        .insert(schema.emailLogs)
+        .values({
+          tenantId: event.tenantId,
+          registrationId: reg.id,
+          eventId: event.id,
+          type: "THANK_YOU",
+          toEmail: reg.email,
+          subject: `Thông báo kết quả đăng ký: ${event.name}`,
+          status: "QUEUED",
+          sentBy: "SYSTEM",
+        })
+        .returning({ id: schema.emailLogs.id });
+
       await tx
         .insert(schema.jobs)
         .values({
@@ -275,6 +304,7 @@ export async function rejectRegistration(
             type: "REJECTION",
             rejectionReason: reason,
             sentBy: "SYSTEM",
+            emailLogId: queuedRejectionLog.id,
           },
           dedupeKey: `email_rejection:${reg.id}`,
           status: "QUEUED",

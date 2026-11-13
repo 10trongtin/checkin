@@ -834,7 +834,21 @@ export async function registerAttendee(
         })
         .onConflictDoNothing();
 
-      // 11b. Send Invitation Email Job
+      // 11b. Create QUEUED email_logs entry + Send Invitation Email Job (§8.4)
+      const [queuedEmailLog] = await tx
+        .insert(schema.emailLogs)
+        .values({
+          tenantId: event.tenantId,
+          registrationId: createdRegistration.id,
+          eventId: event.id,
+          type: "INVITATION",
+          toEmail: createdRegistration.email,
+          subject: `Thiệp mời: ${event.name} — Mã vé ${ticketCode}`,
+          status: "QUEUED",
+          sentBy: "SYSTEM",
+        })
+        .returning({ id: schema.emailLogs.id });
+
       await tx
         .insert(schema.jobs)
         .values({
@@ -844,6 +858,7 @@ export async function registerAttendee(
             registrationId: createdRegistration.id,
             type: "INVITATION",
             sentBy: "SYSTEM",
+            emailLogId: queuedEmailLog.id,
           },
           dedupeKey: `email_invitation:${createdRegistration.id}`,
           status: "QUEUED",

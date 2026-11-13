@@ -23,6 +23,7 @@ import { sendViaSmtp } from "./providers/smtp";
 import { sendViaResend } from "./providers/resend";
 import { sendViaSendGrid } from "./providers/sendgrid";
 import { sendViaSes } from "./providers/ses";
+import { sendViaBrevo } from "./providers/brevo";
 import { renderInvitationCard } from "@/lib/ticket/render";
 
 /**
@@ -36,18 +37,25 @@ export async function resolveEmailSettings(
   tenantId?: string | null,
   eventDomainId?: string | null
 ): Promise<EmailSettingsResolved> {
+  const fallbackFromEmail =
+    process.env.EMAIL_FALLBACK_FROM_EMAIL ||
+    process.env.EMAIL_FALLBACK_FROM ||
+    "events@picity.vn";
   const defaultFallback: EmailSettingsResolved = {
-    providerType: (process.env.EMAIL_PROVIDER as EmailProviderType) || (process.env.NODE_ENV === "test" ? "MOCK" : "SMTP"),
+    providerType:
+      (process.env.EMAIL_FALLBACK_PROVIDER as EmailProviderType) ||
+      (process.env.EMAIL_PROVIDER as EmailProviderType) ||
+      (process.env.NODE_ENV === "test" ? "MOCK" : "SMTP"),
     fromName: process.env.EMAIL_FALLBACK_FROM_NAME || "Picity Events",
-    fromEmail: process.env.EMAIL_FALLBACK_FROM || "events@picity.vn",
+    fromEmail: fallbackFromEmail,
     replyTo: process.env.EMAIL_FALLBACK_REPLY_TO || "support@picity.vn",
     smtpHost: process.env.EMAIL_FALLBACK_SMTP_HOST || "localhost",
     smtpPort: process.env.EMAIL_FALLBACK_SMTP_PORT ? parseInt(process.env.EMAIL_FALLBACK_SMTP_PORT, 10) : 587,
     smtpUser: process.env.EMAIL_FALLBACK_SMTP_USER || "",
     smtpPass: process.env.EMAIL_FALLBACK_SMTP_PASS || "",
-    apiKey: process.env.EMAIL_API_KEY || "",
+    apiKey: process.env.EMAIL_FALLBACK_API_KEY || process.env.EMAIL_API_KEY || "",
     level: "LEVEL_1",
-    fromDomain: (process.env.EMAIL_FALLBACK_FROM || "events@picity.vn").split("@")[1] || "picity.vn",
+    fromDomain: fallbackFromEmail.split("@")[1] || "picity.vn",
     invitationSubject: "Thiệp mời: {{eventName}} — Mã vé {{ticketCode}}",
     invitationBodyHtml: "",
     reminderSubject: "Nhắc lịch: {{eventName}} — Sắp diễn ra",
@@ -237,6 +245,9 @@ export async function sendEmailWithProvider(
         settings.fromDomain
       );
 
+    case "BREVO":
+      return sendViaBrevo(options, settings.apiKey || "", settings.fromDomain);
+
     default:
       return {
         success: false,
@@ -257,13 +268,22 @@ export async function sendRegistrationEmail(params: {
   reminderOffsetHours?: number;
   rejectionReason?: string;
   customCardBuffer?: Buffer; // For testing or pre-rendered cards
+  emailLogId?: string; // Pre-created QUEUED email_logs row ID
 }): Promise<{
   success: boolean;
   emailLogId: string;
   errorMessage?: string;
   messageId?: string;
 }> {
-  const { registrationId, type, sentBy = "SYSTEM", reminderOffsetHours, rejectionReason, customCardBuffer } = params;
+  const {
+    registrationId,
+    type,
+    sentBy = "SYSTEM",
+    reminderOffsetHours,
+    rejectionReason,
+    customCardBuffer,
+    emailLogId,
+  } = params;
 
   // 1. Load registration
   const regList = await db
@@ -348,6 +368,21 @@ export async function sendRegistrationEmail(params: {
     rejectionReason,
   };
 
+  const logType: "INVITATION" | "REMINDER" | "THANK_YOU" =
+    type === "REJECTION" ? "THANK_YOU" : type;
+
+  let activeLogId: string | undefined;
+  if (emailLogId) {
+    const existingLog = await db
+      .select({ id: schema.emailLogs.id, status: schema.emailLogs.status })
+      .from(schema.emailLogs)
+      .where(eq(schema.emailLogs.id, emailLogId))
+      .limit(1);
+    if (existingLog[0] && existingLog[0].status === "QUEUED") {
+      activeLogId = existingLog[0].id;
+    }
+  }
+
   let emailPayload: {
     subject: string;
     html: string;
@@ -381,6 +416,29 @@ export async function sendRegistrationEmail(params: {
     if (!cardBuffer) {
       // If card buffer is missing, email INVITATION MUST fail (§19.1)
       const errorMsg = "Missing mandatory invitation card attachment (Thiep-moi-<ticketCode>.png)";
+      const failedSubject = `Thiệp mời: ${event.name} — Mã vé ${reg.ticketCode || ""}`;
+      const nowIso = new Date().toISOString();
+
+      if (activeLogId) {
+        await db
+          .update(schema.emailLogs)
+          .set({
+            fromDomain: emailSettings.fromDomain,
+            subject: failedSubject,
+            status: "FAILED",
+            errorMessage: errorMsg,
+            sentAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .where(eq(schema.emailLogs.id, activeLogId));
+
+        return {
+          success: false,
+          emailLogId: activeLogId,
+          errorMessage: errorMsg,
+        };
+      }
+
       const insertedLogs = await db
         .insert(schema.emailLogs)
         .values({
@@ -390,11 +448,11 @@ export async function sendRegistrationEmail(params: {
           type: "INVITATION",
           toEmail: reg.email,
           fromDomain: emailSettings.fromDomain,
-          subject: `Thiệp mời: ${event.name} — Mã vé ${reg.ticketCode || ""}`,
+          subject: failedSubject,
           status: "FAILED",
           errorMessage: errorMsg,
           sentBy,
-          sentAt: new Date().toISOString(),
+          sentAt: nowIso,
         })
         .returning();
 
@@ -436,6 +494,34 @@ export async function sendRegistrationEmail(params: {
     emailPayload = { subject, html, text, attachments: [] };
   }
 
+  // Ensure an email_logs QUEUED record exists before attempting provider delivery (§8.4)
+  if (!activeLogId) {
+    const [queuedRow] = await db
+      .insert(schema.emailLogs)
+      .values({
+        tenantId: reg.tenantId,
+        registrationId: reg.id,
+        eventId: reg.eventId,
+        type: logType,
+        toEmail: reg.email,
+        fromDomain: emailSettings.fromDomain,
+        subject: emailPayload.subject,
+        status: "QUEUED",
+        sentBy,
+        reminderOffsetHours: reminderOffsetHours || null,
+      })
+      .returning({ id: schema.emailLogs.id });
+    activeLogId = queuedRow.id;
+  }
+
+  const isPublicHttps = (u?: string | null) =>
+    Boolean(u && u.startsWith("https://") && !u.includes("localhost") && !u.includes("127.0.0.1"));
+  const inlineImageUrl = isPublicHttps(reg.invitationImageUrl)
+    ? reg.invitationImageUrl!
+    : reg.ticketCode && isPublicHttps(appBaseUrl)
+      ? `${appBaseUrl.replace(/\/$/, "")}/api/public/tickets/${reg.ticketCode}/image`
+      : undefined;
+
   // 5. Send via provider
   const sendResult = await sendEmailWithProvider(
     {
@@ -447,38 +533,29 @@ export async function sendRegistrationEmail(params: {
       html: emailPayload.html,
       text: emailPayload.text,
       attachments: emailPayload.attachments,
+      inlineImageUrl,
     },
     emailSettings
   );
 
-  // 6. Record into email_logs (§8.4)
-  const logType: "INVITATION" | "REMINDER" | "THANK_YOU" =
-    type === "REJECTION" ? "THANK_YOU" : type;
-
-  const insertedLogs = await db
-    .insert(schema.emailLogs)
-    .values({
-      tenantId: reg.tenantId,
-      registrationId: reg.id,
-      eventId: reg.eventId,
-      type: logType,
-      toEmail: reg.email,
+  // 6. Update email_logs status QUEUED -> SENT / FAILED (§8.4)
+  const completedAt = new Date().toISOString();
+  await db
+    .update(schema.emailLogs)
+    .set({
       fromDomain: sendResult.fromDomain,
       subject: emailPayload.subject,
       status: sendResult.success ? "SENT" : "FAILED",
       providerMessageId: sendResult.messageId || null,
       errorMessage: sendResult.errorMessage || null,
-      sentBy,
-      reminderOffsetHours: reminderOffsetHours || null,
-      sentAt: new Date().toISOString(),
+      sentAt: completedAt,
+      updatedAt: completedAt,
     })
-    .returning();
-
-  const logRecord = insertedLogs[0];
+    .where(eq(schema.emailLogs.id, activeLogId));
 
   return {
     success: sendResult.success,
-    emailLogId: logRecord.id,
+    emailLogId: activeLogId,
     messageId: sendResult.messageId,
     errorMessage: sendResult.errorMessage,
   };

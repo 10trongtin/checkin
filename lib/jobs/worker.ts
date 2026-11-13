@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { eq, and, sql, lte, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
@@ -122,12 +123,20 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
       }
 
       case "SEND_EMAIL": {
-        const { registrationId, type, sentBy, reminderOffsetHours, rejectionReason } = job.payload as {
+        const {
+          registrationId,
+          type,
+          sentBy,
+          reminderOffsetHours,
+          rejectionReason,
+          emailLogId,
+        } = job.payload as {
           registrationId: string;
           type: "INVITATION" | "REMINDER" | "THANK_YOU" | "REJECTION";
           sentBy?: "SYSTEM" | "ADMIN" | "USER_SELF";
           reminderOffsetHours?: number;
           rejectionReason?: string;
+          emailLogId?: string;
         };
 
         const result = await sendRegistrationEmail({
@@ -136,6 +145,7 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
           sentBy,
           reminderOffsetHours,
           rejectionReason,
+          emailLogId,
         });
 
         if (!result.success) {
@@ -175,7 +185,8 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
 
         for (const reg of eligibleRegistrations) {
           const dedupeKey = `reminder:${eventId}:${reg.id}:${offsetHours}`;
-          await enqueueJob({
+          const emailLogId = randomUUID();
+          const enqueued = await enqueueJob({
             tenantId,
             type: "SEND_EMAIL",
             payload: {
@@ -183,9 +194,28 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
               type: "REMINDER",
               sentBy: "SYSTEM",
               reminderOffsetHours: offsetHours,
+              emailLogId,
             },
             dedupeKey,
           });
+
+          if (!enqueued.isDuplicate) {
+            await db
+              .insert(schema.emailLogs)
+              .values({
+                id: emailLogId,
+                tenantId,
+                registrationId: reg.id,
+                eventId,
+                type: "REMINDER",
+                toEmail: reg.email,
+                subject: `Nhắc lịch tham dự sự kiện`,
+                status: "QUEUED",
+                sentBy: "SYSTEM",
+                reminderOffsetHours: offsetHours,
+              })
+              .onConflictDoNothing();
+          }
         }
 
         await db

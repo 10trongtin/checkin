@@ -151,3 +151,13 @@ Mọi điểm dùng giá trị mặc định khoá cứng ở mục **F.3 / §16
 | Không rò rỉ Secret & Quét sạch kênh bị cấm (§12.2, §15, AGENTS.md) | API cấu hình email không bao giờ trả API key hoặc mật khẩu thật (chỉ trả `hasApiKey: boolean` và `••••••`). Kiểm tra tự động xác nhận 100% không chứa các chuỗi "zalo", "mini app", "zns", "oa id" trong bất kỳ API response hoặc giao diện nào | §12.2, §15, AGENTS.md |
 | Nhật ký hoạt động toàn diện (Audit Logs §9.1, §10.6, §12.4) | Ghi nhận chi tiết mọi hành vi quản trị quan trọng (`user.create`, `user.update`, `user.delete`, `event.create`, `event.clone`, `event.update`, `registration.delete`) vào bảng `audit_logs` kèm actorUserId, IP, đối tượng và dữ liệu thay đổi | §9.1, §10.6, §12.4 |
 | Xử lý lỗi toàn cục & Trang 404 thân thiện (§18.2) | Trang `app/not-found.tsx` và `app/error.tsx` thiết kế đồng bộ theo chuẩn thương hiệu Picity navy `#0A2969`, thông điệp tiếng Việt trang trọng, hướng dẫn người dùng quay về trang chủ hoặc thử lại, ẩn toàn bộ stack trace hoặc mã lỗi DB | §18.2 |
+
+---
+
+## 9. Kiểm chứng ESP Brevo Free & Ghi nhận giới hạn Inline CID (§8, §19.1, T4)
+
+| Hạng mục | Kết quả & Quyết định | Căn cứ Spec |
+|---|---|---|
+| Adapter `BREVO` & Schema DB (`0005_add_brevo_email_provider.sql`) | Bổ sung giá trị enum `BREVO` vào `email_provider_type`, thêm `lib/email/providers/brevo.ts` gọi `POST https://api.brevo.com/v3/smtp/email` (`api-key`), chuẩn hoá biến môi trường `EMAIL_FALLBACK_*` khớp `.env.example`, và cập nhật `email_logs` chuyển trạng thái `QUEUED` -> `SENT` / `FAILED` theo từng lần gửi và retry | §8.3, §8.4, §13 |
+| Hỗ trợ đính kèm file thiệp PNG trên Brevo API v3 | **ĐẠT** — `POST /v3/smtp/email` nhận `attachment: [{ name, content }]` base64 (đã lọc bỏ bản sao `disposition: "inline"` để chỉ đính kèm 1 file `Thiep-moi-<ticketCode>.png` sạch, kích thước thật 80.940 bytes). Đã gửi thành công qua hàng đợi `jobs` tới hộp thư thật | §19.1 |
+| Giới hạn ảnh nhúng inline qua Brevo REST API v3 & Giải pháp HTTPS Vercel | **Đã giải quyết bằng URL HTTPS công khai (chờ xác nhận hiển thị từ hộp thư thật):** Endpoint REST `/v3/smtp/email` của Brevo **không hỗ trợ thuộc tính `cid` / `contentId`** để liên kết `<img src="cid:invitation-preview">` với file đính kèm trong cùng request. Sau khi tích hợp Vercel qua MCP (`checkin-one-beta.vercel.app`, region `sin1`, `ssoProtection: preview`), `sendViaBrevo` tự động thay `cid:invitation-preview` bằng `https://<APP_BASE_URL>/api/public/tickets/<ticketCode>/image` (đã kiểm chứng thực tế vé `PCT-MAU-DASWDN` trả HTTP `200`, `Content-Type: image/png`, `95.881 bytes`) song song với file đính kèm PNG `Thiep-moi-<ticketCode>.png` | §14 bước 4, §15, §19.1 |

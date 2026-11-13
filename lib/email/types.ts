@@ -1,4 +1,4 @@
-export type EmailProviderType = "SMTP" | "RESEND" | "SENDGRID" | "SES" | "MOCK";
+export type EmailProviderType = "SMTP" | "RESEND" | "SENDGRID" | "SES" | "BREVO" | "MOCK";
 
 export type EmailType = "INVITATION" | "REMINDER" | "THANK_YOU" | "REJECTION";
 
@@ -19,6 +19,7 @@ export interface SendEmailOptions {
   html: string;
   text?: string;
   attachments?: EmailAttachment[];
+  inlineImageUrl?: string;
 }
 
 export interface SendEmailResult {

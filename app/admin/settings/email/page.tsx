@@ -327,6 +327,7 @@ export default function AdminEmailSettingsPage() {
                     className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-white"
                   >
                     <option value="SMTP">Máy chủ SMTP</option>
+                    <option value="BREVO">Brevo API</option>
                     <option value="RESEND">Resend API</option>
                     <option value="SENDGRID">SendGrid API</option>
                     <option value="SES">Amazon SES</option>

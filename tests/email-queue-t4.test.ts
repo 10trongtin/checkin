@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { eq, inArray, and } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
@@ -13,6 +13,7 @@ import {
   getMockInbox,
   sendViaMock,
 } from "@/lib/email/providers/mock";
+import { sendViaBrevo } from "@/lib/email/providers/brevo";
 import {
   resolveEmailSettings,
   sendRegistrationEmail,
@@ -405,6 +406,15 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
 
       expect(queuedJobs.length).toBeGreaterThanOrEqual(2); // RENDER_INVITATION & SEND_EMAIL
 
+      // Check email_logs starts with QUEUED status immediately upon registration (§8.4)
+      const queuedLogs = await db
+        .select()
+        .from(schema.emailLogs)
+        .where(eq(schema.emailLogs.registrationId, regRes.registrationId!));
+
+      expect(queuedLogs).toHaveLength(1);
+      expect(queuedLogs[0].status).toBe("QUEUED");
+
       // Run worker
       const workerRes = await processNextJobs(10, tenantId);
       expect(workerRes.processed).toBeGreaterThanOrEqual(1);
@@ -417,13 +427,14 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
       expect(email?.subject).toContain("Thiệp mời: Sự Kiện Mở T4");
       expect(email?.attachments).toHaveLength(2);
 
-      // Check email_logs recorded SENT
+      // Check email_logs transitioned QUEUED -> SENT (same record updated)
       const logs = await db
         .select()
         .from(schema.emailLogs)
         .where(eq(schema.emailLogs.registrationId, regRes.registrationId!));
 
-      expect(logs.length).toBeGreaterThanOrEqual(1);
+      expect(logs).toHaveLength(1);
+      expect(logs[0].id).toBe(queuedLogs[0].id);
       expect(logs[0].status).toBe("SENT");
     });
   });
@@ -679,6 +690,97 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
       expect(deliveries[0].eventKind).toBe("TEST");
       expect(deliveries[0].integrationId).toBe(integration.id);
       expect(deliveries[0].attempts).toBe(1);
+    });
+  });
+
+  // =========================================================================
+  // 7. Brevo Provider Adapter (§19.1, API v3)
+  // =========================================================================
+  describe("Brevo Transactional Email Adapter", () => {
+    it("formats PNG attachment without inline duplicate and rewrites CID only when HTTPS URL provided", async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 201,
+        json: async () => ({ messageId: "<brevo-msg-123@smtp-relay.mailin.fr>" }),
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      try {
+        const composed = composeInvitationEmail(
+          {
+            fullName: "Trần Thị Brevo",
+            eventName: "Sự Kiện Brevo",
+            eventDateTime: "10:00 20/11/2026",
+            eventLocation: "Picity",
+            ticketCode: "PCT-BRV01",
+            ticketUrl: "https://checkin.picity.vn/t/PCT-BRV01",
+          },
+          Buffer.from("fake-png-bytes")
+        );
+
+        const res = await sendViaBrevo(
+          {
+            to: "guest@example.com",
+            fromName: "Pi Group",
+            fromEmail: "10trongtin@gmail.com",
+            subject: composed.subject,
+            html: composed.html,
+            text: composed.text,
+            attachments: composed.attachments,
+            inlineImageUrl: "https://example.vercel.app/api/public/tickets/PCT-BRV01/image",
+          },
+          "xkeysib-test-only",
+          "gmail.com"
+        );
+
+        expect(res.success).toBe(true);
+        expect(res.provider).toBe("BREVO");
+        expect(res.messageId).toBe("<brevo-msg-123@smtp-relay.mailin.fr>");
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const [url, init] = fetchMock.mock.calls[0];
+        expect(url).toBe("https://api.brevo.com/v3/smtp/email");
+        expect(init.headers["api-key"]).toBe("xkeysib-test-only");
+
+        const body = JSON.parse(init.body);
+        expect(body.attachment).toHaveLength(1);
+        expect(body.attachment[0].name).toBe("Thiep-moi-PCT-BRV01.png");
+        expect(body.htmlContent).toContain(
+          'src="https://example.vercel.app/api/public/tickets/PCT-BRV01/image"'
+        );
+        expect(body.htmlContent).not.toContain("cid:invitation-preview");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("returns structured failure on Brevo HTTP error", async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        json: async () => ({ message: "Key not found" }),
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      try {
+        const res = await sendViaBrevo(
+          {
+            to: "guest@example.com",
+            fromName: "Pi Group",
+            fromEmail: "10trongtin@gmail.com",
+            subject: "Test",
+            html: "<p>Test</p>",
+          },
+          "bad-key",
+          "gmail.com"
+        );
+
+        expect(res.success).toBe(false);
+        expect(res.provider).toBe("BREVO");
+        expect(res.errorMessage).toContain("Key not found");
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 });

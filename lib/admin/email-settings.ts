@@ -27,7 +27,7 @@ export interface AdminEmailSettingsView {
 }
 
 export interface UpdateEmailSettingsInput {
-  providerType?: "SMTP" | "RESEND" | "SENDGRID" | "SES";
+  providerType?: "SMTP" | "RESEND" | "SENDGRID" | "SES" | "BREVO";
   fromName?: string;
   fromEmail?: string;
   replyTo?: string | null;
