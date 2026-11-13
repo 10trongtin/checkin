@@ -29,6 +29,7 @@ export async function POST(request: NextRequest) {
       payload,
       ticketCode,
       eventId,
+      tenantId: ctx.tenantId,
       actualGuestCount: typeof actualGuestCount === "number" ? actualGuestCount : undefined,
       checkedInBy: ctx.userId,
       checkinMethod: "QR",

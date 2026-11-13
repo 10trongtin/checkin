@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { getOfflineFallbackList } from "@/lib/checkin/service";
 
 /**
@@ -10,6 +11,9 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const ctx = await getAdminContext(request);
+    requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
+
     const { id } = await context.params;
     if (!id) {
       return NextResponse.json(
@@ -17,6 +21,8 @@ export async function GET(
         { status: 400 }
       );
     }
+
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
 
     const { searchParams } = new URL(request.url);
     const groupByParam = searchParams.get("groupBy") || "agency";
@@ -26,7 +32,7 @@ export async function GET(
       ? groupByParam
       : "agency") as "agency" | "slot" | "type";
 
-    const data = await getOfflineFallbackList(id, validGroupBy);
+    const data = await getOfflineFallbackList(id, validGroupBy, ctx.tenantId);
     if (!data) {
       return NextResponse.json(
         { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
@@ -47,11 +53,11 @@ export async function GET(
     return NextResponse.json(
       {
         error: {
-          code: "INTERNAL_SERVER_ERROR",
+          code: error.code || "INTERNAL_SERVER_ERROR",
           message: error.message || "Lỗi tạo danh sách dự phòng",
         },
       },
-      { status: 500 }
+      { status: error.statusCode || 500 }
     );
   }
 }

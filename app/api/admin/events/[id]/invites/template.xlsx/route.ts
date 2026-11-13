@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminContext, requireRole } from "@/lib/auth/context";
+import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { generateInviteTemplateBuffer } from "@/lib/admin/invites";
 
 /**
@@ -10,8 +10,10 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const { id } = await context.params;
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER"]);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER"]);
 
     const buffer = generateInviteTemplateBuffer();
 

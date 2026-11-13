@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { registerAttendee } from "@/lib/registration/service";
+import { getPublicEventData, registerAttendee } from "@/lib/registration/service";
 import { RegistrationInput } from "@/lib/registration/types";
 import { uploadAvatarImage } from "@/lib/storage";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
+import { assertHostAllowsEvent } from "@/lib/saas/host";
 
 export async function POST(
   request: NextRequest,
@@ -29,6 +30,28 @@ export async function POST(
       return NextResponse.json(
         { error: { code: "SLUG_REQUIRED", message: "Mã sự kiện là bắt buộc" } },
         { status: 400 }
+      );
+    }
+
+    const ev = await getPublicEventData(slug);
+    if (!ev) {
+      return NextResponse.json(
+        { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+        { status: 404 }
+      );
+    }
+    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+    const hostCheck = await assertHostAllowsEvent(host, ev.event.id, ev.event.slug, ev.tenantId || "");
+    if (!hostCheck.allowed) {
+      return NextResponse.json(
+        { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+        { status: 404 }
+      );
+    }
+    if (hostCheck.suspended || ev.tenantStatus === "SUSPENDED") {
+      return NextResponse.json(
+        { error: { code: "TENANT_SUSPENDED", message: "Tạm dừng" } },
+        { status: 403 }
       );
     }
 

@@ -36,7 +36,9 @@ function LoginForm() {
         return;
       }
 
-      if (data.user?.role === "RECEPTIONIST" && safeRedirect === "/admin/events") {
+      if (data.user?.role === "SUPER_ADMIN" && safeRedirect === "/admin/events") {
+        router.push("/super");
+      } else if (data.user?.role === "RECEPTIONIST" && safeRedirect === "/admin/events") {
         router.push("/admin/events");
       } else {
         router.push(safeRedirect);

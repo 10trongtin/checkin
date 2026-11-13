@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
+import { assertHostAllowsEvent } from "@/lib/saas/host";
 
 export async function GET(
   request: NextRequest,
@@ -38,6 +39,7 @@ export async function GET(
         checkedInAt: schema.registrations.checkedInAt,
         invitationImageUrl: schema.registrations.invitationImageUrl,
         plannedGuestCount: schema.registrations.plannedGuestCount,
+        tenantId: schema.registrations.tenantId,
         eventId: schema.registrations.eventId,
         agencyId: schema.registrations.agencyId,
         attendeeTypeId: schema.registrations.attendeeTypeId,
@@ -64,6 +66,28 @@ export async function GET(
         .where(eq(schema.events.id, reg.eventId))
         .limit(1)
     )[0];
+
+    if (!event) {
+      return NextResponse.json(
+        { error: { code: "TICKET_NOT_FOUND", message: "Vé không tồn tại" } },
+        { status: 404 }
+      );
+    }
+
+    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+    const hostCheck = await assertHostAllowsEvent(host, event.id, event.slug, reg.tenantId);
+    if (!hostCheck.allowed) {
+      return NextResponse.json(
+        { error: { code: "TICKET_NOT_FOUND", message: "Vé không tồn tại" } },
+        { status: 404 }
+      );
+    }
+    if (hostCheck.suspended) {
+      return NextResponse.json(
+        { error: { code: "TENANT_SUSPENDED", message: "Tạm dừng" } },
+        { status: 403 }
+      );
+    }
 
     // Fetch agency
     const agency = (

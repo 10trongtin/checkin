@@ -230,6 +230,8 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
   const invitationTemplateKey = rawInvitationConfig.templateKey || "TEMPLATE_A";
 
   return {
+    tenantId: event.tenantId,
+    tenantStatus: (tenant?.status as "ACTIVE" | "SUSPENDED") || "ACTIVE",
     event: {
       id: event.id,
       name: event.name,
@@ -278,6 +280,16 @@ export async function checkInvitePhone(slug: string, rawPhone: string) {
   }
 
   const event = eventList[0];
+
+  const [tenantRow] = await db
+    .select({ status: schema.tenants.status })
+    .from(schema.tenants)
+    .where(eq(schema.tenants.id, event.tenantId))
+    .limit(1);
+
+  if (!tenantRow || tenantRow.status === "SUSPENDED") {
+    return { invited: false, suspended: true, message: "Tạm dừng" };
+  }
 
   const inviteEntries = await db
     .select()
@@ -340,6 +352,21 @@ export async function registerAttendee(
 
   const initialEvent = initialEventQuery[0];
   const tenantId = initialEvent.tenantId;
+
+  const [tenantStatusRow] = await db
+    .select({ status: schema.tenants.status })
+    .from(schema.tenants)
+    .where(eq(schema.tenants.id, tenantId))
+    .limit(1);
+
+  if (!tenantStatusRow || tenantStatusRow.status === "SUSPENDED") {
+    return {
+      success: false,
+      statusCode: 403,
+      code: "TENANT_SUSPENDED",
+      message: "Tạm dừng",
+    };
+  }
 
   // Resolve plan capacity BEFORE opening transaction/withTenantContext to prevent pg.Pool self-deadlock under concurrency
   const effectiveCap = await getEffectiveEventCapacity(tenantId, initialEvent.capacity);

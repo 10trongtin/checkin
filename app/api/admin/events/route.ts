@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminContext, requireRole } from "@/lib/auth/context";
 import { listAdminEvents, createAdminEvent } from "@/lib/admin/events";
+import { getTenantPlanUsageSummary } from "@/lib/saas/limits";
 
 /**
  * API #9: GET /api/admin/events & POST /api/admin/events (§9.3, §10.3)
@@ -14,8 +15,11 @@ export async function GET(request: NextRequest) {
     const search = searchParams.get("search") || undefined;
     const status = searchParams.get("status") || undefined;
 
-    const events = await listAdminEvents(ctx.tenantId, { search, status });
-    return NextResponse.json({ events, total: events.length });
+    const [events, planUsage] = await Promise.all([
+      listAdminEvents(ctx.tenantId, { search, status }),
+      getTenantPlanUsageSummary(ctx.tenantId),
+    ]);
+    return NextResponse.json({ events, total: events.length, planUsage });
   } catch (error: any) {
     return NextResponse.json(
       {

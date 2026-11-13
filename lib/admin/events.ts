@@ -4,6 +4,8 @@ import { eq, and, sql, desc, or, ilike } from "drizzle-orm";
 import { EVENT_PRESETS, DEFAULT_ATTENDEE_TYPES } from "@/lib/presets";
 import { resolveBranding } from "@/lib/registration/service";
 import { checkOpenEventsLimit } from "@/lib/saas/limits";
+import { invalidateHostCache } from "@/lib/saas/host";
+import { getEffectiveEventUrls } from "@/lib/saas/config";
 import { logAudit } from "@/lib/audit/log";
 import * as XLSX from "xlsx";
 
@@ -128,6 +130,7 @@ export async function listAdminEvents(
 
     results.push({
       ...ev,
+      effectiveUrls: getEffectiveEventUrls(ev.slug),
       stats: {
         total: Number(stats.total) || 0,
         registered: Number(stats.registered) || 0,
@@ -415,6 +418,8 @@ export async function createAdminEvent(
     },
   });
 
+  invalidateHostCache(createdEvent.slug);
+
   return createdEvent;
 }
 
@@ -593,6 +598,8 @@ export async function cloneAdminEvent(
       clonedName: cloned.name,
     },
   });
+
+  invalidateHostCache(cloned.slug);
 
   return cloned;
 }
@@ -786,6 +793,11 @@ export async function updateAdminEvent(
       previousStatus: existing.status,
     },
   });
+
+  invalidateHostCache(existing.slug);
+  if (updatedEvent?.slug && updatedEvent.slug !== existing.slug) {
+    invalidateHostCache(updatedEvent.slug);
+  }
 
   return updatedEvent;
 }

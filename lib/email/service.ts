@@ -25,6 +25,7 @@ import { sendViaSendGrid } from "./providers/sendgrid";
 import { sendViaSes } from "./providers/ses";
 import { sendViaBrevo } from "./providers/brevo";
 import { renderInvitationCard } from "@/lib/ticket/render";
+import { getEffectiveEventBaseUrl } from "@/lib/saas/config";
 
 /**
  * Resolves active email settings following priority:
@@ -341,7 +342,7 @@ export async function sendRegistrationEmail(params: {
   const emailSettings = await resolveEmailSettings(reg.tenantId);
 
   // Template variables
-  const appBaseUrl = process.env.APP_BASE_URL || "https://checkin.picity.vn";
+  const appBaseUrl = getEffectiveEventBaseUrl(event.slug);
   const ticketUrl = `${appBaseUrl}/t/${reg.ticketCode || ""}`;
   const startDate = new Date(event.startsAt);
   const eventDateTime = startDate.toLocaleString("vi-VN", {

@@ -21,29 +21,27 @@ export async function POST(
       );
     }
 
-    if (ctx.role === "EVENT_MANAGER") {
-      const [reg] = await db
-        .select({ eventId: schema.registrations.eventId })
-        .from(schema.registrations)
-        .where(
-          and(
-            eq(schema.registrations.id, id),
-            eq(schema.registrations.tenantId, ctx.tenantId)
-          )
+    const [reg] = await db
+      .select({ eventId: schema.registrations.eventId })
+      .from(schema.registrations)
+      .where(
+        and(
+          eq(schema.registrations.id, id),
+          eq(schema.registrations.tenantId, ctx.tenantId)
         )
-        .limit(1);
+      )
+      .limit(1);
 
-      if (!reg) {
-        return NextResponse.json(
-          { error: { code: "REGISTRATION_NOT_FOUND", message: "Không tìm thấy đăng ký" } },
-          { status: 404 }
-        );
-      }
-
-      await requireEventAccess(ctx, reg.eventId, ["EVENT_MANAGER"]);
+    if (!reg) {
+      return NextResponse.json(
+        { error: { code: "REGISTRATION_NOT_FOUND", message: "Không tìm thấy đăng ký" } },
+        { status: 404 }
+      );
     }
 
-    const result = await approveRegistration(id);
+    await requireEventAccess(ctx, reg.eventId, ["ADMIN", "EVENT_MANAGER"]);
+
+    const result = await approveRegistration(id, ctx.userId, ctx.tenantId);
 
     if (!result.success) {
       return NextResponse.json(
@@ -63,11 +61,11 @@ export async function POST(
     return NextResponse.json(
       {
         error: {
-          code: "INTERNAL_SERVER_ERROR",
+          code: error.code || "INTERNAL_SERVER_ERROR",
           message: error.message || "Lỗi xử lý duyệt đăng ký",
         },
       },
-      { status: 500 }
+      { status: error.statusCode || 500 }
     );
   }
 }

@@ -21,14 +21,22 @@ export interface ApprovalResult {
 
 export async function approveRegistration(
   registrationId: string,
-  approvedByUserId?: string | null
+  approvedByUserId?: string | null,
+  tenantId?: string
 ): Promise<ApprovalResult> {
   return await db.transaction(async (tx) => {
     // 1. Fetch registration
     const regList = await tx
       .select()
       .from(schema.registrations)
-      .where(eq(schema.registrations.id, registrationId))
+      .where(
+        tenantId
+          ? and(
+              eq(schema.registrations.id, registrationId),
+              eq(schema.registrations.tenantId, tenantId)
+            )
+          : eq(schema.registrations.id, registrationId)
+      )
       .limit(1);
 
     if (regList.length === 0) {
@@ -230,13 +238,21 @@ export async function approveRegistration(
 export async function rejectRegistration(
   registrationId: string,
   rejectedByUserId?: string | null,
-  reason?: string
+  reason?: string,
+  tenantId?: string
 ): Promise<{ success: boolean; statusCode: number; code?: string; message?: string }> {
   return await db.transaction(async (tx) => {
     const regList = await tx
       .select()
       .from(schema.registrations)
-      .where(eq(schema.registrations.id, registrationId))
+      .where(
+        tenantId
+          ? and(
+              eq(schema.registrations.id, registrationId),
+              eq(schema.registrations.tenantId, tenantId)
+            )
+          : eq(schema.registrations.id, registrationId)
+      )
       .limit(1);
 
     if (regList.length === 0) {

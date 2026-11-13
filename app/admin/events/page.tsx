@@ -14,6 +14,10 @@ interface EventItem {
   status: "DRAFT" | "OPEN" | "CLOSED" | "ARCHIVED";
   presetKey: string | null;
   registrationMode: string;
+  effectiveUrls?: {
+    landingUrl: string;
+    usesSubdomain: boolean;
+  };
   stats: {
     total: number;
     registered: number;
@@ -22,9 +26,23 @@ interface EventItem {
   };
 }
 
+interface PlanUsageSummary {
+  plan: string;
+  limits: {
+    maxOpenEvents: number | null;
+    maxRegistrationsPerEvent: number | null;
+    maxUsers: number | null;
+  };
+  usage: {
+    openEvents: number;
+    activeUsers: number;
+  };
+}
+
 export default function AdminEventsPage() {
   const router = useRouter();
   const [events, setEvents] = useState<EventItem[]>([]);
+  const [planUsage, setPlanUsage] = useState<PlanUsageSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
@@ -52,6 +70,9 @@ export default function AdminEventsPage() {
         throw new Error(data.error?.message || "Không thể tải danh sách sự kiện");
       }
       setEvents(data.events || []);
+      if (data.planUsage) {
+        setPlanUsage(data.planUsage);
+      }
     } catch (err: any) {
       setError(err.message || "Lỗi nạp dữ liệu");
     } finally {
@@ -163,6 +184,21 @@ export default function AdminEventsPage() {
           <p className="text-sm text-slate-500 mt-1">
             Quản lý các chương trình mở bán, tham quan và check-in khách mời
           </p>
+          {planUsage && (
+            <div className="mt-2 inline-flex flex-wrap items-center gap-2 text-[11px] bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-slate-600">
+              <span className="font-bold text-slate-800">Gói {planUsage.plan}</span>
+              <span>•</span>
+              <span>
+                Sự kiện mở: <strong>{planUsage.usage.openEvents}</strong>/
+                {planUsage.limits.maxOpenEvents ?? "∞"}
+              </span>
+              <span>•</span>
+              <span>
+                Tài khoản: <strong>{planUsage.usage.activeUsers}</strong>/
+                {planUsage.limits.maxUsers ?? "∞"}
+              </span>
+            </div>
+          )}
         </div>
         <Link
           href="/admin/events/new"
@@ -268,9 +304,17 @@ export default function AdminEventsPage() {
                     >
                       {ev.name}
                     </Link>
-                    <div className="flex items-center text-xs text-slate-500 mt-1 space-x-4">
+                    <div className="flex items-center text-xs text-slate-500 mt-1 space-x-4 flex-wrap gap-y-1">
                       <span>⏰ {formattedDate}</span>
                       <span>📍 {ev.location}</span>
+                      <a
+                        href={ev.effectiveUrls?.usesSubdomain ? ev.effectiveUrls.landingUrl : `/e/${ev.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-[11px] text-blue-700 hover:underline truncate max-w-xs"
+                      >
+                        {ev.effectiveUrls?.usesSubdomain ? ev.effectiveUrls.landingUrl : `/e/${ev.slug}`}
+                      </a>
                     </div>
                   </div>
 

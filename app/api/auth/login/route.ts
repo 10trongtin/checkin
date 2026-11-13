@@ -117,6 +117,39 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // 3b. Check tenant status when user belongs to a tenant (§17.8)
+    if (appUser.role !== "SUPER_ADMIN") {
+      if (!appUser.tenantId) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "FORBIDDEN",
+              message: "Tài khoản chưa được gắn tổ chức hợp lệ.",
+            },
+          },
+          { status: 403 }
+        );
+      }
+
+      const [tenant] = await db
+        .select({ status: schema.tenants.status })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, appUser.tenantId))
+        .limit(1);
+
+      if (!tenant || tenant.status === "SUSPENDED") {
+        return NextResponse.json(
+          {
+            error: {
+              code: "TENANT_SUSPENDED",
+              message: "Tổ chức của bạn hiện đang tạm dừng hoạt động.",
+            },
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     // 4. Link authUserId if needed & update lastLoginAt
     await db
       .update(schema.users)
@@ -130,7 +163,7 @@ export async function POST(request: NextRequest) {
     resetFailedLogins(email);
 
     await logAudit({
-      tenantId: appUser.tenantId || "",
+      tenantId: appUser.tenantId || null,
       actorUserId: appUser.id,
       action: "user.login",
       entityType: "user",

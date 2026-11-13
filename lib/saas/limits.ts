@@ -183,3 +183,35 @@ export async function getEffectiveEventCapacity(
   }
   return Math.min(eventCapacity, limits.maxRegistrationsPerEvent);
 }
+
+/**
+ * Summarizes tenant plan limits & current usage for Admin UI (§17.9).
+ */
+export async function getTenantPlanUsageSummary(tenantId: string) {
+  const { plan, limits } = await getTenantPlanLimits(tenantId);
+
+  const [eventRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(schema.events)
+    .where(and(eq(schema.events.tenantId, tenantId), eq(schema.events.status, "OPEN")));
+
+  const [userRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(schema.users)
+    .where(and(eq(schema.users.tenantId, tenantId), eq(schema.users.isActive, true)));
+
+  return {
+    plan,
+    limits: {
+      maxOpenEvents: Number.isFinite(limits.maxOpenEvents) ? limits.maxOpenEvents : null,
+      maxRegistrationsPerEvent: Number.isFinite(limits.maxRegistrationsPerEvent)
+        ? limits.maxRegistrationsPerEvent
+        : null,
+      maxUsers: Number.isFinite(limits.maxUsers) ? limits.maxUsers : null,
+    },
+    usage: {
+      openEvents: eventRow?.count ?? 0,
+      activeUsers: userRow?.count ?? 0,
+    },
+  };
+}

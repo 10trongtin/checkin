@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { checkInvitePhone } from "@/lib/registration/service";
+import { checkInvitePhone, getPublicEventData } from "@/lib/registration/service";
+import { assertHostAllowsEvent } from "@/lib/saas/host";
 
 export async function GET(
   request: NextRequest,
@@ -20,6 +21,28 @@ export async function GET(
       return NextResponse.json(
         { error: { code: "PHONE_REQUIRED", message: "Vui lòng cung cấp số điện thoại" } },
         { status: 400 }
+      );
+    }
+
+    const ev = await getPublicEventData(slug);
+    if (!ev) {
+      return NextResponse.json(
+        { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+        { status: 404 }
+      );
+    }
+    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+    const hostCheck = await assertHostAllowsEvent(host, ev.event.id, ev.event.slug, ev.tenantId || "");
+    if (!hostCheck.allowed) {
+      return NextResponse.json(
+        { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+        { status: 404 }
+      );
+    }
+    if (hostCheck.suspended || ev.tenantStatus === "SUSPENDED") {
+      return NextResponse.json(
+        { error: { code: "TENANT_SUSPENDED", message: "Tạm dừng" } },
+        { status: 403 }
       );
     }
 

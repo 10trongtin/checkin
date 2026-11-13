@@ -25,7 +25,12 @@ export async function POST(request: NextRequest) {
 
     // Step 1: Lookup before confirm
     if (!confirm) {
-      const lookupResult = await manualLookup({ eventId, ticketCode, phone });
+      const lookupResult = await manualLookup({
+        eventId,
+        tenantId: ctx.tenantId,
+        ticketCode,
+        phone,
+      });
       if (!lookupResult.found) {
         return NextResponse.json(
           { error: { code: "ATTENDEE_NOT_FOUND", message: lookupResult.message || "Không tìm thấy thông tin đăng ký" } },
@@ -38,7 +43,11 @@ export async function POST(request: NextRequest) {
     // Step 2: Confirm check-in
     let targetTicketCode = ticketCode;
     if (!targetTicketCode && phone) {
-      const lookupResult = await manualLookup({ eventId, phone });
+      const lookupResult = await manualLookup({
+        eventId,
+        tenantId: ctx.tenantId,
+        phone,
+      });
       if (!lookupResult.found || !lookupResult.registration) {
         return NextResponse.json(
           { error: { code: "ATTENDEE_NOT_FOUND", message: "Không tìm thấy thông tin đăng ký theo số điện thoại" } },
@@ -51,6 +60,7 @@ export async function POST(request: NextRequest) {
     const result = await verifyAndCheckIn({
       ticketCode: targetTicketCode,
       eventId,
+      tenantId: ctx.tenantId,
       actualGuestCount: typeof actualGuestCount === "number" ? actualGuestCount : undefined,
       checkedInBy: ctx.userId,
       checkinMethod: "MANUAL",

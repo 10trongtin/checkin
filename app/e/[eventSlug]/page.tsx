@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { getPublicEventData } from "@/lib/registration/service";
+import { assertHostAllowsEvent } from "@/lib/saas/host";
+import { SuspendedView } from "@/components/suspended-view";
 import { RegistrationForm } from "@/components/registration-form";
 
 interface PageProps {
@@ -16,6 +18,27 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     return {
       title: "Không tìm thấy sự kiện | Picity",
       description: "Trang sự kiện không tồn tại hoặc đã bị gỡ.",
+    };
+  }
+
+  const reqHeaders = await headers();
+  const host = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
+  const hostCheck = await assertHostAllowsEvent(
+    host,
+    data.event.id,
+    data.event.slug,
+    data.tenantId || ""
+  );
+  if (!hostCheck.allowed) {
+    return {
+      title: "Không tìm thấy sự kiện | Picity",
+      description: "Trang sự kiện không tồn tại hoặc đã bị gỡ.",
+    };
+  }
+  if (hostCheck.suspended || data.tenantStatus === "SUSPENDED") {
+    return {
+      title: "Tạm dừng | Picity Check-in",
+      description: "Trang sự kiện hiện đang tạm dừng.",
     };
   }
 
@@ -50,6 +73,21 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
 
   if (!eventData) {
     notFound();
+  }
+
+  const reqHeaders = await headers();
+  const host = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
+  const hostCheck = await assertHostAllowsEvent(
+    host,
+    eventData.event.id,
+    eventData.event.slug,
+    eventData.tenantId || ""
+  );
+  if (!hostCheck.allowed) {
+    notFound();
+  }
+  if (hostCheck.suspended || eventData.tenantStatus === "SUSPENDED") {
+    return <SuspendedView />;
   }
 
   const { event, branding, landingConfig } = eventData;

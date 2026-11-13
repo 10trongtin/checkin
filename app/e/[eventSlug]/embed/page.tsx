@@ -1,7 +1,10 @@
 import React from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import { getPublicEventData } from "@/lib/registration/service";
+import { assertHostAllowsEvent } from "@/lib/saas/host";
+import { SuspendedView } from "@/components/suspended-view";
 import { RegistrationForm } from "@/components/registration-form";
 
 interface PageProps {
@@ -29,6 +32,21 @@ export default async function EmbedFormPage({ params }: PageProps) {
 
   if (!eventData) {
     notFound();
+  }
+
+  const reqHeaders = await headers();
+  const host = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
+  const hostCheck = await assertHostAllowsEvent(
+    host,
+    eventData.event.id,
+    eventData.event.slug,
+    eventData.tenantId || ""
+  );
+  if (!hostCheck.allowed) {
+    notFound();
+  }
+  if (hostCheck.suspended || eventData.tenantStatus === "SUSPENDED") {
+    return <SuspendedView />;
   }
 
   // Check if embed is allowed (§26.1, §26.3)

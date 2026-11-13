@@ -1,9 +1,12 @@
 import React from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
+import { assertHostAllowsEvent } from "@/lib/saas/host";
+import { SuspendedView } from "@/components/suspended-view";
 import { TicketClientView } from "./ticket-client-view";
 
 interface PageProps {
@@ -44,6 +47,25 @@ export default async function TicketPage({ params }: PageProps) {
       .where(eq(schema.events.id, reg.eventId))
       .limit(1)
   )[0];
+
+  if (!event) {
+    notFound();
+  }
+
+  const reqHeaders = await headers();
+  const host = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
+  const hostCheck = await assertHostAllowsEvent(
+    host,
+    event.id,
+    event.slug,
+    reg.tenantId
+  );
+  if (!hostCheck.allowed) {
+    notFound();
+  }
+  if (hostCheck.suspended) {
+    return <SuspendedView />;
+  }
 
   const agency = (
     await db

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPublicEventData } from "@/lib/registration/service";
+import { assertHostAllowsEvent } from "@/lib/saas/host";
 
 export async function GET(
   request: NextRequest,
@@ -19,6 +20,26 @@ export async function GET(
       return NextResponse.json(
         { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
         { status: 404 }
+      );
+    }
+
+    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+    const hostCheck = await assertHostAllowsEvent(
+      host,
+      data.event.id,
+      data.event.slug,
+      data.tenantId || ""
+    );
+    if (!hostCheck.allowed) {
+      return NextResponse.json(
+        { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+        { status: 404 }
+      );
+    }
+    if (hostCheck.suspended || data.tenantStatus === "SUSPENDED") {
+      return NextResponse.json(
+        { error: { code: "TENANT_SUSPENDED", message: "Tạm dừng" } },
+        { status: 403 }
       );
     }
 

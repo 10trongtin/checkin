@@ -17,6 +17,7 @@ export interface VerifyCheckinInput {
   payload?: string;
   ticketCode?: string;
   eventId?: string;
+  tenantId?: string;
   actualGuestCount?: number;
   checkedInBy?: string;
   checkinMethod?: "QR" | "MANUAL" | "ADMIN";
@@ -41,6 +42,7 @@ export interface VerifyCheckinResult {
 
 export interface ManualLookupInput {
   eventId: string;
+  tenantId?: string;
   ticketCode?: string;
   phone?: string;
 }

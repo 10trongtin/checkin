@@ -61,6 +61,8 @@ export interface PublicConsentPurpose {
 }
 
 export interface PublicEventData {
+  tenantId?: string;
+  tenantStatus?: "ACTIVE" | "SUSPENDED";
   event: {
     id: string;
     name: string;

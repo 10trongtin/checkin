@@ -5,6 +5,7 @@ import { verifyTicketSignature, signTicket } from "@/lib/ticket/crypto";
 import { generateTicketCode } from "@/lib/ticket/code";
 import { broadcastLcdWelcome, LcdWelcomeMessage } from "@/lib/lcd/events";
 import { dispatchDataPush } from "@/lib/integrations/push";
+import { getEffectiveEventBaseUrl } from "@/lib/saas/config";
 import {
   CheckinResultCode,
   AttendeeTypeSummary,
@@ -97,7 +98,7 @@ async function hasLcdDisplayConsent(registrationId: string): Promise<boolean> {
  * Performs atomic check-in: exactly one winner when 2 receptionists scan concurrently.
  */
 export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<VerifyCheckinResult> {
-  const { payload, eventId, actualGuestCount, checkedInBy, checkinMethod = "QR" } = input;
+  const { payload, eventId, tenantId, actualGuestCount, checkedInBy, checkinMethod = "QR" } = input;
 
   let ticketCode = input.ticketCode?.trim().toUpperCase();
   let signature: string | undefined;
@@ -127,7 +128,14 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     .innerJoin(schema.events, eq(schema.registrations.eventId, schema.events.id))
     .leftJoin(schema.agencies, eq(schema.registrations.agencyId, schema.agencies.id))
     .leftJoin(schema.attendeeTypes, eq(schema.registrations.attendeeTypeId, schema.attendeeTypes.id))
-    .where(eq(schema.registrations.ticketCode, ticketCode))
+    .where(
+      tenantId
+        ? and(
+            eq(schema.registrations.ticketCode, ticketCode),
+            eq(schema.registrations.tenantId, tenantId)
+          )
+        : eq(schema.registrations.ticketCode, ticketCode)
+    )
     .limit(1);
 
   if (regList.length === 0) {
@@ -311,7 +319,7 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
  * Step 1 of Manual Lookup: Search attendee by ticketCode or phone (§10.1, API #7).
  */
 export async function manualLookup(input: ManualLookupInput): Promise<ManualLookupResult> {
-  const { eventId, ticketCode, phone } = input;
+  const { eventId, tenantId, ticketCode, phone } = input;
   if (!eventId) {
     return { found: false, message: "Mã sự kiện là bắt buộc" };
   }
@@ -319,7 +327,9 @@ export async function manualLookup(input: ManualLookupInput): Promise<ManualLook
     return { found: false, message: "Vui lòng nhập mã vé hoặc số điện thoại" };
   }
 
-  let condition = and(eq(schema.registrations.eventId, eventId));
+  let condition = tenantId
+    ? and(eq(schema.registrations.eventId, eventId), eq(schema.registrations.tenantId, tenantId))
+    : and(eq(schema.registrations.eventId, eventId));
 
   if (ticketCode) {
     condition = and(condition, eq(schema.registrations.ticketCode, ticketCode.trim().toUpperCase()));
@@ -509,7 +519,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     });
   }
 
-  const appBaseUrl = process.env.APP_BASE_URL || "https://checkin.picity.vn";
+  const appBaseUrl = getEffectiveEventBaseUrl(event.slug);
   const ticketUrl = `${appBaseUrl}/t/${ticketCode}`;
 
   let checkinResult: VerifyCheckinResult | undefined;
@@ -589,12 +599,17 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
  */
 export async function getOfflineFallbackList(
   eventId: string,
-  groupBy: "agency" | "slot" | "type" = "agency"
+  groupBy: "agency" | "slot" | "type" = "agency",
+  tenantId?: string
 ): Promise<FallbackListResult | null> {
   const eventList = await db
     .select()
     .from(schema.events)
-    .where(eq(schema.events.id, eventId))
+    .where(
+      tenantId
+        ? and(eq(schema.events.id, eventId), eq(schema.events.tenantId, tenantId))
+        : eq(schema.events.id, eventId)
+    )
     .limit(1);
 
   if (eventList.length === 0) return null;

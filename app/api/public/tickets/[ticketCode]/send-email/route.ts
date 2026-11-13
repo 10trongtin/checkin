@@ -3,6 +3,7 @@ import { eq, and, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { sendRegistrationEmail } from "@/lib/email/service";
+import { assertHostAllowsEvent } from "@/lib/saas/host";
 
 export async function POST(
   request: NextRequest,
@@ -31,6 +32,34 @@ export async function POST(
     }
 
     const reg = regList[0];
+
+    const [eventRow] = await db
+      .select({ id: schema.events.id, slug: schema.events.slug })
+      .from(schema.events)
+      .where(eq(schema.events.id, reg.eventId))
+      .limit(1);
+
+    if (!eventRow) {
+      return NextResponse.json(
+        { error: { code: "TICKET_NOT_FOUND", message: "Vé không tồn tại" } },
+        { status: 404 }
+      );
+    }
+
+    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+    const hostCheck = await assertHostAllowsEvent(host, eventRow.id, eventRow.slug, reg.tenantId);
+    if (!hostCheck.allowed) {
+      return NextResponse.json(
+        { error: { code: "TICKET_NOT_FOUND", message: "Vé không tồn tại" } },
+        { status: 404 }
+      );
+    }
+    if (hostCheck.suspended) {
+      return NextResponse.json(
+        { error: { code: "TENANT_SUSPENDED", message: "Tạm dừng" } },
+        { status: 403 }
+      );
+    }
 
     // Rate limit check: max 5 resends / day per registration (§8.4, §15)
     const recentLogsQuery = await db

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { listPendingApprovals } from "@/lib/registration/approval";
 
 export async function GET(
@@ -6,6 +7,9 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const ctx = await getAdminContext(request);
+    requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
+
     const { id } = await context.params;
     if (!id) {
       return NextResponse.json(
@@ -14,17 +18,19 @@ export async function GET(
       );
     }
 
-    const items = await listPendingApprovals(id);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
+
+    const items = await listPendingApprovals(id, ctx.tenantId);
     return NextResponse.json({ items, total: items.length });
   } catch (error: any) {
     return NextResponse.json(
       {
         error: {
-          code: "INTERNAL_SERVER_ERROR",
+          code: error.code || "INTERNAL_SERVER_ERROR",
           message: error.message || "Lỗi khi lấy danh sách chờ duyệt",
         },
       },
-      { status: 500 }
+      { status: error.statusCode || 500 }
     );
   }
 }

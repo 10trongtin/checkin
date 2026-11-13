@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminContext, requireRole } from "@/lib/auth/context";
+import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
+import { getEffectiveEventUrls } from "@/lib/saas/config";
 
 /**
  * Normalizes an origin string according to §26.1:
@@ -48,6 +49,7 @@ export async function GET(
     const { id } = await context.params;
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
 
     const eventList = await db
       .select()
@@ -67,17 +69,19 @@ export async function GET(
 
     const host = request.headers.get("host") || "localhost:3000";
     const protocol = host.startsWith("localhost") ? "http" : "https";
-    const baseUrl = `${protocol}://${host}`;
+    const requestOrigin = `${protocol}://${host}`;
+    const effective = getEffectiveEventUrls(event.slug, requestOrigin);
 
-    const embedUrl = `${baseUrl}/e/${event.slug}/embed`;
+    const embedUrl = effective.embedUrl;
     const iframeSnippet = `<iframe src="${embedUrl}" title="Form đăng ký ${event.name}" style="width:100%;border:0;display:block" loading="lazy"></iframe>`;
-    const scriptSnippet = `<script async src="${baseUrl}/embed.js" data-event="${event.slug}"></script>`;
+    const scriptSnippet = `<script async src="${effective.scriptSrc}" data-event="${event.slug}"></script>`;
 
     return NextResponse.json({
       embedConfig,
       embedUrl,
       iframeSnippet,
       scriptSnippet,
+      usesSubdomain: effective.usesSubdomain,
     });
   } catch (error: any) {
     return NextResponse.json(

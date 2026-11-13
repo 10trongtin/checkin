@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
@@ -6,8 +7,14 @@ import {
   ACCESS_TOKEN_COOKIE,
   verifySupabaseAccessToken,
 } from "@/lib/auth/supabase";
+import { isSaasEnabled } from "@/lib/saas/config";
 
-export type UserRole = "SUPER_ADMIN" | "ADMIN" | "EVENT_MANAGER" | "RECEPTIONIST" | "VIEWER";
+export type UserRole =
+  | "SUPER_ADMIN"
+  | "ADMIN"
+  | "EVENT_MANAGER"
+  | "RECEPTIONIST"
+  | "VIEWER";
 
 export interface AdminContext {
   userId: string;
@@ -17,27 +24,40 @@ export interface AdminContext {
   email: string;
 }
 
-function createAuthError(message: string, statusCode: number, code: string): Error {
+export interface SuperAdminContext {
+  userId: string;
+  tenantId: null;
+  role: "SUPER_ADMIN";
+  name: string;
+  email: string;
+}
+
+export interface SessionUser {
+  userId: string;
+  tenantId: string | null;
+  role: UserRole;
+  name: string;
+  email: string;
+}
+
+function createAuthError(
+  message: string,
+  statusCode: number,
+  code: string
+): Error {
   const error: any = new Error(message);
   error.statusCode = statusCode;
   error.code = code;
   return error;
 }
 
-/**
- * Extracts and verifies the authenticated user and tenant context from request (§11, §12.6, §17.3).
- *
- * Security rules:
- * - In production and development: strictly requires a valid Supabase Auth session
- *   (from HttpOnly cookie `picity_sb_access_token` or `Authorization: Bearer <jwt>`).
- * - Never trusts client-supplied `x-user-id` / `x-tenant-id` headers outside automated Vitest runs (`NODE_ENV === "test"`).
- * - Never falls back to a default ADMIN user.
- */
-export async function getAdminContext(request: NextRequest): Promise<AdminContext> {
+async function resolveSessionFromTokenAndHeaders(
+  token: string | undefined,
+  testHeaders?: { userId?: string | null; tenantId?: string | null }
+): Promise<SessionUser> {
   // 1. Automated test harness support ONLY when NODE_ENV === "test"
-  if (process.env.NODE_ENV === "test") {
-    const headerUserId = request.headers.get("x-user-id");
-    const headerTenantId = request.headers.get("x-tenant-id");
+  if (process.env.NODE_ENV === "test" && testHeaders) {
+    const { userId: headerUserId, tenantId: headerTenantId } = testHeaders;
 
     if (headerUserId) {
       const userList = await db
@@ -49,11 +69,35 @@ export async function getAdminContext(request: NextRequest): Promise<AdminContex
       if (userList.length > 0) {
         const u = userList[0];
         if (!u.isActive) {
-          throw createAuthError("Tài khoản đã bị tạm khoá", 403, "ACCOUNT_DISABLED");
+          throw createAuthError(
+            "Tài khoản đã bị tạm khoá",
+            403,
+            "ACCOUNT_DISABLED"
+          );
         }
+
+        const effectiveTenantId =
+          u.role === "SUPER_ADMIN" ? null : headerTenantId || u.tenantId || null;
+
+        if (u.role !== "SUPER_ADMIN" && effectiveTenantId) {
+          const [tenant] = await db
+            .select({ status: schema.tenants.status })
+            .from(schema.tenants)
+            .where(eq(schema.tenants.id, effectiveTenantId))
+            .limit(1);
+
+          if (!tenant || tenant.status === "SUSPENDED") {
+            throw createAuthError(
+              "Tổ chức hiện đang tạm dừng hoạt động.",
+              403,
+              "TENANT_SUSPENDED"
+            );
+          }
+        }
+
         return {
           userId: u.id,
-          tenantId: headerTenantId || u.tenantId || "",
+          tenantId: effectiveTenantId,
           role: u.role as UserRole,
           name: u.name,
           email: u.email,
@@ -62,14 +106,36 @@ export async function getAdminContext(request: NextRequest): Promise<AdminContex
     }
 
     if (headerTenantId) {
+      const [tenant] = await db
+        .select({ status: schema.tenants.status })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, headerTenantId))
+        .limit(1);
+
+      if (!tenant || tenant.status === "SUSPENDED") {
+        throw createAuthError(
+          "Tổ chức hiện đang tạm dừng hoạt động.",
+          403,
+          "TENANT_SUSPENDED"
+        );
+      }
+
       const tenantUsers = await db
         .select()
         .from(schema.users)
         .where(eq(schema.users.tenantId, headerTenantId))
         .limit(10);
 
-      const adminUser = tenantUsers.find((u) => u.role === "ADMIN") || tenantUsers[0];
+      const adminUser =
+        tenantUsers.find((u) => u.role === "ADMIN") || tenantUsers[0];
       if (adminUser) {
+        if (!adminUser.isActive) {
+          throw createAuthError(
+            "Tài khoản đã bị tạm khoá",
+            403,
+            "ACCOUNT_DISABLED"
+          );
+        }
         return {
           userId: adminUser.id,
           tenantId: headerTenantId,
@@ -81,14 +147,7 @@ export async function getAdminContext(request: NextRequest): Promise<AdminContex
     }
   }
 
-  // 2. Real Supabase Auth session verification (cookie or Bearer token)
-  const cookieToken = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value;
-  const authHeader = request.headers.get("authorization");
-  const bearerToken = authHeader?.startsWith("Bearer ")
-    ? authHeader.slice(7).trim()
-    : undefined;
-
-  const token = cookieToken || bearerToken;
+  // 2. Real Supabase Auth session verification
   if (!token) {
     throw createAuthError(
       "Vui lòng đăng nhập để tiếp tục",
@@ -106,7 +165,7 @@ export async function getAdminContext(request: NextRequest): Promise<AdminContex
     );
   }
 
-  // 3. Match Supabase Auth user with `public.users` via `authUserId` (or email on first link)
+  // 3. Match Supabase Auth user with `public.users`
   let userRows = await db
     .select()
     .from(schema.users)
@@ -145,9 +204,34 @@ export async function getAdminContext(request: NextRequest): Promise<AdminContex
     );
   }
 
+  // 4. Reject sessions belonging to SUSPENDED tenants (§17.8)
+  if (u.role !== "SUPER_ADMIN") {
+    if (!u.tenantId) {
+      throw createAuthError(
+        "Tài khoản chưa được gắn với tổ chức hợp lệ",
+        403,
+        "FORBIDDEN"
+      );
+    }
+
+    const [tenant] = await db
+      .select({ status: schema.tenants.status })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, u.tenantId))
+      .limit(1);
+
+    if (!tenant || tenant.status === "SUSPENDED") {
+      throw createAuthError(
+        "Tổ chức của bạn hiện đang tạm dừng hoạt động.",
+        403,
+        "TENANT_SUSPENDED"
+      );
+    }
+  }
+
   return {
     userId: u.id,
-    tenantId: u.tenantId || "",
+    tenantId: u.role === "SUPER_ADMIN" ? null : u.tenantId,
     role: u.role as UserRole,
     name: u.name,
     email: u.email,
@@ -155,11 +239,115 @@ export async function getAdminContext(request: NextRequest): Promise<AdminContex
 }
 
 /**
- * Asserts user has one of the allowed roles, otherwise throws 403 error representation.
+ * Extracts and verifies any authenticated user (tenant user OR SUPER_ADMIN).
+ */
+export async function getSessionUser(
+  request: NextRequest
+): Promise<SessionUser> {
+  const cookieToken = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value;
+  const authHeader = request.headers.get("authorization");
+  const bearerToken = authHeader?.startsWith("Bearer ")
+    ? authHeader.slice(7).trim()
+    : undefined;
+
+  return resolveSessionFromTokenAndHeaders(cookieToken || bearerToken, {
+    userId: request.headers.get("x-user-id"),
+    tenantId: request.headers.get("x-tenant-id"),
+  });
+}
+
+/**
+ * Extracts and verifies authenticated tenant context (§11, §12.6, §17.3).
+ * Rejects SUPER_ADMIN (system-level role may not call tenant business APIs) and SUSPENDED tenants.
+ */
+export async function getAdminContext(
+  request: NextRequest
+): Promise<AdminContext> {
+  const session = await getSessionUser(request);
+
+  if (session.role === "SUPER_ADMIN" || !session.tenantId) {
+    throw createAuthError(
+      "Tài khoản Super Admin chỉ quản trị hệ thống, không được thao tác dữ liệu nghiệp vụ của tổ chức.",
+      403,
+      "SUPER_ADMIN_TENANT_FORBIDDEN"
+    );
+  }
+
+  return {
+    userId: session.userId,
+    tenantId: session.tenantId,
+    role: session.role,
+    name: session.name,
+    email: session.email,
+  };
+}
+
+/**
+ * Verifies SUPER_ADMIN access for `/api/super/*` (§10.6, §11, §17.1).
+ * ALWAYS throws 404 (never 403) when SAAS_ENABLED != "true" or caller is not an active SUPER_ADMIN.
+ */
+export async function getSuperAdminContext(
+  request: NextRequest
+): Promise<SuperAdminContext> {
+  if (!isSaasEnabled()) {
+    throw createAuthError("Không tìm thấy tài nguyên", 404, "NOT_FOUND");
+  }
+
+  try {
+    const session = await getSessionUser(request);
+    if (session.role !== "SUPER_ADMIN" || session.tenantId !== null) {
+      throw createAuthError("Không tìm thấy tài nguyên", 404, "NOT_FOUND");
+    }
+    return {
+      userId: session.userId,
+      tenantId: null,
+      role: "SUPER_ADMIN",
+      name: session.name,
+      email: session.email,
+    };
+  } catch {
+    throw createAuthError("Không tìm thấy tài nguyên", 404, "NOT_FOUND");
+  }
+}
+
+/**
+ * Server Component helper for `/super` pages (§10.6).
+ * Returns null so page/layout can trigger `notFound()` (404).
+ */
+export async function getSuperAdminPageContext(): Promise<SuperAdminContext | null> {
+  if (!isSaasEnabled()) {
+    return null;
+  }
+
+  try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(ACCESS_TOKEN_COOKIE)?.value;
+    if (!token) {
+      return null;
+    }
+
+    const session = await resolveSessionFromTokenAndHeaders(token);
+    if (session.role !== "SUPER_ADMIN" || session.tenantId !== null) {
+      return null;
+    }
+
+    return {
+      userId: session.userId,
+      tenantId: null,
+      role: "SUPER_ADMIN",
+      name: session.name,
+      email: session.email,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Asserts user has one of the allowed tenant roles (§11, §15).
  */
 export function requireRole(ctx: AdminContext, allowedRoles: UserRole[]): void {
-  if (ctx.role === "SUPER_ADMIN") return; // Super admin has global system permissions
-  if (!allowedRoles.includes(ctx.role)) {
+  if (ctx.role === "SUPER_ADMIN" || !allowedRoles.includes(ctx.role)) {
     throw createAuthError(
       "Tài khoản không có quyền thực hiện thao tác này",
       403,
@@ -169,16 +357,30 @@ export function requireRole(ctx: AdminContext, allowedRoles: UserRole[]): void {
 }
 
 /**
- * Checks whether user has permission to access/manage a specific event (§11).
- * Super Admin & Admin have tenant-wide access.
- * Event Manager (BTC), Receptionist, and Viewer must be explicitly assigned via `event_assignments`.
+ * Checks whether user has permission to access/manage a specific event in their tenant (§11, §12.6).
  */
 export async function canAccessEvent(
   ctx: AdminContext,
   eventId: string,
   allowedRoles?: UserRole[]
 ): Promise<boolean> {
-  if (ctx.role === "SUPER_ADMIN") return true;
+  if (ctx.role === "SUPER_ADMIN") return false;
+
+  const [eventRow] = await db
+    .select({ id: schema.events.id })
+    .from(schema.events)
+    .where(
+      and(
+        eq(schema.events.id, eventId),
+        eq(schema.events.tenantId, ctx.tenantId)
+      )
+    )
+    .limit(1);
+
+  if (!eventRow) {
+    return false;
+  }
+
   if (ctx.role === "ADMIN") return true;
 
   if (allowedRoles && !allowedRoles.includes(ctx.role)) {
@@ -186,7 +388,10 @@ export async function canAccessEvent(
   }
 
   const assignments = await db
-    .select({ id: schema.eventAssignments.id, role: schema.eventAssignments.assignmentRole })
+    .select({
+      id: schema.eventAssignments.id,
+      role: schema.eventAssignments.assignmentRole,
+    })
     .from(schema.eventAssignments)
     .where(
       and(
@@ -209,13 +414,32 @@ export async function canAccessEvent(
 }
 
 /**
- * Asserts event access permission, otherwise throws 403.
+ * Asserts event exists within caller's tenant (else 404 per §12.6) and caller has access (else 403).
  */
 export async function requireEventAccess(
   ctx: AdminContext,
   eventId: string,
   allowedRoles?: UserRole[]
 ): Promise<void> {
+  if (ctx.role === "SUPER_ADMIN") {
+    throw createAuthError("Không có quyền truy cập", 403, "FORBIDDEN");
+  }
+
+  const [eventRow] = await db
+    .select({ id: schema.events.id })
+    .from(schema.events)
+    .where(
+      and(
+        eq(schema.events.id, eventId),
+        eq(schema.events.tenantId, ctx.tenantId)
+      )
+    )
+    .limit(1);
+
+  if (!eventRow) {
+    throw createAuthError("Sự kiện không tồn tại", 404, "EVENT_NOT_FOUND");
+  }
+
   const allowed = await canAccessEvent(ctx, eventId, allowedRoles);
   if (!allowed) {
     throw createAuthError(
