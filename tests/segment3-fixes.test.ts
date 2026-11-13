@@ -356,5 +356,63 @@ describe("Segment 3 Fixes (#9 Embed 403/Max10/UI + #8 Perf & LCD Signed Avatar)"
       const state = await getLcdState(eventId, lcdToken);
       expect(state?.stats.checkedIn).toBe(1);
     });
+
+    it("enforces exact atomic capacity (no overbooking) under 15 concurrent registrations on capacity=5", async () => {
+      const capEv = await createAdminEvent(tenantId, adminUserId, {
+        name: `Cap Race Event ${Date.now()}`,
+        presetKey: "SU_KIEN_MO",
+        startsAt: new Date(Date.now() + 86400_000).toISOString(),
+        endsAt: new Date(Date.now() + 90000_000).toISOString(),
+        location: "Picity Race Hall",
+        capacity: 5,
+      });
+
+      await db
+        .update(schema.events)
+        .set({ status: "OPEN" })
+        .where(eq(schema.events.id, capEv.id));
+
+      const [capAg] = await db
+        .insert(schema.agencies)
+        .values({ tenantId, eventId: capEv.id, name: "Sàn Race", quota: null })
+        .returning();
+
+      const [capAt] = await db
+        .insert(schema.attendeeTypes)
+        .values({
+          tenantId,
+          eventId: capEv.id,
+          code: "RACE_GUEST",
+          name: "Khách Race",
+          colorHex: "#00D2D3",
+          publicSelectable: true,
+          quota: null,
+        })
+        .returning();
+
+      const results = await Promise.all(
+        Array.from({ length: 15 }, (_, idx) =>
+          registerAttendee(capEv.slug, {
+            fullName: `Khách Đua Chỗ ${idx + 1}`,
+            phone: `090888${String(idx + 1).padStart(4, "0")}`,
+            email: `race-${idx + 1}@example.com`,
+            agencyId: capAg.id,
+            attendeeTypeId: capAt.id,
+            consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+          })
+        )
+      );
+
+      const okCount = results.filter((r) => r.success).length;
+      const fullCount = results.filter((r) => !r.success && r.code === "EVENT_FULL").length;
+      expect(okCount).toBe(5);
+      expect(fullCount).toBe(10);
+
+      const savedRows = await db
+        .select({ id: schema.registrations.id })
+        .from(schema.registrations)
+        .where(eq(schema.registrations.eventId, capEv.id));
+      expect(savedRows).toHaveLength(5);
+    });
   });
 });

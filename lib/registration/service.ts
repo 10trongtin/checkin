@@ -576,27 +576,76 @@ export async function registerAttendee(
   }
 
   return await withTenantContext(tenantId, async (tx) => {
-    // 3. Single Lock + Validation + 4-Tier Capacity Scan + Candidate Code Check CTE
+    // 3A. Acquire row-level lock on event FIRST in its own statement so the subsequent
+    // stats/duplicate CTE receives a fresh READ COMMITTED snapshot AFTER prior writers commit.
+    const lockRes = await tx.execute(sql`
+      SELECT
+        e."id",
+        e."tenantId",
+        e."name",
+        e."status",
+        e."capacity",
+        e."registrationDeadline",
+        e."ticketPrefix",
+        e."registrationMode",
+        e."slotsEnabled",
+        e."companionsEnabled",
+        e."consentConfig"
+      FROM "events" e
+      WHERE e."id" = ${initialEvent.id}::uuid
+        AND e."tenantId" = ${tenantId}::uuid
+      FOR UPDATE
+    `);
+
+    const event =
+      (lockRes.rows[0] as
+        | {
+            id: string;
+            tenantId: string;
+            name: string;
+            status: string;
+            capacity: number | null;
+            registrationDeadline: string;
+            ticketPrefix: string;
+            registrationMode: "OPEN" | "APPROVAL" | "INVITE_ONLY";
+            slotsEnabled: boolean;
+            companionsEnabled: boolean;
+            consentConfig: unknown;
+          }
+        | undefined) ?? null;
+
+    if (!event) {
+      return {
+        success: false,
+        statusCode: 404,
+        code: "EVENT_NOT_FOUND",
+        message: "Sự kiện không tồn tại",
+      };
+    }
+
+    if (!options?.isWalkIn && !options?.isTest) {
+      if (event.status !== "OPEN") {
+        return {
+          success: false,
+          statusCode: 400,
+          code: "EVENT_NOT_OPEN",
+          message: "Sự kiện chưa mở hoặc đã đóng đăng ký",
+        };
+      }
+
+      if (Date.now() > new Date(event.registrationDeadline).getTime()) {
+        return {
+          success: false,
+          statusCode: 400,
+          code: "REGISTRATION_CLOSED",
+          message: "Đã qua thời hạn đăng ký sự kiện",
+        };
+      }
+    }
+
+    // 3B. Post-lock fresh-snapshot Validation + 4-Tier Capacity Scan + Candidate Code Check CTE
     const readRes = await tx.execute(sql`
-      WITH locked_event AS (
-        SELECT
-          e."id",
-          e."tenantId",
-          e."name",
-          e."status",
-          e."capacity",
-          e."registrationDeadline",
-          e."ticketPrefix",
-          e."registrationMode",
-          e."slotsEnabled",
-          e."companionsEnabled",
-          e."consentConfig"
-        FROM "events" e
-        WHERE e."id" = ${initialEvent.id}::uuid
-          AND e."tenantId" = ${tenantId}::uuid
-        FOR UPDATE
-      ),
-      agency_row AS (
+      WITH agency_row AS (
         SELECT a."id", a."quota"
         FROM "agencies" a
         WHERE a."id" = ${input.agencyId}::uuid
@@ -658,7 +707,6 @@ export async function registerAttendee(
           NOT EXISTS (SELECT 1 FROM "registrations" r WHERE r."ticketCode" = ${cand2}::text) AS c2_free
       )
       SELECT
-        (SELECT row_to_json(le) FROM locked_event le) AS "event",
         (SELECT row_to_json(ar) FROM agency_row ar) AS "agency",
         (SELECT row_to_json(tr) FROM type_row tr) AS "attendeeType",
         (SELECT row_to_json(sr) FROM slot_row sr) AS "timeSlot",
@@ -670,19 +718,6 @@ export async function registerAttendee(
 
     const row = readRes.rows[0] as
       | {
-          event: {
-            id: string;
-            tenantId: string;
-            name: string;
-            status: string;
-            capacity: number | null;
-            registrationDeadline: string;
-            ticketPrefix: string;
-            registrationMode: "OPEN" | "APPROVAL" | "INVITE_ONLY";
-            slotsEnabled: boolean;
-            companionsEnabled: boolean;
-            consentConfig: unknown;
-          } | null;
           agency: { id: string; quota: number | null } | null;
           attendeeType: { id: string; quota: number | null; publicSelectable: boolean } | null;
           timeSlot: { id: string; capacity: number | null } | null;
@@ -697,36 +732,6 @@ export async function registerAttendee(
           codeCheck: { c1_free: boolean; c2_free: boolean } | null;
         }
       | undefined;
-
-    const event = row?.event ?? null;
-    if (!event) {
-      return {
-        success: false,
-        statusCode: 404,
-        code: "EVENT_NOT_FOUND",
-        message: "Sự kiện không tồn tại",
-      };
-    }
-
-    if (!options?.isWalkIn && !options?.isTest) {
-      if (event.status !== "OPEN") {
-        return {
-          success: false,
-          statusCode: 400,
-          code: "EVENT_NOT_OPEN",
-          message: "Sự kiện chưa mở hoặc đã đóng đăng ký",
-        };
-      }
-
-      if (Date.now() > new Date(event.registrationDeadline).getTime()) {
-        return {
-          success: false,
-          statusCode: 400,
-          code: "REGISTRATION_CLOSED",
-          message: "Đã qua thời hạn đăng ký sự kiện",
-        };
-      }
-    }
 
     const dbFieldErrors: Record<string, string> = {};
     if (!row?.agency) {

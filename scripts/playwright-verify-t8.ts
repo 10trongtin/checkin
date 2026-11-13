@@ -584,9 +584,9 @@ async function main() {
     await checkinPage.goto(`${STAGING_URL}/admin/events/${openEvent.id}/embed`, {
       waitUntil: "networkidle",
     });
-    await checkinPage.waitForSelector("text=Nhúng form đăng ký lên website ngoài", { timeout: 15000 });
-    await checkinPage.waitForSelector("text=1 / 10 địa chỉ", { timeout: 5000 });
-    await checkinPage.frameLocator('iframe[title="Xem trước form nhúng"]')
+    await checkinPage.waitForSelector("text=Nhúng form vào trang web khác", { timeout: 15000 });
+    await checkinPage.waitForSelector("text=1 / 10 trang", { timeout: 5000 });
+    await checkinPage.frameLocator('iframe[title^="Xem trước form đăng ký "]')
       .locator("#reg-fullName")
       .waitFor({ state: "visible", timeout: 15000 });
     console.log("  -> Admin UI 'Nhúng form' + live Preview iframe verified on Staging");
