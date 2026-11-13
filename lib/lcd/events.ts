@@ -1,4 +1,5 @@
 import { EventEmitter } from "events";
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
 export interface LcdWelcomeMessage {
   id: string;
@@ -49,6 +50,44 @@ class LcdEventBus extends EventEmitter {
 }
 
 // Global singleton to persist across HMR in dev
-const globalForLcd = globalThis as unknown as { lcdBus: LcdEventBus };
+const globalForLcd = globalThis as unknown as {
+  lcdBus: LcdEventBus;
+  lcdRealtimeClient: SupabaseClient | null;
+};
 export const lcdBus = globalForLcd.lcdBus || new LcdEventBus();
 if (process.env.NODE_ENV !== "production") globalForLcd.lcdBus = lcdBus;
+
+function getLcdRealtimeClient(): SupabaseClient | null {
+  const url = process.env.SUPABASE_URL;
+  const anonKey = process.env.SUPABASE_ANON_KEY;
+  if (!url || !anonKey) return null;
+
+  if (!globalForLcd.lcdRealtimeClient) {
+    globalForLcd.lcdRealtimeClient = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  }
+  return globalForLcd.lcdRealtimeClient;
+}
+
+/**
+ * Publishes an LCD welcome event locally (in-memory SSE bus) and via
+ * Supabase Realtime HTTP broadcast so cross-instance serverless deployments
+ * notify connected LCD TVs immediately (§10.2).
+ */
+export async function broadcastLcdWelcome(welcome: LcdWelcomeMessage): Promise<void> {
+  lcdBus.publishWelcome(welcome);
+
+  const client = getLcdRealtimeClient();
+  if (!client) return;
+
+  try {
+    const channel = client.channel(`lcd:${welcome.eventId}`);
+    await Promise.race([
+      channel.httpSend("welcome", welcome),
+      new Promise<void>((resolve) => setTimeout(resolve, 800)),
+    ]);
+  } catch {
+    // Non-blocking: DB-backed SSE & polling fallback remain active
+  }
+}

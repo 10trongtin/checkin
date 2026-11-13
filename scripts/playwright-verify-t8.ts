@@ -46,10 +46,10 @@ async function waitForHttpReady(url: string, timeoutMs = 20000) {
 }
 
 async function main() {
-  const adminEmail = process.env.ADMIN_INIT_EMAIL || "admin@picity.vn";
-  const adminPassword = process.env.ADMIN_INIT_PASSWORD;
+  const adminEmail = process.env.T8_QA_EMAIL || process.env.ADMIN_INIT_EMAIL || "admin@picity.vn";
+  const adminPassword = process.env.T8_QA_PASSWORD || process.env.ADMIN_INIT_PASSWORD;
   if (!adminPassword) {
-    throw new Error("ADMIN_INIT_PASSWORD is required in .env to verify /login and /checkin");
+    throw new Error("T8_QA_PASSWORD or ADMIN_INIT_PASSWORD is required to verify /login and /checkin");
   }
 
   console.log("=== TASK T8 REAL BROWSER VERIFICATION (PLAYWRIGHT) ===");
@@ -220,10 +220,25 @@ async function main() {
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
 
-  const attachListeners = (page: import("playwright").Page, label: string) => {
+  const attachListeners = (
+    page: import("playwright").Page,
+    label: string,
+    allowExpectedHttpError?: (url: string, status: number) => boolean
+  ) => {
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        if (allowExpectedHttpError?.(res.url(), res.status())) return;
+        consoleErrors.push(`[${label}] HTTP ${res.status()} on ${res.url()}`);
+      }
+    });
     page.on("console", (msg) => {
       if (msg.type() === "error") {
-        consoleErrors.push(`[${label}] console.error: ${msg.text()}`);
+        const text = msg.text();
+        // Browser resource-status logs for expected HTTP 403/409 negative checks are validated via page.on('response')
+        if (text.startsWith("Failed to load resource: the server responded with a status of")) {
+          return;
+        }
+        consoleErrors.push(`[${label}] console.error: ${text}`);
       }
     });
     page.on("pageerror", (err) => {
@@ -238,7 +253,12 @@ async function main() {
     console.log("\n[1/5] Mobile (390x844) public form, branding, validation, ticket PNG & duplicate phone on Staging...");
     const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const mobilePage = await mobileCtx.newPage();
-    attachListeners(mobilePage, "mobile-public");
+    let expectingDuplicateConflict = false;
+    attachListeners(
+      mobilePage,
+      "mobile-public",
+      (url, status) => expectingDuplicateConflict && status === 409 && url.includes("/register")
+    );
 
     await mobilePage.goto(`${STAGING_URL}/e/${openSlug}`, { waitUntil: "networkidle" });
     await mobilePage.waitForSelector("#reg-fullName", { timeout: 15000 });
@@ -326,10 +346,12 @@ async function main() {
     await mobilePage.fill("#reg-phone", guest1Phone);
     await mobilePage.fill("#reg-email", "guest1-dup@example.com");
     await mobilePage.locator('input[type="checkbox"]').first().check();
+    expectingDuplicateConflict = true;
     const [dupRes] = await Promise.all([
       mobilePage.waitForResponse((res) => res.url().includes(`/api/public/events/${openSlug}/register`)),
       mobilePage.click('button[type="submit"]'),
     ]);
+    expectingDuplicateConflict = false;
     const dupBody = await dupRes.text();
     console.log(`  -> Duplicate submit HTTP ${dupRes.status()}: ${dupBody.slice(0, 200)}`);
     await mobilePage.waitForSelector("text=Số điện thoại này đã đăng ký cho sự kiện", {
@@ -457,7 +479,11 @@ async function main() {
 
     // Bad LCD token screen check
     const badLcdPage = await staffCtx.newPage();
-    attachListeners(badLcdPage, "lcd-bad-token");
+    attachListeners(
+      badLcdPage,
+      "lcd-bad-token",
+      (url, status) => status === 403 && url.includes("wrong-token-t8")
+    );
     await badLcdPage.goto(`${STAGING_URL}/lcd/${openEvent.id}?token=wrong-token-t8`, {
       waitUntil: "networkidle",
     });
@@ -488,13 +514,13 @@ async function main() {
     const checkinText = await checkinPage.evaluate(() => document.body.innerText);
     assertNoForbiddenStrings("Reception Checkin Page", checkinText);
 
-    // Scan Guest 1 (LCD_DISPLAY=false -> must NOT show avatar <img>, must show initials within <= 2s!)
+    // Scan Guest 1 (LCD_DISPLAY=false -> must NOT show avatar <img>, must show welcome <h2> within <= 2s!)
     const scannerInput = 'input[aria-label="Nhập hoặc quét mã vé"]';
     await checkinPage.fill(scannerInput, ticketCode1);
     const t1Start = Date.now();
     await checkinPage.click('button:has-text("Quét")');
     await checkinPage.waitForSelector("text=ĐÃ CHECK-IN", { timeout: 8000 });
-    await lcdPage.waitForSelector("text=Nguyễn Thị Tám", { timeout: 6000 });
+    await lcdPage.waitForSelector('h2:has-text("Nguyễn Thị Tám")', { timeout: 6000 });
     const lcdLatency1 = Date.now() - t1Start;
     const avatarImgCount1 = await lcdPage.locator('img[alt="Nguyễn Thị Tám"]').count();
     if (avatarImgCount1 > 0) {
@@ -504,28 +530,32 @@ async function main() {
       `  -> Guest 1 (LCD_DISPLAY=false) welcomed on LCD in ${lcdLatency1}ms with initials only (no avatar <img>)`
     );
 
-    // Wait for welcomeDurationSeconds (5s) + 1s so LCD returns to idle before testing Guest 2
-    await lcdPage.waitForTimeout(6000);
+    // Wait for welcomeDurationSeconds (5s) + 1.5s so LCD returns to idle before testing Guest 2
+    await lcdPage.waitForTimeout(6500);
 
     // Scan Guest 2 (LCD_DISPLAY=true + uploaded avatar -> must show <img> avatar within <= 2s!)
     await checkinPage.fill(scannerInput, ticketCode2);
     const t2Start = Date.now();
     await checkinPage.click('button:has-text("Quét")');
     await checkinPage.waitForSelector("text=Trần Văn Tám VIP", { timeout: 8000 });
-    await lcdPage.waitForSelector("text=Trần Văn Tám VIP", { timeout: 6000 });
+    await lcdPage.waitForSelector('h2:has-text("Trần Văn Tám VIP")', { timeout: 6000 });
     const lcdLatency2 = Date.now() - t2Start;
     const avatarImgCount2 = await lcdPage.locator('img[alt="Trần Văn Tám VIP"]').count();
     if (avatarImgCount2 === 0) {
       throw new Error("Expected avatar <img> on LCD for Guest 2 (LCD_DISPLAY=true + avatar uploaded)");
     }
+    await lcdPage.waitForFunction(() => {
+      const img = document.querySelector('img[alt="Trần Văn Tám VIP"]') as HTMLImageElement | null;
+      return Boolean(img && img.complete && img.naturalWidth > 0);
+    }, { timeout: 8000 });
     console.log(
-      `  -> Guest 2 (LCD_DISPLAY=true + avatar) welcomed on LCD in ${lcdLatency2}ms with avatar <img>`
+      `  -> Guest 2 (LCD_DISPLAY=true + avatar) welcomed on LCD in ${lcdLatency2}ms with loaded avatar <img>`
     );
 
     // Check Manual Lookup & Offline Fallback modals + Forbidden string scan on Admin Events
     await checkinPage.click('button:has-text("Tra tay")');
     await checkinPage.waitForSelector("text=Tra cứu tay 2 bước", { timeout: 5000 });
-    await checkinPage.fill('input[placeholder*="PCT-8K2F9A"]', guest1Phone);
+    await checkinPage.fill('input[placeholder="VD: PCT-8K2F9A hoặc 0907123456"]', guest1Phone);
     await checkinPage.click('button:has-text("Tìm")');
     await checkinPage.waitForSelector("text=098****301", { timeout: 8000 });
     await checkinPage.click('button:has-text("✕")');

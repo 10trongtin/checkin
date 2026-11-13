@@ -1,5 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
-import { uploadAvatarImage, validateImageBuffer } from "@/lib/storage";
+import { downloadAvatarImage, uploadAvatarImage, validateImageBuffer } from "@/lib/storage";
+
+const SAFE_AVATAR_PATH_RE = /^[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(jpg|png|webp)$/;
+
+export async function GET(request: NextRequest) {
+  try {
+    const rawPath = request.nextUrl.searchParams.get("path")?.trim() || "";
+    if (!rawPath || rawPath.includes("..") || !SAFE_AVATAR_PATH_RE.test(rawPath)) {
+      return NextResponse.json(
+        { error: { code: "INVALID_PATH", message: "Đường dẫn ảnh không hợp lệ" } },
+        { status: 400 }
+      );
+    }
+
+    const file = await downloadAvatarImage(rawPath);
+    if (!file) {
+      return NextResponse.json(
+        { error: { code: "NOT_FOUND", message: "Không tìm thấy ảnh đại diện" } },
+        { status: 404 }
+      );
+    }
+
+    return new NextResponse(new Uint8Array(file.buffer), {
+      status: 200,
+      headers: {
+        "Content-Type": file.mimeType,
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  } catch (error: any) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "AVATAR_READ_FAILED",
+          message: error.message || "Không thể tải ảnh đại diện",
+        },
+      },
+      { status: 500 }
+    );
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {

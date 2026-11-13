@@ -800,44 +800,28 @@ export async function registerAttendee(
       "MARKETING",
     ];
 
-    for (const purpose of purposesToRecord) {
-      const match = consentChoices.find((c) => c.purposeKey === purpose);
-      const isGranted = Boolean(match?.granted);
-      const purposeText = `${purpose} consent text ${textVersion}`;
-
-      await tx.insert(schema.registrationConsents).values({
-        tenantId: event.tenantId,
-        registrationId: createdRegistration.id,
-        purposeKey: purpose,
-        granted: isGranted,
-        textVersion,
-        textHash: hashConsentText(purposeText),
-        source: options?.isWalkIn ? "WALK_IN" : "PUBLIC",
-        ip: input.sourceIp || null,
-        userAgent: input.userAgent || null,
-      });
-    }
+    await tx.insert(schema.registrationConsents).values(
+      purposesToRecord.map((purpose) => {
+        const match = consentChoices.find((c) => c.purposeKey === purpose);
+        const isGranted = Boolean(match?.granted);
+        const purposeText = `${purpose} consent text ${textVersion}`;
+        return {
+          tenantId: event.tenantId,
+          registrationId: createdRegistration.id,
+          purposeKey: purpose,
+          granted: isGranted,
+          textVersion,
+          textHash: hashConsentText(purposeText),
+          source: (options?.isWalkIn ? "WALK_IN" : "PUBLIC") as "WALK_IN" | "PUBLIC",
+          ip: input.sourceIp || null,
+          userAgent: input.userAgent || null,
+        };
+      })
+    );
 
     // 11. Enqueue Background Jobs for REGISTERED attendees (§8.4, §19.1, §25.8)
     if (registrationStatus === "REGISTERED" && ticketCode) {
-      // 11a. Render Invitation Job
-      await tx
-        .insert(schema.jobs)
-        .values({
-          tenantId: event.tenantId,
-          type: "RENDER_INVITATION",
-          payload: {
-            registrationId: createdRegistration.id,
-            eventId: event.id,
-            tenantId: event.tenantId,
-          },
-          dedupeKey: `render:${createdRegistration.id}`,
-          status: "QUEUED",
-          attempts: 0,
-        })
-        .onConflictDoNothing();
-
-      // 11b. Create QUEUED email_logs entry + Send Invitation Email Job (§8.4)
+      // 11a. Create QUEUED email_logs entry (§8.4)
       const [queuedEmailLog] = await tx
         .insert(schema.emailLogs)
         .values({
@@ -852,40 +836,50 @@ export async function registerAttendee(
         })
         .returning({ id: schema.emailLogs.id });
 
+      // 11b. Batch enqueue RENDER_INVITATION, SEND_EMAIL, PUSH_REGISTRATION
       await tx
         .insert(schema.jobs)
-        .values({
-          tenantId: event.tenantId,
-          type: "SEND_EMAIL",
-          payload: {
-            registrationId: createdRegistration.id,
-            type: "INVITATION",
-            sentBy: "SYSTEM",
-            emailLogId: queuedEmailLog.id,
-          },
-          dedupeKey: `email_invitation:${createdRegistration.id}`,
-          status: "QUEUED",
-          attempts: 0,
-        })
-        .onConflictDoNothing();
-
-      // 11c. Outbound Data Push Job
-      await tx
-        .insert(schema.jobs)
-        .values({
-          tenantId: event.tenantId,
-          type: "PUSH_REGISTRATION",
-          payload: {
-            eventId: event.id,
+        .values([
+          {
             tenantId: event.tenantId,
-            registrationId: createdRegistration.id,
-            eventKind: "REGISTRATION_CREATED",
-            dedupeKey: `push:created:${createdRegistration.id}`,
+            type: "RENDER_INVITATION",
+            payload: {
+              registrationId: createdRegistration.id,
+              eventId: event.id,
+              tenantId: event.tenantId,
+            },
+            dedupeKey: `render:${createdRegistration.id}`,
+            status: "QUEUED",
+            attempts: 0,
           },
-          dedupeKey: `push:created:${createdRegistration.id}`,
-          status: "QUEUED",
-          attempts: 0,
-        })
+          {
+            tenantId: event.tenantId,
+            type: "SEND_EMAIL",
+            payload: {
+              registrationId: createdRegistration.id,
+              type: "INVITATION",
+              sentBy: "SYSTEM",
+              emailLogId: queuedEmailLog.id,
+            },
+            dedupeKey: `email_invitation:${createdRegistration.id}`,
+            status: "QUEUED",
+            attempts: 0,
+          },
+          {
+            tenantId: event.tenantId,
+            type: "PUSH_REGISTRATION",
+            payload: {
+              eventId: event.id,
+              tenantId: event.tenantId,
+              registrationId: createdRegistration.id,
+              eventKind: "REGISTRATION_CREATED",
+              dedupeKey: `push:created:${createdRegistration.id}`,
+            },
+            dedupeKey: `push:created:${createdRegistration.id}`,
+            status: "QUEUED",
+            attempts: 0,
+          },
+        ])
         .onConflictDoNothing();
 
       return {

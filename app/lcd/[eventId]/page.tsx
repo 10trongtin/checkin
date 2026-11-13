@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useSearchParams } from "next/navigation";
+import { createClient } from "@supabase/supabase-js";
 
 interface LcdEventInfo {
   id: string;
@@ -54,11 +55,37 @@ export default function LcdDisplayPage() {
   const [stats, setStats] = useState<LcdStats>({ registered: 0, checkedIn: 0, checkedInPeople: 0 });
   const [recentCheckins, setRecentCheckins] = useState<LcdRecentCheckin[]>([]);
 
-  // Welcome queue
+  // Welcome queue & Realtime config
   const [welcomeQueue, setWelcomeQueue] = useState<LcdWelcomeItem[]>([]);
   const [currentWelcome, setCurrentWelcome] = useState<LcdWelcomeItem | null>(null);
+  const [realtimeConfig, setRealtimeConfig] = useState<{
+    url: string;
+    anonKey: string;
+    channel: string;
+  } | null>(null);
 
   const welcomeTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const seenWelcomeKeysRef = useRef<Set<string>>(new Set());
+
+  const enqueueWelcome = useCallback((item: LcdWelcomeItem, incrementStats = true) => {
+    if (!item || !item.id) return;
+    const key = `${item.id}:${item.checkedInAt || ""}`;
+    if (seenWelcomeKeysRef.current.has(key)) return;
+    seenWelcomeKeysRef.current.add(key);
+
+    setWelcomeQueue((prev) => {
+      const next = [...prev, item];
+      return next.slice(-3);
+    });
+
+    if (incrementStats) {
+      setStats((prev) => ({
+        ...prev,
+        checkedIn: prev.checkedIn + 1,
+        checkedInPeople: prev.checkedInPeople + (item.checkedInPartySize || 1),
+      }));
+    }
+  }, []);
 
   // 1. Token Initialization & Persistence (§10.2)
   useEffect(() => {
@@ -76,7 +103,7 @@ export default function LcdDisplayPage() {
   }, [eventId, searchParams]);
 
   // 2. Fetch State via Polling / Hydration
-  const fetchState = async (authToken: string) => {
+  const fetchState = useCallback(async (authToken: string) => {
     try {
       const res = await fetch(`/api/lcd/${eventId}/state?token=${encodeURIComponent(authToken)}`);
       if (!res.ok) {
@@ -88,16 +115,21 @@ export default function LcdDisplayPage() {
       setStats(data.stats);
       setRecentCheckins(data.recentCheckins || []);
       setTokenError(false);
+      if (data.realtime?.url && data.realtime?.anonKey && data.realtime?.channel) {
+        setRealtimeConfig((prev) =>
+          prev?.channel === data.realtime.channel ? prev : data.realtime
+        );
+      }
 
-      if (data.activeWelcome && !currentWelcome && welcomeQueue.length === 0) {
-        setWelcomeQueue([data.activeWelcome]);
+      if (data.activeWelcome) {
+        enqueueWelcome(data.activeWelcome, false);
       }
     } catch {
       // Ignore transient network errors
     } finally {
       setLoading(false);
     }
-  };
+  }, [eventId, enqueueWelcome]);
 
   // 3. Setup SSE Stream & Fallback Polling (§10.2)
   useEffect(() => {
@@ -118,6 +150,14 @@ export default function LcdDisplayPage() {
           setRecentCheckins(data.recentCheckins || []);
           setTokenError(false);
           setLoading(false);
+          if (data.realtime?.url && data.realtime?.anonKey && data.realtime?.channel) {
+            setRealtimeConfig((prev) =>
+              prev?.channel === data.realtime.channel ? prev : data.realtime
+            );
+          }
+          if (data.activeWelcome) {
+            enqueueWelcome(data.activeWelcome, false);
+          }
         } catch {
           // Parse error
         }
@@ -126,39 +166,49 @@ export default function LcdDisplayPage() {
       eventSource.addEventListener("welcome", (e) => {
         try {
           const item: LcdWelcomeItem = JSON.parse(e.data);
-          // Queue up to 3 welcomes (§10.2)
-          setWelcomeQueue((prev) => {
-            const next = [...prev, item];
-            return next.slice(-3);
-          });
-          // Update stats optimistically
-          setStats((prev) => ({
-            ...prev,
-            checkedIn: prev.checkedIn + 1,
-            checkedInPeople: prev.checkedInPeople + (item.checkedInPartySize || 1),
-          }));
+          enqueueWelcome(item, true);
         } catch {
           // Parse error
         }
       });
 
       eventSource.onerror = () => {
-        // SSE error, will fallback to polling
+        // SSE error, Supabase Realtime & polling continue seamlessly
       };
     } catch {
       // EventSource not supported
     }
 
-    // Polling fallback every 3.5 seconds
+    // Polling fallback every 2 seconds
     const pollInterval = setInterval(() => {
       fetchState(token);
-    }, 3500);
+    }, 2000);
 
     return () => {
       if (eventSource) eventSource.close();
       clearInterval(pollInterval);
     };
-  }, [eventId, token]);
+  }, [eventId, token, fetchState, enqueueWelcome]);
+
+  // 3b. Supabase Realtime Broadcast subscription for cross-instance LCD welcome (§10.2)
+  useEffect(() => {
+    if (!realtimeConfig || tokenError) return;
+    const supabase = createClient(realtimeConfig.url, realtimeConfig.anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const channel = supabase
+      .channel(realtimeConfig.channel)
+      .on("broadcast", { event: "welcome" }, (msg) => {
+        if (msg?.payload) {
+          enqueueWelcome(msg.payload as LcdWelcomeItem, true);
+        }
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [realtimeConfig, tokenError, enqueueWelcome]);
 
   // 4. Welcome Queue Processor (§10.2)
   useEffect(() => {

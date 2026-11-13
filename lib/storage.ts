@@ -135,17 +135,38 @@ export async function uploadAvatarImage(
       });
 
     if (!error && data?.path) {
-      // Get public or signed URL
-      const { data: urlData } = supabase.storage
-        .from("avatars")
-        .getPublicUrl(data.path);
-      return urlData.publicUrl;
+      // Private bucket "avatars" is served via our proxy route so browser <img> requests succeed
+      return `/api/public/uploads/avatar?path=${encodeURIComponent(data.path)}`;
     }
   }
 
   // Fallback for local development/testing without live storage connectivity
   const base64Data = buffer.toString("base64");
   return `data:${validation.mimeType};base64,${base64Data}`;
+}
+
+/**
+ * Downloads an avatar image from the private "avatars" bucket (§6.3, §13).
+ */
+export async function downloadAvatarImage(storagePath: string): Promise<{
+  buffer: Buffer;
+  mimeType: string;
+} | null> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase || !storagePath) return null;
+
+  const { data, error } = await supabase.storage.from("avatars").download(storagePath);
+  if (error || !data) return null;
+
+  const arrayBuffer = await data.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
+  const validation = validateImageBuffer(buffer);
+  if (!validation.valid || !validation.mimeType) return null;
+
+  return {
+    buffer,
+    mimeType: validation.mimeType,
+  };
 }
 
 /**

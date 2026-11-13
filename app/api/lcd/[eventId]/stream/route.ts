@@ -36,10 +36,14 @@ export async function GET(
 
   const stream = new ReadableStream({
     async start(controller) {
-      // 1. Send initial state event
+      // 1. Send initial state event and track last seen welcome for cross-instance DB sync
+      let lastWelcomeKey: string | null = null;
       try {
         const initialState = await getLcdState(eventId, token);
         if (initialState) {
+          if (initialState.activeWelcome) {
+            lastWelcomeKey = `${initialState.activeWelcome.id}:${initialState.activeWelcome.checkedInAt}`;
+          }
           const initPayload = `event: state\ndata: ${JSON.stringify(initialState)}\n\n`;
           controller.enqueue(encoder.encode(initPayload));
         }
@@ -47,9 +51,10 @@ export async function GET(
         console.error("Failed to send initial LCD state:", err);
       }
 
-      // 2. Event listener for new check-ins
+      // 2. Event listener for new check-ins on same Node instance
       const onWelcome = (welcome: LcdWelcomeMessage) => {
         try {
+          lastWelcomeKey = `${welcome.id}:${welcome.checkedInAt}`;
           const msgPayload = `event: welcome\ndata: ${JSON.stringify(welcome)}\n\n`;
           controller.enqueue(encoder.encode(msgPayload));
         } catch (err) {
@@ -59,6 +64,22 @@ export async function GET(
 
       const eventName = `welcome:${eventId}`;
       lcdBus.on(eventName, onWelcome);
+
+      // 2b. Cross-instance DB check every 1.2s in case verify API ran on another Lambda
+      const dbSyncInterval = setInterval(async () => {
+        try {
+          const latestState = await getLcdState(eventId, token);
+          const welcome = latestState?.activeWelcome;
+          if (!welcome) return;
+          const key = `${welcome.id}:${welcome.checkedInAt}`;
+          if (key !== lastWelcomeKey) {
+            lastWelcomeKey = key;
+            controller.enqueue(encoder.encode(`event: welcome\ndata: ${JSON.stringify(welcome)}\n\n`));
+          }
+        } catch {
+          // Ignore transient polling errors inside SSE stream
+        }
+      }, 1200);
 
       // 3. Heartbeat ping every 15 seconds
       const heartbeatInterval = setInterval(() => {
@@ -72,6 +93,7 @@ export async function GET(
       // Clean up on client disconnect
       request.signal.addEventListener("abort", () => {
         lcdBus.off(eventName, onWelcome);
+        clearInterval(dbSyncInterval);
         clearInterval(heartbeatInterval);
         try {
           controller.close();

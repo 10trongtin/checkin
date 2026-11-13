@@ -57,10 +57,10 @@ async function waitForHttpReady(url: string, timeoutMs = 25000) {
 }
 
 async function loginToStaging(): Promise<string> {
-  const email = process.env.ADMIN_INIT_EMAIL || "admin@picity.vn";
-  const password = process.env.ADMIN_INIT_PASSWORD;
+  const email = process.env.T8_QA_EMAIL || process.env.ADMIN_INIT_EMAIL || "admin@picity.vn";
+  const password = process.env.T8_QA_PASSWORD || process.env.ADMIN_INIT_PASSWORD;
   if (!password) {
-    throw new Error("ADMIN_INIT_PASSWORD is required in .env for Staging API #6 test");
+    throw new Error("T8_QA_PASSWORD or ADMIN_INIT_PASSWORD is required for Staging API #6 test");
   }
 
   const res = await fetch(`${STAGING_URL}/api/auth/login`, {
@@ -488,7 +488,7 @@ async function runWave2() {
 
   if (!tenant) throw new Error("Default tenant 'pi-group' not found");
 
-  const adminEmail = (process.env.ADMIN_INIT_EMAIL || "admin@picity.vn").toLowerCase();
+  const adminEmail = (process.env.T8_QA_EMAIL || process.env.ADMIN_INIT_EMAIL || "admin@picity.vn").toLowerCase();
   const [adminUser] = await db
     .select()
     .from(schema.users)

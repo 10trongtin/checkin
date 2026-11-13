@@ -105,18 +105,18 @@ export default function ReceptionCheckinPage() {
     }
   };
 
-  // Fetch Event Metadata & Stats
+  // Fetch Event Metadata & Stats via authorized Receptionist endpoint
   const refreshStats = async () => {
     try {
-      const res = await fetch(`/api/lcd/${eventId}/state?token=${eventId}`);
+      const res = await fetch(`/api/checkin/context?eventId=${encodeURIComponent(eventId)}`);
       if (res.ok) {
         const data = await res.json();
         setStats({
-          registered: data.stats.registered,
-          checkedIn: data.stats.checkedIn,
+          registered: data.stats?.registered ?? 0,
+          checkedIn: data.stats?.checkedIn ?? 0,
         });
       }
-    } catch (e) {
+    } catch {
       // Ignore network errors in polling
     }
   };
@@ -131,7 +131,7 @@ export default function ReceptionCheckinPage() {
   useEffect(() => {
     async function loadAuxData() {
       try {
-        const res = await fetch(`/api/events/${eventId}`);
+        const res = await fetch(`/api/checkin/context?eventId=${encodeURIComponent(eventId)}`);
         if (res.ok) {
           const data = await res.json();
           setAgencies(data.agencies || []);
@@ -144,7 +144,7 @@ export default function ReceptionCheckinPage() {
             setWalkInForm((prev) => ({ ...prev, attendeeTypeId: data.attendeeTypes[0].id }));
           }
         }
-      } catch (e) {
+      } catch {
         // Fallback
       }
     }

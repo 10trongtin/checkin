@@ -29,6 +29,11 @@ export interface LcdStateResponse {
     checkedInAt: string;
   }>;
   activeWelcome: LcdWelcomeMessage | null;
+  realtime?: {
+    url: string;
+    anonKey: string;
+    channel: string;
+  } | null;
 }
 
 /**
@@ -154,7 +159,34 @@ export async function getLcdState(eventId: string, token?: string): Promise<LcdS
     };
   });
 
-  const activeWelcome = lcdBus.getActiveWelcome(eventId, welcomeDurationSeconds);
+  let activeWelcome = lcdBus.getActiveWelcome(eventId, welcomeDurationSeconds);
+
+  // Serverless cross-instance fallback: synthesize activeWelcome from latest DB check-in
+  // within welcomeDurationSeconds so multi-Lambda deployments never drop welcomes (§10.2).
+  if (!activeWelcome && recentRows.length > 0 && recentRows[0].reg.checkedInAt) {
+    const latest = recentRows[0];
+    const checkedInMs = new Date(latest.reg.checkedInAt!).getTime();
+    const ageMs = Date.now() - checkedInMs;
+    if (Number.isFinite(checkedInMs) && ageMs >= -5000 && ageMs <= (welcomeDurationSeconds + 2) * 1000) {
+      const hasConsent = consentsMap.get(latest.reg.id) ?? false;
+      activeWelcome = {
+        id: latest.reg.id,
+        registrationId: latest.reg.id,
+        eventId,
+        fullName: latest.reg.fullName,
+        agencyName: latest.agency?.name || "Khách mời",
+        attendeeTypeName: latest.attendeeType?.name || "Khách",
+        attendeeTypeColorHex: latest.attendeeType?.colorHex || "#1E90FF",
+        avatarUrl: hasConsent ? latest.reg.avatarUrl : null,
+        checkedInAt: latest.reg.checkedInAt!,
+        checkedInPartySize: latest.reg.checkedInPartySize || 1,
+        timestamp: checkedInMs,
+      };
+    }
+  }
+
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
 
   return {
     event: {
@@ -169,5 +201,9 @@ export async function getLcdState(eventId: string, token?: string): Promise<LcdS
     stats,
     recentCheckins,
     activeWelcome,
+    realtime:
+      supabaseUrl && supabaseAnonKey
+        ? { url: supabaseUrl, anonKey: supabaseAnonKey, channel: `lcd:${eventId}` }
+        : null,
   };
 }

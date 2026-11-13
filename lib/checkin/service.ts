@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { verifyTicketSignature, signTicket } from "@/lib/ticket/crypto";
 import { generateTicketCode } from "@/lib/ticket/code";
-import { lcdBus, LcdWelcomeMessage } from "@/lib/lcd/events";
+import { broadcastLcdWelcome, LcdWelcomeMessage } from "@/lib/lcd/events";
 import { dispatchDataPush } from "@/lib/integrations/push";
 import {
   CheckinResultCode,
@@ -277,7 +277,7 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     checkedInPartySize,
     timestamp: Date.now(),
   };
-  lcdBus.publishWelcome(welcomeMsg);
+  await broadcastLcdWelcome(welcomeMsg);
 
   // 9. Asynchronously dispatch outbound webhook for CHECKED_IN (§25.8)
   dispatchDataPush({
@@ -556,7 +556,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       checkedInPartySize: effectivePartySize,
       timestamp: Date.now(),
     };
-    lcdBus.publishWelcome(welcomeMsg);
+    await broadcastLcdWelcome(welcomeMsg);
 
     checkinResult = {
       result: "SUCCESS",
