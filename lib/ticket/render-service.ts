@@ -1,0 +1,211 @@
+import { eq, asc } from "drizzle-orm";
+import { db } from "@/lib/db";
+import * as schema from "@/db/schema";
+import { renderInvitationCard, InvitationTemplateKey } from "./render";
+import { uploadInvitationCard } from "@/lib/storage";
+import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
+
+const VALID_TEMPLATE_KEYS: ReadonlySet<string> = new Set([
+  "navy-sang-trong",
+  "hien-dai-cyan",
+  "toi-gian",
+  "le-hoi",
+]);
+
+function normalizeTemplateKey(key?: string | null): InvitationTemplateKey {
+  if (key && VALID_TEMPLATE_KEYS.has(key)) {
+    return key as InvitationTemplateKey;
+  }
+  return "navy-sang-trong";
+}
+
+/**
+ * Resolves the active templateKey for an event from events.invitationConfig.templateId
+ * falling back to the first active system template by sortOrder (§19.2).
+ */
+export async function resolveEventTemplateKey(
+  invitationConfig?: any
+): Promise<InvitationTemplateKey> {
+  const cfg = (invitationConfig as Record<string, any>) || {};
+
+  if (cfg.templateId) {
+    const [tmpl] = await db
+      .select({ key: schema.invitationTemplates.key })
+      .from(schema.invitationTemplates)
+      .where(eq(schema.invitationTemplates.id, String(cfg.templateId)))
+      .limit(1);
+    if (tmpl?.key) {
+      return normalizeTemplateKey(tmpl.key);
+    }
+  }
+
+  if (cfg.templateKey) {
+    return normalizeTemplateKey(cfg.templateKey);
+  }
+
+  const [defaultTmpl] = await db
+    .select({ key: schema.invitationTemplates.key })
+    .from(schema.invitationTemplates)
+    .where(eq(schema.invitationTemplates.isActive, true))
+    .orderBy(asc(schema.invitationTemplates.sortOrder))
+    .limit(1);
+
+  return normalizeTemplateKey(defaultTmpl?.key);
+}
+
+/**
+ * Extracts explicit brand overrides (event.brandOverride -> tenant.brandConfig)
+ * plus optional explicit accent/text customizations without clobbering a template's
+ * own palette when no custom brand colors were configured (§19.2, §19.3).
+ */
+export async function resolveCardBrandOverride(
+  event: { tenantId: string; brandOverride?: any; invitationConfig?: any },
+  preloadedTenantBrand?: any
+): Promise<{
+  logoUrl?: string;
+  primaryColor?: string;
+  secondaryColor?: string;
+} | undefined> {
+  let tenantBrand = preloadedTenantBrand;
+  if (tenantBrand === undefined) {
+    const [tenantRow] = await db
+      .select({ brandConfig: schema.tenants.brandConfig })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, event.tenantId))
+      .limit(1);
+    tenantBrand = tenantRow?.brandConfig || null;
+  }
+
+  const tb = (tenantBrand && typeof tenantBrand === "object" ? tenantBrand : {}) as Record<string, any>;
+  const eb = (event.brandOverride && typeof event.brandOverride === "object"
+    ? event.brandOverride
+    : {}) as Record<string, any>;
+  const inv = (event.invitationConfig && typeof event.invitationConfig === "object"
+    ? event.invitationConfig
+    : {}) as Record<string, any>;
+
+  const merged: { logoUrl?: string; primaryColor?: string; secondaryColor?: string } = {};
+  const logoUrl = eb.logoUrl || tb.logoUrl;
+  const primaryColor = eb.primaryColor || tb.primaryColor;
+  const secondaryColor = eb.secondaryColor || tb.secondaryColor || inv.accentColor;
+
+  if (logoUrl) merged.logoUrl = String(logoUrl);
+  if (primaryColor) merged.primaryColor = String(primaryColor);
+  if (secondaryColor) merged.secondaryColor = String(secondaryColor);
+
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+export interface RenderRegistrationCardInput {
+  registration: {
+    id: string;
+    tenantId: string;
+    eventId: string;
+    agencyId: string;
+    attendeeTypeId: string;
+    timeSlotId: string | null;
+    fullName: string;
+    avatarUrl: string | null;
+    ticketCode: string | null;
+    ticketSignature: string | null;
+  };
+  event: {
+    id: string;
+    tenantId: string;
+    name: string;
+    slug: string;
+    startsAt: string | Date;
+    location: string;
+    brandOverride?: any;
+    invitationConfig?: any;
+  };
+  agencyName?: string;
+  attendeeTypeName?: string;
+  timeSlotLabel?: string;
+  effectiveBaseUrl?: string;
+  tenantBrandConfig?: any;
+  upload?: boolean;
+}
+
+/**
+ * Single source of truth for rendering (and optionally uploading) a registration's PNG card (§8.2, §19.2, §19.3).
+ * Used across worker, email service, dynamic image route, ticket reissue, and template change re-render.
+ */
+export async function renderRegistrationInvitationCard(
+  input: RenderRegistrationCardInput
+): Promise<{
+  buffer: Buffer;
+  templateKey: InvitationTemplateKey;
+  imageUrl?: string;
+}> {
+  const { registration: reg, event } = input;
+  if (!reg.ticketCode || !reg.ticketSignature) {
+    throw new Error(`Registration ${reg.id} is missing ticketCode or ticketSignature`);
+  }
+
+  let agencyName = input.agencyName;
+  if (!agencyName && reg.agencyId) {
+    const [ag] = await db
+      .select({ name: schema.agencies.name })
+      .from(schema.agencies)
+      .where(eq(schema.agencies.id, reg.agencyId))
+      .limit(1);
+    agencyName = ag?.name || "Khách mời";
+  }
+
+  let attendeeTypeName = input.attendeeTypeName;
+  if (!attendeeTypeName && reg.attendeeTypeId) {
+    const [at] = await db
+      .select({ name: schema.attendeeTypes.name })
+      .from(schema.attendeeTypes)
+      .where(eq(schema.attendeeTypes.id, reg.attendeeTypeId))
+      .limit(1);
+    attendeeTypeName = at?.name || "Khách";
+  }
+
+  let timeSlotLabel = input.timeSlotLabel;
+  if (timeSlotLabel === undefined && reg.timeSlotId) {
+    const [slot] = await db
+      .select({ label: schema.eventTimeSlots.label })
+      .from(schema.eventTimeSlots)
+      .where(eq(schema.eventTimeSlots.id, reg.timeSlotId))
+      .limit(1);
+    timeSlotLabel = slot?.label;
+  }
+
+  const effectiveBaseUrl =
+    input.effectiveBaseUrl ||
+    (await getEffectiveEventDomainInfo(event.id, event.slug)).baseUrl;
+
+  const [templateKey, brandOverride] = await Promise.all([
+    resolveEventTemplateKey(event.invitationConfig),
+    resolveCardBrandOverride(event, input.tenantBrandConfig),
+  ]);
+
+  const buffer = await renderInvitationCard({
+    ticketCode: reg.ticketCode,
+    signature: reg.ticketSignature,
+    eventName: event.name,
+    startsAt: event.startsAt,
+    location: event.location,
+    fullName: reg.fullName,
+    agencyName: agencyName || "Khách mời",
+    attendeeTypeName: attendeeTypeName || "Khách",
+    timeSlotLabel,
+    avatarUrl: reg.avatarUrl || undefined,
+    templateKey,
+    brandOverride,
+    domain: effectiveBaseUrl,
+  });
+
+  let imageUrl: string | undefined;
+  if (input.upload) {
+    imageUrl = await uploadInvitationCard(buffer, {
+      tenantId: reg.tenantId,
+      eventId: event.id,
+      ticketCode: reg.ticketCode,
+    });
+  }
+
+  return { buffer, templateKey, imageUrl };
+}

@@ -21,6 +21,7 @@ export interface VerifyCheckinInput {
   actualGuestCount?: number;
   checkedInBy?: string;
   checkinMethod?: "QR" | "MANUAL" | "ADMIN";
+  ignoreExpiry?: boolean;
 }
 
 export interface VerifyCheckinResult {

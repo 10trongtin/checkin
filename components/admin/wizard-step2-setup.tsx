@@ -1,0 +1,1023 @@
+"use client";
+
+import React, { useState, useEffect, useCallback } from "react";
+
+export interface WizardAgency {
+  id: string;
+  name: string;
+  quota: number | null;
+  isActive: boolean;
+}
+
+export interface WizardAttendeeType {
+  id: string;
+  code: string;
+  name: string;
+  colorHex: string;
+  quota: number | null;
+  publicSelectable: boolean;
+  receptionNote: string | null;
+  isActive: boolean;
+}
+
+export interface WizardTimeSlot {
+  id: string;
+  label: string;
+  startsAt: string;
+  endsAt: string;
+  capacity: number | null;
+  isActive: boolean;
+}
+
+export interface CustomFormField {
+  key: string;
+  label: string;
+  type: "text" | "number" | "select";
+  required: boolean;
+  options?: string[];
+}
+
+export interface WizardFormConfig {
+  requireSaleCode: boolean;
+  requireAgency: boolean;
+  customFields: CustomFormField[];
+}
+
+interface InviteEntrySummary {
+  id: string;
+  fullName: string | null;
+  phone: string;
+  email: string | null;
+  status: string;
+}
+
+interface WizardStep2SetupProps {
+  eventId: string;
+  eventStartsAt: string;
+  eventEndsAt: string;
+  registrationMode: "OPEN" | "APPROVAL" | "INVITE_ONLY";
+  setRegistrationMode: (val: "OPEN" | "APPROVAL" | "INVITE_ONLY") => void;
+  slotsEnabled: boolean;
+  setSlotsEnabled: (val: boolean) => void;
+  companionsEnabled: boolean;
+  setCompanionsEnabled: (val: boolean) => void;
+  formConfig: WizardFormConfig;
+  setFormConfig: (val: WizardFormConfig) => void;
+  agencies: WizardAgency[];
+  setAgencies: React.Dispatch<React.SetStateAction<WizardAgency[]>>;
+  attendeeTypes: WizardAttendeeType[];
+  setAttendeeTypes: React.Dispatch<React.SetStateAction<WizardAttendeeType[]>>;
+  timeSlots: WizardTimeSlot[];
+  setTimeSlots: React.Dispatch<React.SetStateAction<WizardTimeSlot[]>>;
+  confirmImportLater: boolean;
+  setConfirmImportLater: (val: boolean) => void;
+  inviteCount: number;
+  setInviteCount: (val: number) => void;
+  loading: boolean;
+  onPrev: () => void;
+  onSaveAndNext: () => void;
+}
+
+export function WizardStep2Setup({
+  eventId,
+  eventStartsAt,
+  eventEndsAt,
+  registrationMode,
+  setRegistrationMode,
+  slotsEnabled,
+  setSlotsEnabled,
+  companionsEnabled,
+  setCompanionsEnabled,
+  formConfig,
+  setFormConfig,
+  agencies,
+  setAgencies,
+  attendeeTypes,
+  setAttendeeTypes,
+  timeSlots,
+  setTimeSlots,
+  confirmImportLater,
+  setConfirmImportLater,
+  inviteCount,
+  setInviteCount,
+  loading,
+  onPrev,
+  onSaveAndNext,
+}: WizardStep2SetupProps) {
+  const [sectionError, setSectionError] = useState<string | null>(null);
+  const [sectionNotice, setSectionNotice] = useState<string | null>(null);
+  const [busyItem, setBusyItem] = useState(false);
+
+  // Agency form
+  const [newAgencyName, setNewAgencyName] = useState("");
+  const [newAgencyQuota, setNewAgencyQuota] = useState("");
+
+  // Attendee Type form
+  const [newTypeCode, setNewTypeCode] = useState("");
+  const [newTypeName, setNewTypeName] = useState("");
+  const [newTypeColor, setNewTypeColor] = useState("#0A2969");
+  const [newTypeQuota, setNewTypeQuota] = useState("");
+  const [newTypePublic, setNewTypePublic] = useState(true);
+  const [newTypeNote, setNewTypeNote] = useState("");
+
+  // Time Slot form
+  const [newSlotLabel, setNewSlotLabel] = useState("");
+  const [newSlotStart, setNewSlotStart] = useState(() => eventStartsAt || "");
+  const [newSlotEnd, setNewSlotEnd] = useState(() => eventEndsAt || "");
+  const [newSlotCap, setNewSlotCap] = useState("");
+
+  // Custom field form (§10.4)
+  const [newFieldLabel, setNewFieldLabel] = useState("");
+  const [newFieldType, setNewFieldType] = useState<"text" | "number" | "select">("text");
+  const [newFieldOptions, setNewFieldOptions] = useState("");
+  const [newFieldRequired, setNewFieldRequired] = useState(false);
+
+  // Invites Excel import (#27)
+  const [invitesList, setInvitesList] = useState<InviteEntrySummary[]>([]);
+  const [importSummary, setImportSummary] = useState<{
+    totalRows: number;
+    importedCount: number;
+    duplicateCount: number;
+    errorCount: number;
+    errors: Array<{ row: number; reason: string }>;
+  } | null>(null);
+  const [importingFile, setImportingFile] = useState(false);
+
+  useEffect(() => {
+    if (!newSlotStart && eventStartsAt) setNewSlotStart(eventStartsAt);
+    if (!newSlotEnd && eventEndsAt) setNewSlotEnd(eventEndsAt);
+  }, [eventStartsAt, eventEndsAt, newSlotStart, newSlotEnd]);
+
+  const loadInvites = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/admin/events/${eventId}/invites?page=1&pageSize=10`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setInvitesList(data.items || []);
+      setInviteCount(Number(data.total || 0));
+    } catch {
+      // Optional
+    }
+  }, [eventId, setInviteCount]);
+
+  useEffect(() => {
+    if (eventId) {
+      loadInvites();
+    }
+  }, [eventId, loadInvites]);
+
+  async function refreshAllLists() {
+    const [agRes, atRes, tsRes] = await Promise.all([
+      fetch(`/api/admin/events/${eventId}/agencies`),
+      fetch(`/api/admin/events/${eventId}/attendee-types`),
+      fetch(`/api/admin/events/${eventId}/time-slots`),
+    ]);
+    if (agRes.ok) {
+      const d = await agRes.json();
+      setAgencies(d.agencies || []);
+    }
+    if (atRes.ok) {
+      const d = await atRes.json();
+      setAttendeeTypes(d.attendeeTypes || []);
+    }
+    if (tsRes.ok) {
+      const d = await tsRes.json();
+      setTimeSlots(d.timeSlots || []);
+    }
+  }
+
+  async function handleAddAgency() {
+    if (!newAgencyName.trim()) return;
+    try {
+      setBusyItem(true);
+      setSectionError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/agencies`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: newAgencyName.trim(),
+          quota: newAgencyQuota !== "" ? Number(newAgencyQuota) : null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi thêm Sàn");
+      setNewAgencyName("");
+      setNewAgencyQuota("");
+      await refreshAllLists();
+      setSectionNotice("Đã thêm Sàn mới");
+    } catch (err: any) {
+      setSectionError(err.message);
+    } finally {
+      setBusyItem(false);
+    }
+  }
+
+  async function handlePatchAgency(agencyId: string, patch: Record<string, any>) {
+    try {
+      setBusyItem(true);
+      setSectionError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/agencies`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agencyId, ...patch }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi cập nhật Sàn");
+      await refreshAllLists();
+    } catch (err: any) {
+      setSectionError(err.message);
+    } finally {
+      setBusyItem(false);
+    }
+  }
+
+  async function handleAddAttendeeType() {
+    if (!newTypeCode.trim() || !newTypeName.trim()) {
+      setSectionError("Vui lòng nhập mã loại và tên loại người tham dự");
+      return;
+    }
+    try {
+      setBusyItem(true);
+      setSectionError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/attendee-types`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: newTypeCode.trim().toUpperCase(),
+          name: newTypeName.trim(),
+          colorHex: newTypeColor,
+          quota: newTypeQuota !== "" ? Number(newTypeQuota) : null,
+          publicSelectable: newTypePublic,
+          receptionNote: newTypeNote.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi thêm loại khách");
+      setNewTypeCode("");
+      setNewTypeName("");
+      setNewTypeQuota("");
+      setNewTypeNote("");
+      await refreshAllLists();
+      setSectionNotice("Đã thêm loại người tham dự");
+    } catch (err: any) {
+      setSectionError(err.message);
+    } finally {
+      setBusyItem(false);
+    }
+  }
+
+  async function handlePatchAttendeeType(typeId: string, patch: Record<string, any>) {
+    try {
+      setBusyItem(true);
+      setSectionError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/attendee-types`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ typeId, ...patch }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi cập nhật loại khách");
+      await refreshAllLists();
+    } catch (err: any) {
+      setSectionError(err.message);
+    } finally {
+      setBusyItem(false);
+    }
+  }
+
+  async function handleAddTimeSlot() {
+    if (!newSlotLabel.trim() || !newSlotStart || !newSlotEnd) {
+      setSectionError("Vui lòng nhập tên khung giờ, thời gian bắt đầu và kết thúc");
+      return;
+    }
+    try {
+      setBusyItem(true);
+      setSectionError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/time-slots`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          label: newSlotLabel.trim(),
+          startsAt: new Date(newSlotStart).toISOString(),
+          endsAt: new Date(newSlotEnd).toISOString(),
+          capacity: newSlotCap !== "" ? Number(newSlotCap) : null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi thêm khung giờ");
+      setNewSlotLabel("");
+      setNewSlotCap("");
+      await refreshAllLists();
+      setSectionNotice("Đã thêm khung giờ");
+    } catch (err: any) {
+      setSectionError(err.message);
+    } finally {
+      setBusyItem(false);
+    }
+  }
+
+  async function handlePatchTimeSlot(slotId: string, patch: Record<string, any>) {
+    try {
+      setBusyItem(true);
+      setSectionError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/time-slots`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slotId, ...patch }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi cập nhật khung giờ");
+      await refreshAllLists();
+    } catch (err: any) {
+      setSectionError(err.message);
+    } finally {
+      setBusyItem(false);
+    }
+  }
+
+  function handleAddCustomField() {
+    if (!newFieldLabel.trim()) return;
+    const key = newFieldLabel
+      .trim()
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/(^_|_$)/g, "") || `field_${Date.now()}`;
+
+    const nextFields: CustomFormField[] = [
+      ...(formConfig.customFields || []),
+      {
+        key,
+        label: newFieldLabel.trim(),
+        type: newFieldType,
+        required: newFieldRequired,
+        ...(newFieldType === "select"
+          ? {
+              options: newFieldOptions
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean),
+            }
+          : {}),
+      },
+    ];
+    setFormConfig({ ...formConfig, customFields: nextFields });
+    setNewFieldLabel("");
+    setNewFieldOptions("");
+    setNewFieldRequired(false);
+  }
+
+  function handleRemoveCustomField(idx: number) {
+    setFormConfig({
+      ...formConfig,
+      customFields: (formConfig.customFields || []).filter((_, i) => i !== idx),
+    });
+  }
+
+  async function handleUploadInvites(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setImportingFile(true);
+      setSectionError(null);
+      setImportSummary(null);
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(`/api/admin/events/${eventId}/invites/import`, {
+        method: "POST",
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi nhập file Excel danh sách mời");
+      setImportSummary({
+        totalRows: data.totalRows ?? 0,
+        importedCount: data.importedCount ?? data.imported ?? 0,
+        duplicateCount: data.duplicateCount ?? data.skippedDuplicate ?? 0,
+        errorCount: data.errorCount ?? (data.errors?.length || 0),
+        errors: data.errors || [],
+      });
+      await loadInvites();
+      setSectionNotice("Đã nhập danh sách mời thành công");
+    } catch (err: any) {
+      setSectionError(err.message);
+    } finally {
+      setImportingFile(false);
+      e.target.value = "";
+    }
+  }
+
+  const activeSlotsCount = timeSlots.filter((s) => s.isActive).length;
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
+      <div>
+        <h2 className="text-lg font-bold text-slate-900">
+          Bước 2: Quy chế, Trường đăng ký, Sàn, Khung giờ & Khách mời
+        </h2>
+        <p className="text-xs text-slate-500 mt-1">
+          Cấu hình đầy đủ trước khi mở đăng ký (§10.3, §25.2–§25.5)
+        </p>
+      </div>
+
+      {sectionError && (
+        <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-4 py-2.5 text-xs font-medium">
+          {sectionError}
+        </div>
+      )}
+      {sectionNotice && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl px-4 py-2.5 text-xs font-medium">
+          {sectionNotice}
+        </div>
+      )}
+
+      {/* 1. Registration Mode */}
+      <div className="space-y-2">
+        <label className="block text-xs font-bold text-slate-700">Chế độ tiếp nhận đăng ký</label>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {[
+            { val: "OPEN", title: "Mở tự do", desc: "Đăng ký có vé QR ngay lập tức" },
+            { val: "APPROVAL", title: "Cần BTC duyệt", desc: "Khách chờ duyệt mới nhận vé" },
+            { val: "INVITE_ONLY", title: "Theo danh sách mời", desc: "Đối chiếu SĐT file mời Excel" },
+          ].map((m) => (
+            <button
+              key={m.val}
+              type="button"
+              onClick={() => setRegistrationMode(m.val as any)}
+              className={`text-left p-3 rounded-xl border-2 cursor-pointer ${
+                registrationMode === m.val
+                  ? "border-blue-900 bg-blue-50/40"
+                  : "border-slate-200 hover:border-slate-300"
+              }`}
+            >
+              <div className="font-bold text-xs text-slate-900">{m.title}</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">{m.desc}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 2. Toggles */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100">
+        <label className="flex items-start space-x-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={slotsEnabled}
+            onChange={(e) => setSlotsEnabled(e.target.checked)}
+            className="w-4 h-4 mt-0.5 rounded text-blue-900"
+          />
+          <div>
+            <div className="text-xs font-bold text-slate-800">Chia theo khung giờ tham quan (§25.3)</div>
+            <div className="text-[11px] text-slate-500">
+              Khách chọn khung giờ còn chỗ khi đăng ký
+            </div>
+          </div>
+        </label>
+
+        <label className="flex items-start space-x-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={companionsEnabled}
+            onChange={(e) => setCompanionsEnabled(e.target.checked)}
+            className="w-4 h-4 mt-0.5 rounded text-blue-900"
+          />
+          <div>
+            <div className="text-xs font-bold text-slate-800">Cho phép nhập người đi cùng</div>
+            <div className="text-[11px] text-slate-500">
+              Tính tổng số người giữ chỗ vào sức chứa
+            </div>
+          </div>
+        </label>
+      </div>
+
+      {/* 3. Time Slots CRUD (#26) */}
+      <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-xs font-bold text-slate-900">
+              Khung giờ tham quan ({activeSlotsCount} hoạt động)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              {slotsEnabled
+                ? "Sự kiện bật khung giờ cần tối thiểu 1 khung giờ hoạt động để Mở đăng ký."
+                : "Đang tắt chia khung giờ (có thể bật ở trên nếu cần)."}
+            </p>
+          </div>
+        </div>
+
+        {slotsEnabled && activeSlotsCount === 0 && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2 text-[11px] font-medium">
+            ⚠️ Chưa có khung giờ nào đang hoạt động. Vui lòng thêm ít nhất 1 khung giờ bên dưới trước khi mở đăng ký.
+          </div>
+        )}
+
+        <div className="space-y-2">
+          {timeSlots.map((sl) => (
+            <div
+              key={sl.id}
+              className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-100 text-xs"
+            >
+              <div>
+                <span className="font-bold text-slate-800">{sl.label}</span>
+                <span className="text-[11px] text-slate-500 ml-2">
+                  ({new Date(sl.startsAt).toLocaleString("vi-VN")} →{" "}
+                  {new Date(sl.endsAt).toLocaleTimeString("vi-VN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                  )
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  defaultValue={sl.capacity ?? ""}
+                  placeholder="Không giới hạn"
+                  onBlur={(e) => {
+                    const nextCap = e.target.value !== "" ? Number(e.target.value) : null;
+                    if (nextCap !== sl.capacity) {
+                      handlePatchTimeSlot(sl.id, { capacity: nextCap });
+                    }
+                  }}
+                  className="w-28 px-2 py-1 text-[11px] rounded border border-slate-200 bg-white"
+                  title="Sức chứa khung giờ"
+                />
+                <button
+                  type="button"
+                  disabled={busyItem}
+                  onClick={() => handlePatchTimeSlot(sl.id, { isActive: !sl.isActive })}
+                  className={`px-2 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                    sl.isActive
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-slate-200 text-slate-600"
+                  }`}
+                >
+                  {sl.isActive ? "Đang bật" : "Đã tắt"}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
+          <input
+            type="text"
+            value={newSlotLabel}
+            onChange={(e) => setNewSlotLabel(e.target.value)}
+            placeholder="Tên ca (VD: Ca sáng 09:00)"
+            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200"
+          />
+          <input
+            type="datetime-local"
+            value={newSlotStart}
+            onChange={(e) => setNewSlotStart(e.target.value)}
+            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200"
+          />
+          <input
+            type="datetime-local"
+            value={newSlotEnd}
+            onChange={(e) => setNewSlotEnd(e.target.value)}
+            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200"
+          />
+          <div className="flex gap-2">
+            <input
+              type="number"
+              min={1}
+              value={newSlotCap}
+              onChange={(e) => setNewSlotCap(e.target.value)}
+              placeholder="Sức chứa"
+              className="w-24 px-2.5 py-2 text-xs rounded-lg border border-slate-200"
+            />
+            <button
+              type="button"
+              disabled={busyItem}
+              onClick={handleAddTimeSlot}
+              className="flex-1 px-3 py-2 rounded-lg text-xs font-bold text-white cursor-pointer"
+              style={{ backgroundColor: "#0A2969" }}
+            >
+              + Thêm ca
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 4. Agencies & Quotas CRUD */}
+      <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+        <div>
+          <h3 className="text-xs font-bold text-slate-900">
+            Sàn phân phối & Hạn mức từng Sàn ({agencies.filter((a) => a.isActive).length})
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            Để trống hạn mức = không giới hạn riêng cho Sàn đó (§25.5).
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          {agencies.map((ag) => (
+            <div
+              key={ag.id}
+              className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-100 text-xs"
+            >
+              <input
+                type="text"
+                defaultValue={ag.name}
+                onBlur={(e) => {
+                  const v = e.target.value.trim();
+                  if (v && v !== ag.name) handlePatchAgency(ag.id, { name: v });
+                }}
+                className="flex-1 min-w-[160px] px-2 py-1 rounded border border-slate-200 bg-white font-semibold"
+              />
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-500">Hạn mức:</span>
+                <input
+                  type="number"
+                  min={0}
+                  defaultValue={ag.quota ?? ""}
+                  placeholder="Không giới hạn"
+                  onBlur={(e) => {
+                    const q = e.target.value !== "" ? Number(e.target.value) : null;
+                    if (q !== ag.quota) handlePatchAgency(ag.id, { quota: q });
+                  }}
+                  className="w-28 px-2 py-1 rounded border border-slate-200 bg-white"
+                />
+                <button
+                  type="button"
+                  disabled={busyItem}
+                  onClick={() => handlePatchAgency(ag.id, { isActive: !ag.isActive })}
+                  className={`px-2 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                    ag.isActive
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-slate-200 text-slate-600"
+                  }`}
+                >
+                  {ag.isActive ? "Hoạt động" : "Đã ẩn"}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-1">
+          <input
+            type="text"
+            value={newAgencyName}
+            onChange={(e) => setNewAgencyName(e.target.value)}
+            placeholder="Tên Sàn phân phối mới..."
+            className="flex-1 min-w-[180px] px-3 py-2 text-xs rounded-lg border border-slate-200"
+          />
+          <input
+            type="number"
+            min={0}
+            value={newAgencyQuota}
+            onChange={(e) => setNewAgencyQuota(e.target.value)}
+            placeholder="Hạn mức (tuỳ chọn)"
+            className="w-36 px-3 py-2 text-xs rounded-lg border border-slate-200"
+          />
+          <button
+            type="button"
+            disabled={busyItem}
+            onClick={handleAddAgency}
+            className="px-4 py-2 rounded-lg text-xs font-bold text-white cursor-pointer"
+            style={{ backgroundColor: "#0A2969" }}
+          >
+            + Thêm Sàn
+          </button>
+        </div>
+      </div>
+
+      {/* 5. Attendee Types (#25) */}
+      <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+        <div>
+          <h3 className="text-xs font-bold text-slate-900">
+            Loại người tham dự & Hạn mức / Ghi chú lễ tân (#25)
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            Loại có nhãn &ldquo;Khách tự chọn&rdquo; hiện trên form công khai; VIP / Nhân sự nội bộ do BTC gán.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          {attendeeTypes.map((at) => (
+            <div
+              key={at.id}
+              className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-100 text-xs"
+            >
+              <div className="flex items-center gap-2 min-w-[160px]">
+                <span
+                  className="w-3 h-3 rounded-full shrink-0"
+                  style={{ backgroundColor: at.colorHex }}
+                />
+                <span className="font-bold text-slate-800">{at.name}</span>
+                <span className="text-[10px] font-mono text-slate-400">({at.code})</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  defaultValue={at.quota ?? ""}
+                  placeholder="Hạn mức"
+                  onBlur={(e) => {
+                    const q = e.target.value !== "" ? Number(e.target.value) : null;
+                    if (q !== at.quota) handlePatchAttendeeType(at.id, { quota: q });
+                  }}
+                  className="w-24 px-2 py-1 text-[11px] rounded border border-slate-200 bg-white"
+                />
+                <input
+                  type="text"
+                  defaultValue={at.receptionNote ?? ""}
+                  placeholder="Ghi chú cho lễ tân..."
+                  onBlur={(e) => {
+                    const n = e.target.value.trim() || null;
+                    if (n !== (at.receptionNote || null)) {
+                      handlePatchAttendeeType(at.id, { receptionNote: n });
+                    }
+                  }}
+                  className="w-40 px-2 py-1 text-[11px] rounded border border-slate-200 bg-white"
+                />
+                <label className="flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={at.publicSelectable}
+                    onChange={(e) =>
+                      handlePatchAttendeeType(at.id, { publicSelectable: e.target.checked })
+                    }
+                  />
+                  <span>Tự chọn</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={busyItem}
+                  onClick={() => handlePatchAttendeeType(at.id, { isActive: !at.isActive })}
+                  className={`px-2 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                    at.isActive ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"
+                  }`}
+                >
+                  {at.isActive ? "Bật" : "Tắt"}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-1">
+          <input
+            type="text"
+            value={newTypeCode}
+            onChange={(e) => setNewTypeCode(e.target.value)}
+            placeholder="Mã (VD: PRESS)"
+            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200"
+          />
+          <input
+            type="text"
+            value={newTypeName}
+            onChange={(e) => setNewTypeName(e.target.value)}
+            placeholder="Tên loại khách"
+            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200"
+          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="color"
+              value={newTypeColor}
+              onChange={(e) => setNewTypeColor(e.target.value)}
+              className="w-9 h-8 rounded border border-slate-200"
+            />
+            <input
+              type="number"
+              min={0}
+              value={newTypeQuota}
+              onChange={(e) => setNewTypeQuota(e.target.value)}
+              placeholder="Hạn mức"
+              className="flex-1 px-2 py-2 text-xs rounded-lg border border-slate-200"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={newTypeNote}
+              onChange={(e) => setNewTypeNote(e.target.value)}
+              placeholder="Ghi chú lễ tân"
+              className="flex-1 px-2 py-2 text-xs rounded-lg border border-slate-200"
+            />
+            <label className="flex items-center gap-1 text-[11px]">
+              <input
+                type="checkbox"
+                checked={newTypePublic}
+                onChange={(e) => setNewTypePublic(e.target.checked)}
+              />
+              <span>Form</span>
+            </label>
+          </div>
+          <button
+            type="button"
+            disabled={busyItem}
+            onClick={handleAddAttendeeType}
+            className="px-3 py-2 rounded-lg text-xs font-bold text-white cursor-pointer"
+            style={{ backgroundColor: "#0A2969" }}
+          >
+            + Thêm loại
+          </button>
+        </div>
+      </div>
+
+      {/* 6. Custom Registration Fields (§10.4) */}
+      <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+        <div>
+          <h3 className="text-xs font-bold text-slate-900">
+            Trường biểu mẫu đăng ký (§6.1, §10.4)
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            Họ tên, Số điện thoại, Email, Ảnh đại diện và 3 ô đồng ý dữ liệu cá nhân là cố định.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-4 text-xs">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(formConfig.requireAgency)}
+              onChange={(e) => setFormConfig({ ...formConfig, requireAgency: e.target.checked })}
+            />
+            <span>Bắt buộc chọn Sàn</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(formConfig.requireSaleCode)}
+              onChange={(e) => setFormConfig({ ...formConfig, requireSaleCode: e.target.checked })}
+            />
+            <span>Yêu cầu Mã nhân viên Sale</span>
+          </label>
+        </div>
+
+        {(formConfig.customFields || []).length > 0 && (
+          <div className="space-y-1.5">
+            {formConfig.customFields.map((cf, idx) => (
+              <div
+                key={`${cf.key}-${idx}`}
+                className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100 text-xs"
+              >
+                <div>
+                  <strong>{cf.label}</strong>{" "}
+                  <span className="text-[11px] text-slate-400">
+                    ({cf.type}
+                    {cf.required ? " • Bắt buộc" : ""}
+                    {cf.options?.length ? ` • [${cf.options.join(", ")}]` : ""})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveCustomField(idx)}
+                  className="text-rose-600 text-[11px] font-bold hover:underline cursor-pointer"
+                >
+                  Xoá
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
+          <input
+            type="text"
+            value={newFieldLabel}
+            onChange={(e) => setNewFieldLabel(e.target.value)}
+            placeholder="Nhãn trường (VD: Công ty / Ghi chú)"
+            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200"
+          />
+          <select
+            value={newFieldType}
+            onChange={(e) => setNewFieldType(e.target.value as any)}
+            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 bg-white"
+          >
+            <option value="text">Văn bản ngắn</option>
+            <option value="number">Số</option>
+            <option value="select">Danh sách chọn</option>
+          </select>
+          <input
+            type="text"
+            value={newFieldOptions}
+            onChange={(e) => setNewFieldOptions(e.target.value)}
+            disabled={newFieldType !== "select"}
+            placeholder={
+              newFieldType === "select" ? "Các lựa chọn (cách nhau dấu phẩy)" : "Chỉ dùng cho danh sách"
+            }
+            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 disabled:bg-slate-50"
+          />
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1 text-[11px] whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={newFieldRequired}
+                onChange={(e) => setNewFieldRequired(e.target.checked)}
+              />
+              <span>Bắt buộc</span>
+            </label>
+            <button
+              type="button"
+              onClick={handleAddCustomField}
+              className="flex-1 px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 text-white cursor-pointer"
+            >
+              + Thêm trường
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 7. Invite List Excel Import (#27) */}
+      <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold text-slate-900">
+              Danh sách khách mời từ Excel ({inviteCount} người đã nhập)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Bắt buộc khi chọn &ldquo;Theo danh sách mời&rdquo;, trừ khi tick xác nhận sẽ nhập sau (§10.3).
+            </p>
+          </div>
+          <a
+            href={`/api/admin/events/${eventId}/invites/template.xlsx`}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200"
+          >
+            📄 Tải file mẫu (.xlsx)
+          </a>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="px-4 py-2 rounded-lg text-xs font-bold text-white cursor-pointer bg-blue-900 hover:bg-blue-950">
+            {importingFile ? "Đang nhập Excel..." : "📤 Tải file Excel danh sách mời"}
+            <input
+              type="file"
+              accept=".xlsx,.xls"
+              disabled={importingFile}
+              onChange={handleUploadInvites}
+              className="hidden"
+            />
+          </label>
+
+          {registrationMode === "INVITE_ONLY" && inviteCount === 0 && (
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmImportLater}
+                onChange={(e) => setConfirmImportLater(e.target.checked)}
+              />
+              <span>Xác nhận sẽ nhập danh sách mời sau</span>
+            </label>
+          )}
+        </div>
+
+        {importSummary && (
+          <div className="bg-slate-50 rounded-lg p-3 text-xs space-y-1">
+            <div>
+              Đã đọc <strong>{importSummary.totalRows}</strong> dòng: Nhập mới{" "}
+              <strong className="text-emerald-700">{importSummary.importedCount}</strong> • Trùng SĐT{" "}
+              <strong>{importSummary.duplicateCount}</strong> • Lỗi{" "}
+              <strong className="text-rose-700">{importSummary.errorCount}</strong>
+            </div>
+            {importSummary.errors.slice(0, 5).map((err, i) => (
+              <div key={i} className="text-[11px] text-rose-700">
+                Dòng {err.row}: {err.reason}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {invitesList.length > 0 && (
+          <div className="text-[11px] text-slate-600 max-h-28 overflow-y-auto bg-slate-50 rounded-lg p-2 space-y-1">
+            {invitesList.slice(0, 5).map((inv) => (
+              <div key={inv.id} className="flex justify-between">
+                <span>
+                  {inv.fullName || "(Chưa rõ tên)"} — <span className="font-mono">{inv.phone}</span>
+                </span>
+                <span className="font-semibold">
+                  {inv.status === "CLAIMED" ? "Đã đăng ký" : "Chưa đăng ký"}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="pt-4 border-t border-slate-100 flex justify-between">
+        <button
+          type="button"
+          onClick={onPrev}
+          className="px-5 py-2.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+        >
+          ← Quay lại Bước 1
+        </button>
+        <button
+          type="button"
+          onClick={onSaveAndNext}
+          disabled={loading}
+          className="px-6 py-2.5 rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50"
+          style={{ backgroundColor: "#0A2969" }}
+        >
+          {loading ? "Đang lưu..." : "Lưu & Tiếp tục Bước 3 →"}
+        </button>
+      </div>
+    </div>
+  );
+}

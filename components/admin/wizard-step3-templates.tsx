@@ -1,0 +1,618 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+
+export interface WizardTemplateItem {
+  id: string;
+  key: "navy-sang-trong" | "hien-dai-cyan" | "toi-gian" | "le-hoi";
+  name: string;
+  previewImageUrl: string | null;
+  width: number;
+  height: number;
+}
+
+interface WizardStep3TemplatesProps {
+  eventId: string;
+  eventName: string;
+  location: string;
+  userRole: string;
+  isTemplateLocked: boolean;
+  activeRegistrationCount: number;
+  selectedTemplateId: string | null;
+  setSelectedTemplateId: (id: string | null) => void;
+  selectedTemplateKey: string;
+  setSelectedTemplateKey: (key: string) => void;
+  reminder24h: boolean;
+  setReminder24h: (val: boolean) => void;
+  reminder3h: boolean;
+  setReminder3h: (val: boolean) => void;
+  integrationEnabled: boolean;
+  setIntegrationEnabled: (val: boolean) => void;
+  destinationUrl: string;
+  setDestinationUrl: (val: string) => void;
+  loading: boolean;
+  onPrev: () => void;
+  onSaveAndNext: () => void;
+  onTemplateChanged: () => void;
+}
+
+const TEMPLATE_VISUALS: Record<
+  string,
+  { bg: string; text: string; accent: string; subtitle: string; desc: string }
+> = {
+  "navy-sang-trong": {
+    bg: "linear-gradient(180deg, #0A2969 0%, #071C49 100%)",
+    text: "#FFFFFF",
+    accent: "#D4AF37",
+    subtitle: "THIỆP MỜI THAM DỰ",
+    desc: "Nền Navy Picity sang trọng, viền vàng kim",
+  },
+  "hien-dai-cyan": {
+    bg: "linear-gradient(180deg, #F8FAFC 0%, #EDF2F7 100%)",
+    text: "#0F172A",
+    accent: "#06B6D4",
+    subtitle: "E-TICKET • THIỆP ĐIỆN TỬ",
+    desc: "Nền sáng hiện đại, điểm nhấn Cyan trẻ trung",
+  },
+  "toi-gian": {
+    bg: "#FFFFFF",
+    text: "#18181B",
+    accent: "#27272A",
+    subtitle: "INVITATION CARD",
+    desc: "Trắng tối giản, tập trung vào tên khách & QR",
+  },
+  "le-hoi": {
+    bg: "linear-gradient(145deg, #1E3A8A 0%, #0A2969 55%, #061536 100%)",
+    text: "#FFFFFF",
+    accent: "#F59E0B",
+    subtitle: "TRÂN TRỌNG KÍNH MỜI",
+    desc: "Không khí lễ hội mở bán, điểm nhấn hổ phách",
+  },
+};
+
+function MiniCardPreview({
+  templateKey,
+  eventName,
+  location,
+}: {
+  templateKey: string;
+  eventName: string;
+  location: string;
+}) {
+  const vis = TEMPLATE_VISUALS[templateKey] || TEMPLATE_VISUALS["navy-sang-trong"];
+  return (
+    <div
+      className="rounded-xl p-3 flex flex-col items-center justify-between text-center shadow-inner"
+      style={{
+        background: vis.bg,
+        color: vis.text,
+        border: `2px solid ${vis.accent}`,
+        minHeight: "152px",
+      }}
+    >
+      <div className="space-y-1">
+        <div
+          className="text-[9px] font-bold tracking-widest uppercase"
+          style={{ color: vis.accent }}
+        >
+          {vis.subtitle}
+        </div>
+        <div className="text-[11px] font-bold leading-snug line-clamp-2">
+          {eventName || "Tên sự kiện"}
+        </div>
+      </div>
+
+      <div className="my-2">
+        <div className="text-xs font-extrabold">Nguyễn Văn A (Mẫu)</div>
+        <div className="text-[9px] opacity-80">{location || "Địa điểm sự kiện"}</div>
+      </div>
+
+      <div className="px-2 py-1 rounded bg-white text-[9px] font-mono font-bold text-slate-900">
+        [QR] PCT-8888
+      </div>
+    </div>
+  );
+}
+
+export function WizardStep3Templates({
+  eventId,
+  eventName,
+  location,
+  userRole,
+  isTemplateLocked,
+  activeRegistrationCount,
+  selectedTemplateId,
+  setSelectedTemplateId,
+  selectedTemplateKey,
+  setSelectedTemplateKey,
+  reminder24h,
+  setReminder24h,
+  reminder3h,
+  setReminder3h,
+  integrationEnabled,
+  setIntegrationEnabled,
+  destinationUrl,
+  setDestinationUrl,
+  loading,
+  onPrev,
+  onSaveAndNext,
+  onTemplateChanged,
+}: WizardStep3TemplatesProps) {
+  const [templates, setTemplates] = useState<WizardTemplateItem[]>([]);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalStep, setModalStep] = useState<1 | 2 | 3 | 4>(1);
+  const [targetTemplateId, setTargetTemplateId] = useState<string>("");
+  const [changeBusy, setChangeBusy] = useState(false);
+  const [changeError, setChangeError] = useState<string | null>(null);
+  const [previousTemplateId, setPreviousTemplateId] = useState<string | null>(null);
+  const [changeResult, setChangeResult] = useState<{
+    reRenderedCount: number;
+    queuedEmailCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    async function loadTemplates() {
+      try {
+        const res = await fetch("/api/admin/invitation-templates");
+        if (!res.ok) return;
+        const data = await res.json();
+        const items: WizardTemplateItem[] = data.templates || [];
+        setTemplates(items);
+        if (!selectedTemplateId && items.length > 0) {
+          const matched = items.find((t) => t.key === selectedTemplateKey) || items[0];
+          setSelectedTemplateId(matched.id);
+          setSelectedTemplateKey(matched.key);
+        }
+      } catch {
+        // Fallback handled gracefully
+      }
+    }
+    loadTemplates();
+  }, [selectedTemplateId, selectedTemplateKey, setSelectedTemplateId, setSelectedTemplateKey]);
+
+  const currentTmpl =
+    templates.find((t) => t.id === selectedTemplateId) ||
+    templates.find((t) => t.key === selectedTemplateKey) ||
+    templates[0];
+
+  const targetTmpl = templates.find((t) => t.id === targetTemplateId) || currentTmpl;
+
+  async function handleApplyRerenderOnly() {
+    if (!targetTemplateId) return;
+    try {
+      setChangeBusy(true);
+      setChangeError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/change-template`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          templateId: targetTemplateId,
+          resendEmails: false,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi tạo lại thiệp");
+
+      setPreviousTemplateId(data.previousTemplateId || selectedTemplateId);
+      setSelectedTemplateId(data.newTemplateId);
+      setSelectedTemplateKey(data.newTemplateKey);
+      setChangeResult({
+        reRenderedCount: data.reRenderedCount,
+        queuedEmailCount: data.queuedEmailCount,
+      });
+      setModalStep(3);
+      onTemplateChanged();
+    } catch (err: any) {
+      setChangeError(err.message);
+    } finally {
+      setChangeBusy(false);
+    }
+  }
+
+  async function handleConfirmResendEmails() {
+    if (!targetTemplateId) return;
+    try {
+      setChangeBusy(true);
+      setChangeError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/change-template`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          templateId: targetTemplateId,
+          resendEmails: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi gửi lại email thiệp");
+
+      setChangeResult({
+        reRenderedCount: data.reRenderedCount,
+        queuedEmailCount: data.queuedEmailCount,
+      });
+      setModalStep(4);
+      onTemplateChanged();
+    } catch (err: any) {
+      setChangeError(err.message);
+    } finally {
+      setChangeBusy(false);
+    }
+  }
+
+  async function handleRevertInSession() {
+    if (!previousTemplateId) return;
+    try {
+      setChangeBusy(true);
+      setChangeError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/change-template`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          templateId: previousTemplateId,
+          resendEmails: false,
+          isRevert: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi hoàn tác mẫu cũ");
+
+      setSelectedTemplateId(data.newTemplateId);
+      setSelectedTemplateKey(data.newTemplateKey);
+      setTargetTemplateId(data.newTemplateId);
+      setPreviousTemplateId(null);
+      setModalOpen(false);
+      onTemplateChanged();
+    } catch (err: any) {
+      setChangeError(err.message);
+    } finally {
+      setChangeBusy(false);
+    }
+  }
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
+      <div>
+        <h2 className="text-lg font-bold text-slate-900">Bước 3: Mẫu thiệp & Nhắc lịch & Thông báo</h2>
+        <p className="text-xs text-slate-500 mt-1">
+          Chọn mẫu thiệp PNG gửi kèm QR & lịch nhắc tự động (§19.2, §25.7, §25.8)
+        </p>
+      </div>
+
+      {/* Template Lock Banner (§19.2) */}
+      {isTemplateLocked && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-amber-950 space-y-1">
+            <div className="font-bold">
+              🔒 Mẫu thiệp đang được khoá vì sự kiện đã mở và có {activeRegistrationCount} đăng ký
+            </div>
+            <p className="text-[11px] text-amber-900">
+              Để đảm bảo khách cầm đúng mẫu vé, hệ thống chặn đổi mẫu trực tiếp.{" "}
+              {userRole === "ADMIN"
+                ? "Admin có thể dùng luồng đổi mẫu 4 bước (tạo lại toàn bộ thiệp + gửi lại email)."
+                : "Chỉ Admin mới có quyền đổi mẫu sau khi mở đăng ký (§11)."}
+            </p>
+          </div>
+
+          {userRole === "ADMIN" && (
+            <button
+              type="button"
+              onClick={() => {
+                const other = templates.find((t) => t.id !== selectedTemplateId) || templates[0];
+                setTargetTemplateId(other?.id || "");
+                setModalStep(1);
+                setChangeError(null);
+                setChangeResult(null);
+                setModalOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shrink-0 cursor-pointer"
+              style={{ backgroundColor: "#0A2969" }}
+            >
+              Đổi mẫu thiệp (4 bước)
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Template Grid (#24) */}
+      <div>
+        <label className="block text-xs font-bold text-slate-700 mb-2">
+          Chọn mẫu thiệp mời điện tử (#24)
+        </label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {(templates.length > 0
+            ? templates
+            : Object.keys(TEMPLATE_VISUALS).map((k) => ({
+                id: k,
+                key: k as any,
+                name: TEMPLATE_VISUALS[k].subtitle,
+                previewImageUrl: null,
+                width: 1080,
+                height: 1350,
+              }))
+          ).map((tmpl) => {
+            const isSelected =
+              tmpl.id === selectedTemplateId ||
+              (!selectedTemplateId && tmpl.key === selectedTemplateKey);
+            const vis = TEMPLATE_VISUALS[tmpl.key] || TEMPLATE_VISUALS["navy-sang-trong"];
+
+            return (
+              <button
+                key={tmpl.id}
+                type="button"
+                disabled={isTemplateLocked}
+                onClick={() => {
+                  if (isTemplateLocked) return;
+                  setSelectedTemplateId(tmpl.id);
+                  setSelectedTemplateKey(tmpl.key);
+                }}
+                className={`text-left p-3 rounded-xl border-2 transition-all space-y-2 ${
+                  isSelected
+                    ? "border-blue-900 bg-blue-50/40 ring-2 ring-blue-200"
+                    : "border-slate-200 hover:border-slate-300"
+                } ${isTemplateLocked ? "opacity-80 cursor-not-allowed" : "cursor-pointer"}`}
+              >
+                <MiniCardPreview templateKey={tmpl.key} eventName={eventName} location={location} />
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-900">{tmpl.name}</span>
+                    {isSelected && (
+                      <span className="text-[10px] font-bold text-blue-900">✓ Đang chọn</span>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-0.5">{vis.desc}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Reminders (§25.7) */}
+      <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
+        <div className="text-xs font-bold text-slate-900">Email nhắc lịch tự động (§25.7)</div>
+        <div className="flex flex-wrap gap-4 text-xs">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={reminder24h}
+              onChange={(e) => setReminder24h(e.target.checked)}
+            />
+            <span>Nhắc trước giờ mở cửa 24 giờ</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={reminder3h}
+              onChange={(e) => setReminder3h(e.target.checked)}
+            />
+            <span>Nhắc trước giờ mở cửa 3 giờ</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Integration / Webhook Push (§25.8) */}
+      <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+        <label className="flex items-center gap-2.5 text-xs font-bold text-slate-900 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={integrationEnabled}
+            onChange={(e) => setIntegrationEnabled(e.target.checked)}
+          />
+          <span>Đẩy dữ liệu khách đăng ký / check-in ra hệ thống ngoài (§25.8)</span>
+        </label>
+
+        {integrationEnabled && (
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Địa chỉ nhận dữ liệu (Webhook HTTPS URL)
+            </label>
+            <input
+              type="url"
+              value={destinationUrl}
+              onChange={(e) => setDestinationUrl(e.target.value)}
+              placeholder="https://crm.doitac.vn/hooks/checkin"
+              className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="pt-4 border-t border-slate-100 flex justify-between">
+        <button
+          type="button"
+          onClick={onPrev}
+          className="px-5 py-2.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+        >
+          ← Quay lại Bước 2
+        </button>
+        <button
+          type="button"
+          onClick={onSaveAndNext}
+          disabled={loading}
+          className="px-6 py-2.5 rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50"
+          style={{ backgroundColor: "#0A2969" }}
+        >
+          {loading ? "Đang lưu..." : "Lưu & Tiếp tục Bước 4 →"}
+        </button>
+      </div>
+
+      {/* 4-Step Template Change Modal (§19.2) */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Luồng đổi mẫu thiệp 4 bước (Bước {modalStep}/4 — §19.2)
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Áp dụng đồng bộ cho {activeRegistrationCount} vé đang hiệu lực
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-slate-600 cursor-pointer"
+              >
+                Đóng ✕
+              </button>
+            </div>
+
+            {changeError && (
+              <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-4 py-2.5 text-xs">
+                {changeError}
+              </div>
+            )}
+
+            {/* Step 1 & 2: Select & Side-by-side Preview */}
+            {(modalStep === 1 || modalStep === 2) && (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    1. Chọn mẫu thiệp mới
+                  </label>
+                  <select
+                    value={targetTemplateId}
+                    onChange={(e) => setTargetTemplateId(e.target.value)}
+                    className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+                  >
+                    {templates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} {t.id === selectedTemplateId ? "(Hiện tại)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">
+                      Mẫu cũ: {currentTmpl?.name}
+                    </div>
+                    <MiniCardPreview
+                      templateKey={currentTmpl?.key || selectedTemplateKey}
+                      eventName={eventName}
+                      location={location}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold text-blue-900 uppercase">
+                      Mẫu mới: {targetTmpl?.name}
+                    </div>
+                    <MiniCardPreview
+                      templateKey={targetTmpl?.key || selectedTemplateKey}
+                      eventName={eventName}
+                      location={location}
+                    />
+                  </div>
+                </div>
+
+                <div className="bg-rose-50 border border-rose-200 text-rose-900 rounded-xl p-3 text-xs space-y-1">
+                  <div className="font-bold">⚠️ Cảnh báo tác động:</div>
+                  <p className="text-[11px]">
+                    Đã có <strong>{activeRegistrationCount}</strong> thiệp phát hành trước đó. Khi áp
+                    dụng, hệ thống sẽ tạo lại toàn bộ file PNG theo mẫu mới và yêu cầu gửi lại email
+                    thiệp mới — các email đã gửi trước đây không thể thu hồi từ hộp thư người nhận.
+                  </p>
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen(false)}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 cursor-pointer"
+                  >
+                    Huỷ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={changeBusy || !targetTemplateId || targetTemplateId === selectedTemplateId}
+                    onClick={handleApplyRerenderOnly}
+                    className="px-5 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                    style={{ backgroundColor: "#0A2969" }}
+                  >
+                    {changeBusy
+                      ? "Đang tạo lại thiệp..."
+                      : `Bước 2: Áp dụng & Tạo lại ${activeRegistrationCount} thiệp`}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Step 3: Mandatory Confirm Email Resend */}
+            {modalStep === 3 && (
+              <div className="space-y-4 text-xs">
+                <div className="bg-amber-50 border border-amber-200 text-amber-950 rounded-xl p-4 space-y-1.5">
+                  <div className="font-bold">
+                    ✓ Đã cập nhật mẫu mới & tạo lại {changeResult?.reRenderedCount || 0} thiệp
+                  </div>
+                  <p className="text-[11px]">
+                    Theo §19.2, việc đổi mẫu chỉ coi là hoàn tất sau khi xác nhận gửi lại email thiệp
+                    (loại INVITATION) cho các đăng ký có email để khách cầm bản mới nhất.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap justify-between gap-2">
+                  {previousTemplateId && (
+                    <button
+                      type="button"
+                      disabled={changeBusy}
+                      onClick={handleRevertInSession}
+                      className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                    >
+                      ↩ Bước 4: Hoàn tác về mẫu cũ
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={changeBusy}
+                    onClick={handleConfirmResendEmails}
+                    className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
+                  >
+                    {changeBusy
+                      ? "Đang xếp hàng gửi email..."
+                      : "Bước 3: Xác nhận gửi lại email thiệp"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Step 4: Completed + In-Session Undo */}
+            {modalStep === 4 && (
+              <div className="space-y-4 text-xs">
+                <div className="bg-emerald-50 border border-emerald-200 text-emerald-950 rounded-xl p-4 space-y-1">
+                  <div className="font-bold">✓ Hoàn tất đổi mẫu thiệp & gửi lại email</div>
+                  <p className="text-[11px]">
+                    Đã tạo lại <strong>{changeResult?.reRenderedCount || 0}</strong> thiệp và đưa{" "}
+                    <strong>{changeResult?.queuedEmailCount || 0}</strong> email vào hàng đợi gửi.
+                    (Lưu ý: Email đã gửi không thu hồi được nếu hoàn tác.)
+                  </p>
+                </div>
+
+                <div className="flex justify-between">
+                  {previousTemplateId && (
+                    <button
+                      type="button"
+                      disabled={changeBusy}
+                      onClick={handleRevertInSession}
+                      className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100 cursor-pointer"
+                    >
+                      ↩ Hoàn tác về mẫu cũ (tạo lại thiệp cũ)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen(false)}
+                    className="px-5 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
+                    style={{ backgroundColor: "#0A2969" }}
+                  >
+                    Đóng
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

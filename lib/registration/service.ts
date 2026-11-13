@@ -3,6 +3,7 @@ import { db, withTenantContext } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { generateTicketCode } from "@/lib/ticket/code";
 import { signTicket } from "@/lib/ticket/crypto";
+import { resolveEventTemplateKey } from "@/lib/ticket/render-service";
 import { getEffectiveEventCapacity } from "@/lib/saas/limits";
 import {
   RegistrationInput,
@@ -233,8 +234,7 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
       : [],
   };
 
-  const rawInvitationConfig = (event.invitationConfig as any) || {};
-  const invitationTemplateKey = rawInvitationConfig.templateKey || "TEMPLATE_A";
+  const invitationTemplateKey = await resolveEventTemplateKey(event.invitationConfig);
 
   return {
     tenantId: event.tenantId,

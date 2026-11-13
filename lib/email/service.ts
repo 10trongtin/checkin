@@ -24,7 +24,7 @@ import { sendViaResend } from "./providers/resend";
 import { sendViaSendGrid } from "./providers/sendgrid";
 import { sendViaSes } from "./providers/ses";
 import { sendViaBrevo } from "./providers/brevo";
-import { renderInvitationCard } from "@/lib/ticket/render";
+import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import {
   type DnsLookupAdapter,
   getEffectiveEventDomainInfo,
@@ -469,19 +469,16 @@ export async function sendRegistrationEmail(params: {
     let cardBuffer = customCardBuffer;
     if (!cardBuffer && reg.ticketCode && reg.ticketSignature) {
       try {
-        const renderResult = await renderInvitationCard({
-          ticketCode: reg.ticketCode,
-          signature: reg.ticketSignature,
-          eventName: event.name,
-          startsAt: event.startsAt,
-          location: event.location,
-          fullName: reg.fullName,
+        const renderResult = await renderRegistrationInvitationCard({
+          registration: reg,
+          event,
           agencyName,
           attendeeTypeName,
-          avatarUrl: reg.avatarUrl || undefined,
-          domain: effectiveDomain.baseUrl,
+          timeSlotLabel: timeSlotLabel || undefined,
+          effectiveBaseUrl: effectiveDomain.baseUrl,
+          upload: false,
         });
-        cardBuffer = renderResult;
+        cardBuffer = renderResult.buffer;
       } catch (err: any) {
         console.error("Failed to render ticket card for email:", err);
       }

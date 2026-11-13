@@ -47,6 +47,25 @@ class LcdEventBus extends EventEmitter {
     }
     return null;
   }
+
+  public clearWelcome(eventId: string, registrationId: string): void {
+    const list = this.recentWelcomes.get(eventId);
+    if (!list) return;
+    this.recentWelcomes.set(
+      eventId,
+      list.filter((w) => w.registrationId !== registrationId)
+    );
+  }
+
+  public clearWelcomeAvatar(eventId: string, registrationId: string): void {
+    const list = this.recentWelcomes.get(eventId);
+    if (!list) return;
+    for (const item of list) {
+      if (item.registrationId === registrationId) {
+        item.avatarUrl = null;
+      }
+    }
+  }
 }
 
 // Global singleton to persist across HMR in dev

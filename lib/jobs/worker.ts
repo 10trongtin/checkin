@@ -3,9 +3,8 @@ import { eq, and, sql, lte, inArray, asc } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { sendRegistrationEmail } from "@/lib/email/service";
-import { renderInvitationCard } from "@/lib/ticket/render";
+import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
-import { uploadInvitationCard } from "@/lib/storage";
 import { dispatchDataPush } from "@/lib/integrations/push";
 import { enqueueJob } from "./queue";
 
@@ -72,48 +71,27 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
             if (at) attendeeTypeName = at.name;
           }
 
-          const startDate = event ? new Date(event.startsAt) : new Date();
-          const eventDateTime = startDate.toLocaleString("vi-VN", {
-            timeZone: "Asia/Ho_Chi_Minh",
-            hour: "2-digit",
-            minute: "2-digit",
-            day: "2-digit",
-            month: "2-digit",
-            year: "numeric",
-          });
-
-          if (!reg.ticketCode || !reg.ticketSignature) {
-            throw new Error(`Cannot render invitation card: registration ${reg.id} has no ticket code or signature`);
+          if (!reg.ticketCode || !reg.ticketSignature || !event) {
+            throw new Error(`Cannot render invitation card: registration ${reg.id} is missing ticket data or event`);
           }
 
-          const effectiveDomain = await getEffectiveEventDomainInfo(
-            eventId,
-            event ? event.slug : ""
-          );
+          const effectiveDomain = await getEffectiveEventDomainInfo(eventId, event.slug);
 
-          const card = await renderInvitationCard({
-            ticketCode: reg.ticketCode,
-            signature: reg.ticketSignature,
-            eventName: event ? event.name : "Sự kiện",
-            startsAt: event ? event.startsAt : new Date(),
-            location: event ? event.location : "Địa điểm",
-            fullName: reg.fullName,
+          const { imageUrl } = await renderRegistrationInvitationCard({
+            registration: reg,
+            event,
             agencyName: agency?.name || "Khách mời",
             attendeeTypeName,
-            avatarUrl: reg.avatarUrl || undefined,
-            domain: effectiveDomain.baseUrl,
+            effectiveBaseUrl: effectiveDomain.baseUrl,
+            upload: true,
           });
 
-          const imageUrl = await uploadInvitationCard(card, {
-            tenantId,
-            eventId,
-            ticketCode: reg.ticketCode,
-          });
-
-          await db
-            .update(schema.registrations)
-            .set({ invitationImageUrl: imageUrl, updatedAt: new Date().toISOString() })
-            .where(eq(schema.registrations.id, reg.id));
+          if (imageUrl) {
+            await db
+              .update(schema.registrations)
+              .set({ invitationImageUrl: imageUrl, updatedAt: new Date().toISOString() })
+              .where(eq(schema.registrations.id, reg.id));
+          }
         }
 
         await db

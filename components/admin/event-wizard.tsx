@@ -1,8 +1,16 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import {
+  WizardStep2Setup,
+  WizardAgency,
+  WizardAttendeeType,
+  WizardTimeSlot,
+  WizardFormConfig,
+} from "./wizard-step2-setup";
+import { WizardStep3Templates } from "./wizard-step3-templates";
 
 interface EventWizardProps {
   initialEventId?: string;
@@ -14,6 +22,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [eventId, setEventId] = useState<string | null>(initialEventId || null);
+  const [userRole, setUserRole] = useState<string>("EVENT_MANAGER");
 
   // Form State
   const [presetKey, setPresetKey] = useState<"LE_MO_BAN" | "THAM_QUAN_NHA_MAU" | "SU_KIEN_MO">(
@@ -34,15 +43,27 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   );
   const [slotsEnabled, setSlotsEnabled] = useState(false);
   const [companionsEnabled, setCompanionsEnabled] = useState(false);
-  const [agencies, setAgencies] = useState<string[]>([
+  const [initialAgencies] = useState<string[]>([
     "Sàn Picity Miền Nam",
     "Sàn Picity Miền Bắc",
     "Khách hàng Tự do",
   ]);
-  const [newAgencyName, setNewAgencyName] = useState("");
+  const [dbAgencies, setDbAgencies] = useState<WizardAgency[]>([]);
+  const [attendeeTypes, setAttendeeTypes] = useState<WizardAttendeeType[]>([]);
+  const [timeSlots, setTimeSlots] = useState<WizardTimeSlot[]>([]);
+  const [formConfig, setFormConfig] = useState<WizardFormConfig>({
+    requireSaleCode: false,
+    requireAgency: true,
+    customFields: [],
+  });
+  const [confirmImportLater, setConfirmImportLater] = useState(false);
+  const [inviteCount, setInviteCount] = useState(0);
 
   // Step 3 State
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [selectedTemplateKey, setSelectedTemplateKey] = useState("navy-sang-trong");
+  const [isTemplateLocked, setIsTemplateLocked] = useState(false);
+  const [activeRegistrationCount, setActiveRegistrationCount] = useState(0);
   const [reminder24h, setReminder24h] = useState(true);
   const [reminder3h, setReminder3h] = useState(false);
   const [integrationEnabled, setIntegrationEnabled] = useState(false);
@@ -58,12 +79,23 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     ready: boolean;
     message: string;
     checks: { registration: boolean; email: boolean; checkin: boolean; lcd: boolean };
+    metrics?: { lcdElapsedMs?: number | null; emailLogStatus?: string | null };
   } | null>(null);
   const [isPublished, setIsPublished] = useState(false);
   const [publicUrl, setPublicUrl] = useState("");
   const [embedSnippets, setEmbedSnippets] = useState<{ iframe: string; script: string } | null>(
     null
   );
+
+  // Load current admin user role for RBAC-gated modal controls (§11)
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.user?.role) setUserRole(data.user.role);
+      })
+      .catch(() => {});
+  }, []);
 
   // Initialize dates
   useEffect(() => {
@@ -101,36 +133,78 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     }
   }
 
+  const hydrateEvent = useCallback(async (targetId: string) => {
+    const res = await fetch(`/api/admin/events/${targetId}`);
+    const data = await res.json();
+    if (!res.ok || !data.event) return;
+
+    const ev = data.event;
+    setEventId(ev.id);
+    setName(ev.name);
+    setSlug(ev.slug);
+    setLocation(ev.location);
+    if (ev.startsAt) setStartsAt(new Date(ev.startsAt).toISOString().slice(0, 16));
+    if (ev.endsAt) setEndsAt(new Date(ev.endsAt).toISOString().slice(0, 16));
+    setCapacity(ev.capacity ?? "");
+    setTicketPrefix(ev.ticketPrefix || "PCT");
+    setDescription(ev.description || "");
+    setPresetKey(ev.presetKey || "SU_KIEN_MO");
+    setRegistrationMode(ev.registrationMode);
+    setSlotsEnabled(ev.slotsEnabled);
+    setCompanionsEnabled(ev.companionsEnabled);
+
+    const fc = typeof ev.formConfig === "object" && ev.formConfig ? (ev.formConfig as any) : {};
+    setFormConfig({
+      requireSaleCode: Boolean(fc.requireSaleCode),
+      requireAgency: fc.requireAgency !== undefined ? Boolean(fc.requireAgency) : true,
+      customFields: Array.isArray(fc.customFields) ? fc.customFields : [],
+    });
+
+    setDbAgencies(Array.isArray(data.agencies) ? data.agencies : []);
+    setAttendeeTypes(Array.isArray(data.attendeeTypes) ? data.attendeeTypes : []);
+    setTimeSlots(Array.isArray(data.timeSlots) ? data.timeSlots : []);
+    setInviteCount(data.inviteStats?.totalInvited ?? 0);
+
+    const invCfg =
+      typeof ev.invitationConfig === "object" && ev.invitationConfig
+        ? (ev.invitationConfig as any)
+        : {};
+    if (invCfg.templateId) setSelectedTemplateId(invCfg.templateId);
+    if (data.invitationTemplateKey) setSelectedTemplateKey(data.invitationTemplateKey);
+    setIsTemplateLocked(Boolean(data.isTemplateLocked));
+    setActiveRegistrationCount(data.registrationCounts?.active ?? 0);
+
+    const remCfg =
+      typeof ev.reminderConfig === "object" && ev.reminderConfig ? (ev.reminderConfig as any) : {};
+    if (Array.isArray(remCfg.offsetsHours)) {
+      setReminder24h(remCfg.offsetsHours.includes(24));
+      setReminder3h(remCfg.offsetsHours.includes(3));
+    }
+
+    if (data.integration) {
+      setIntegrationEnabled(Boolean(data.integration.enabled));
+      setDestinationUrl(data.integration.destinationUrl || "");
+    }
+
+    const lcd = typeof ev.lcdConfig === "object" && ev.lcdConfig ? (ev.lcdConfig as any) : {};
+    if (lcd.welcomeDurationSeconds) setWelcomeDuration(Number(lcd.welcomeDurationSeconds));
+    if (lcd.standbyMessage) setStandbyMessage(String(lcd.standbyMessage));
+
+    if (ev.status === "OPEN") {
+      setIsPublished(true);
+      const host = window.location.host;
+      const proto = window.location.protocol;
+      setPublicUrl(`${proto}//${host}/e/${ev.slug}`);
+    }
+  }, []);
+
   // Load existing event data if editing
   useEffect(() => {
     if (!initialEventId) return;
     async function fetchEvent() {
       try {
         setLoading(true);
-        const res = await fetch(`/api/admin/events/${initialEventId}`);
-        const data = await res.json();
-        if (res.ok && data.event) {
-          const ev = data.event;
-          setEventId(ev.id);
-          setName(ev.name);
-          setSlug(ev.slug);
-          setLocation(ev.location);
-          if (ev.startsAt) setStartsAt(new Date(ev.startsAt).toISOString().slice(0, 16));
-          if (ev.endsAt) setEndsAt(new Date(ev.endsAt).toISOString().slice(0, 16));
-          setCapacity(ev.capacity ?? "");
-          setTicketPrefix(ev.ticketPrefix || "PCT");
-          setDescription(ev.description || "");
-          setPresetKey(ev.presetKey || "SU_KIEN_MO");
-          setRegistrationMode(ev.registrationMode);
-          setSlotsEnabled(ev.slotsEnabled);
-          setCompanionsEnabled(ev.companionsEnabled);
-          if (ev.status === "OPEN") {
-            setIsPublished(true);
-            const host = window.location.host;
-            const proto = window.location.protocol;
-            setPublicUrl(`${proto}//${host}/e/${ev.slug}`);
-          }
-        }
+        await hydrateEvent(initialEventId as string);
       } catch (err: any) {
         setError(err.message);
       } finally {
@@ -138,7 +212,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       }
     }
     fetchEvent();
-  }, [initialEventId]);
+  }, [initialEventId, hydrateEvent]);
 
   // Handle Save Step 1 (Create or Update Event)
   async function handleSaveStep1(e: React.FormEvent) {
@@ -151,7 +225,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       if (reminder24h) reminderOffsets.push(24);
       if (reminder3h) reminderOffsets.push(3);
 
-      const payload = {
+      const basePayload = {
         name,
         slug: slug.trim() || undefined,
         location,
@@ -168,29 +242,30 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           autoEnabled: reminderOffsets.length > 0,
           offsetsHours: reminderOffsets,
         },
-        agencies,
       };
 
       if (!eventId) {
-        // Create new event
+        // Create new event with initial agencies
         const res = await fetch("/api/admin/events", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ ...basePayload, agencies: initialAgencies }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error?.message || "Không thể tạo sự kiện");
         setEventId(data.event.id);
         setSlug(data.event.slug);
+        await hydrateEvent(data.event.id);
       } else {
         // Update existing event
         const res = await fetch(`/api/admin/events/${eventId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(basePayload),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error?.message || "Không thể cập nhật sự kiện");
+        await hydrateEvent(eventId);
       }
 
       setStep(2);
@@ -214,7 +289,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           registrationMode,
           slotsEnabled,
           companionsEnabled,
-          confirmImportLater: true,
+          formConfig,
         }),
       });
       const data = await res.json();
@@ -239,27 +314,46 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       if (reminder24h) reminderOffsets.push(24);
       if (reminder3h) reminderOffsets.push(3);
 
-      await fetch(`/api/admin/events/${eventId}`, {
+      const patchBody: Record<string, any> = {
+        reminderConfig: {
+          autoEnabled: reminderOffsets.length > 0,
+          offsetsHours: reminderOffsets,
+        },
+      };
+
+      // Only persist templateId via regular PATCH before template lock (§19.2)
+      if (selectedTemplateId && !isTemplateLocked) {
+        patchBody.invitationConfig = { templateId: selectedTemplateId };
+      }
+
+      const evRes = await fetch(`/api/admin/events/${eventId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          reminderConfig: {
-            autoEnabled: reminderOffsets.length > 0,
-            offsetsHours: reminderOffsets,
-          },
-        }),
+        body: JSON.stringify(patchBody),
       });
+      const evData = await evRes.json();
+      if (!evRes.ok) {
+        throw new Error(evData.error?.message || "Lỗi cập nhật mẫu thiệp & nhắc lịch");
+      }
 
-      if (integrationEnabled && destinationUrl) {
-        await fetch(`/api/admin/events/${eventId}/integration`, {
+      if (integrationEnabled && !destinationUrl.trim()) {
+        throw new Error("Vui lòng nhập URL Web App / Webhook HTTPS khi bật đẩy dữ liệu ngoài");
+      }
+
+      if (integrationEnabled || destinationUrl.trim()) {
+        const intRes = await fetch(`/api/admin/events/${eventId}/integration`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             enabled: integrationEnabled,
-            destinationUrl,
+            destinationUrl: destinationUrl.trim(),
             events: ["REGISTRATION_CREATED", "REGISTRATION_APPROVED", "CHECKED_IN"],
           }),
         });
+        const intData = await intRes.json();
+        if (!intRes.ok) {
+          throw new Error(intData.error?.message || "Lỗi lưu cấu hình đẩy dữ liệu ngoài");
+        }
       }
 
       setStep(4);
@@ -326,7 +420,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: "OPEN",
-          confirmImportLater: true,
+          confirmImportLater,
         }),
       });
       const data = await res.json();
@@ -355,21 +449,6 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     } finally {
       setLoading(false);
     }
-  }
-
-  function addAgency() {
-    if (newAgencyName.trim() && !agencies.includes(newAgencyName.trim())) {
-      setAgencies([...agencies, newAgencyName.trim()]);
-      setNewAgencyName("");
-    }
-  }
-
-  function removeAgency(index: number) {
-    if (agencies.length <= 1) {
-      alert("Sự kiện cần tối thiểu 1 Sàn hoạt động");
-      return;
-    }
-    setAgencies(agencies.filter((_, idx) => idx !== index));
   }
 
   return (
@@ -578,275 +657,63 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       )}
 
       {/* STEP 2: Trường đăng ký, Sàn & Khung giờ */}
-      {step === 2 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              Bước 2: Trường đăng ký, Sàn, loại khách & khung giờ
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              Thiết lập quy định đăng ký và quản lý các nhóm người tham dự (§25.2, §25.3, §25.4)
-            </p>
-          </div>
-
-          {/* Registration Mode (§25.4) */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-2">Cách thức đăng ký</label>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {[
-                {
-                  id: "OPEN",
-                  title: "Ai có liên kết cũng đăng ký được",
-                  desc: "Đăng ký thành công là nhận ngay vé điện tử QR.",
-                },
-                {
-                  id: "APPROVAL",
-                  title: "Phải duyệt mới có vé",
-                  desc: "Khách nộp form ở trạng thái chờ duyệt. Ban tổ chức duyệt mới cấp vé.",
-                },
-                {
-                  id: "INVITE_ONLY",
-                  title: "Chỉ khách trong danh sách mời",
-                  desc: "Chỉ số điện thoại có trong danh sách mời mới nộp được form và chờ duyệt.",
-                },
-              ].map((m) => (
-                <button
-                  type="button"
-                  key={m.id}
-                  onClick={() => setRegistrationMode(m.id as any)}
-                  className={`text-left p-3.5 rounded-xl border cursor-pointer transition-colors ${
-                    registrationMode === m.id
-                      ? "border-blue-900 bg-blue-50/40"
-                      : "border-slate-200 hover:border-slate-300"
-                  }`}
-                >
-                  <div className="text-xs font-bold text-slate-900 mb-1">{m.title}</div>
-                  <div className="text-[11px] text-slate-500">{m.desc}</div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Toggles for slots and companions */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-            <div className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 bg-slate-50/50">
-              <div>
-                <span className="block text-xs font-bold text-slate-800">Chia khung giờ đến</span>
-                <span className="block text-[11px] text-slate-500">
-                  Phân chia sức chứa theo từng khoảng giờ (§25.3)
-                </span>
-              </div>
-              <input
-                type="checkbox"
-                checked={slotsEnabled}
-                onChange={(e) => setSlotsEnabled(e.target.checked)}
-                className="w-5 h-5 rounded-md text-blue-900 focus:ring-0"
-              />
-            </div>
-
-            <div className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 bg-slate-50/50">
-              <div>
-                <span className="block text-xs font-bold text-slate-800">Cho phép người đi cùng</span>
-                <span className="block text-[11px] text-slate-500">
-                  Khách được khai báo số người thân đi kèm (§25.6)
-                </span>
-              </div>
-              <input
-                type="checkbox"
-                checked={companionsEnabled}
-                onChange={(e) => setCompanionsEnabled(e.target.checked)}
-                className="w-5 h-5 rounded-md text-blue-900 focus:ring-0"
-              />
-            </div>
-          </div>
-
-          {/* Agencies List Manager */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-2">
-              Danh sách Sàn phân phối / Đơn vị tham gia (tối thiểu 1 Sàn)
-            </label>
-            <div className="flex flex-wrap gap-2 mb-3">
-              {agencies.map((ag, idx) => (
-                <span
-                  key={idx}
-                  className="inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200"
-                >
-                  {ag}
-                  <button
-                    type="button"
-                    aria-label={`Xoá sàn ${ag}`}
-                    onClick={() => removeAgency(idx)}
-                    className="ml-2 text-slate-400 hover:text-rose-600 font-bold cursor-pointer"
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-
-            <div className="flex items-center space-x-2">
-              <input
-                type="text"
-                placeholder="Nhập tên sàn phân phối mới..."
-                value={newAgencyName}
-                onChange={(e) => setNewAgencyName(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addAgency())}
-                className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-slate-200"
-              />
-              <button
-                type="button"
-                onClick={addAgency}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-white"
-              >
-                + Thêm Sàn
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between pt-4 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
-            >
-              ← Quay lại Bước 1
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveStep2}
-              disabled={loading}
-              className="px-6 py-2.5 rounded-xl font-bold text-xs text-white shadow-xs"
-              style={{ backgroundColor: "#0A2969" }}
-            >
-              {loading ? "Đang lưu..." : "Lưu & Tiếp tục Bước 3 →"}
-            </button>
-          </div>
-        </div>
+      {step === 2 && eventId && (
+        <WizardStep2Setup
+          eventId={eventId}
+          eventStartsAt={startsAt}
+          eventEndsAt={endsAt}
+          registrationMode={registrationMode}
+          setRegistrationMode={setRegistrationMode}
+          slotsEnabled={slotsEnabled}
+          setSlotsEnabled={setSlotsEnabled}
+          companionsEnabled={companionsEnabled}
+          setCompanionsEnabled={setCompanionsEnabled}
+          formConfig={formConfig}
+          setFormConfig={setFormConfig}
+          agencies={dbAgencies}
+          setAgencies={setDbAgencies}
+          attendeeTypes={attendeeTypes}
+          setAttendeeTypes={setAttendeeTypes}
+          timeSlots={timeSlots}
+          setTimeSlots={setTimeSlots}
+          confirmImportLater={confirmImportLater}
+          setConfirmImportLater={setConfirmImportLater}
+          inviteCount={inviteCount}
+          setInviteCount={setInviteCount}
+          loading={loading}
+          onPrev={() => setStep(1)}
+          onSaveAndNext={handleSaveStep2}
+        />
       )}
 
       {/* STEP 3: Mẫu thiệp & Email & Thông báo */}
-      {step === 3 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Bước 3: Thiệp, Email, nhắc lịch & gửi dữ liệu</h2>
-            <p className="text-xs text-slate-500 mt-1">
-              Chọn mẫu thiệp mời trang trọng và cài đặt thông báo gửi khách hàng (§19.2, §25.7, §25.8)
-            </p>
-          </div>
-
-          {/* 4 Template Pickers */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-2">
-              Chọn mẫu thiệp mời (4 mẫu hệ thống)
-            </label>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {[
-                { key: "navy-sang-trong", name: "Navy sang trọng", color: "#0A2969" },
-                { key: "hien-dai-cyan", name: "Hiện đại Cyan", color: "#00D2D3" },
-                { key: "toi-gian", name: "Tối giản", color: "#334155" },
-                { key: "le-hoi", name: "Lễ hội / Mở bán", color: "#B91C1C" },
-              ].map((t) => (
-                <button
-                  type="button"
-                  key={t.key}
-                  onClick={() => setSelectedTemplateKey(t.key)}
-                  className={`p-3 rounded-xl border-2 cursor-pointer text-center transition-colors ${
-                    selectedTemplateKey === t.key
-                      ? "border-blue-900 bg-blue-50/30 shadow-xs"
-                      : "border-slate-200 hover:border-slate-300"
-                  }`}
-                >
-                  <div
-                    className="w-full h-20 rounded-lg mb-2 flex items-center justify-center text-white text-[11px] font-bold shadow-inner"
-                    style={{ backgroundColor: t.color }}
-                  >
-                    Mẫu Thiệp
-                  </div>
-                  <span className="text-xs font-bold text-slate-800">{t.name}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Automatic Reminders (§25.7) */}
-          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
-            <span className="block text-xs font-bold text-slate-800">Nhắc lịch tự động qua Email</span>
-            <div className="flex items-center space-x-6">
-              <label className="flex items-center space-x-2 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={reminder24h}
-                  onChange={(e) => setReminder24h(e.target.checked)}
-                  className="w-4 h-4 rounded text-blue-900"
-                />
-                <span>Trước 24 giờ diễn ra</span>
-              </label>
-              <label className="flex items-center space-x-2 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={reminder3h}
-                  onChange={(e) => setReminder3h(e.target.checked)}
-                  className="w-4 h-4 rounded text-blue-900"
-                />
-                <span>Trước 3 giờ diễn ra</span>
-              </label>
-            </div>
-          </div>
-
-          {/* External Data Push (§25.8) */}
-          <div className="p-4 rounded-xl border border-slate-200 space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="block text-xs font-bold text-slate-800">
-                  Đẩy dữ liệu khách đăng ký sang hệ thống ngoài
-                </span>
-                <span className="block text-[11px] text-slate-500">
-                  Tự động chuyển thông tin sang bảng tính Google Sheets hoặc hệ thống bán hàng (§25.8)
-                </span>
-              </div>
-              <input
-                type="checkbox"
-                checked={integrationEnabled}
-                onChange={(e) => setIntegrationEnabled(e.target.checked)}
-                className="w-5 h-5 rounded text-blue-900"
-              />
-            </div>
-
-            {integrationEnabled && (
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Địa chỉ nhận (URL Web App Google Sheets hoặc Webhook bảo mật HTTPS)
-                </label>
-                <input
-                  type="url"
-                  placeholder="https://script.google.com/macros/s/.../exec"
-                  value={destinationUrl}
-                  onChange={(e) => setDestinationUrl(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between pt-4 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
-            >
-              ← Quay lại Bước 2
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveStep3}
-              disabled={loading}
-              className="px-6 py-2.5 rounded-xl font-bold text-xs text-white shadow-xs"
-              style={{ backgroundColor: "#0A2969" }}
-            >
-              {loading ? "Đang lưu..." : "Lưu & Tiếp tục Bước 4 →"}
-            </button>
-          </div>
-        </div>
+      {step === 3 && eventId && (
+        <WizardStep3Templates
+          eventId={eventId}
+          eventName={name}
+          location={location}
+          userRole={userRole}
+          isTemplateLocked={isTemplateLocked}
+          activeRegistrationCount={activeRegistrationCount}
+          selectedTemplateId={selectedTemplateId}
+          setSelectedTemplateId={setSelectedTemplateId}
+          selectedTemplateKey={selectedTemplateKey}
+          setSelectedTemplateKey={setSelectedTemplateKey}
+          reminder24h={reminder24h}
+          setReminder24h={setReminder24h}
+          reminder3h={reminder3h}
+          setReminder3h={setReminder3h}
+          integrationEnabled={integrationEnabled}
+          setIntegrationEnabled={setIntegrationEnabled}
+          destinationUrl={destinationUrl}
+          setDestinationUrl={setDestinationUrl}
+          loading={loading}
+          onPrev={() => setStep(2)}
+          onSaveAndNext={handleSaveStep3}
+          onTemplateChanged={() => {
+            if (eventId) void hydrateEvent(eventId);
+          }}
+        />
       )}
 
       {/* STEP 4: Màn hình chào & Lễ tân */}
@@ -984,9 +851,23 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                 </div>
                 <div className="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-emerald-200/60 text-[11px]">
                   <div>Tạo vé đăng ký: {dryRunResult.checks.registration ? "Đạt" : "Chưa đạt"}</div>
-                  <div>Gửi email xác nhận: {dryRunResult.checks.email ? "Đạt" : "Chưa đạt"}</div>
+                  <div>
+                    Gửi email xác nhận:{" "}
+                    {dryRunResult.checks.email
+                      ? `Đạt${dryRunResult.metrics?.emailLogStatus ? ` (${dryRunResult.metrics.emailLogStatus})` : ""}`
+                      : "Chưa đạt"}
+                  </div>
                   <div>Quét mã QR tại quầy: {dryRunResult.checks.checkin ? "Đạt" : "Chưa đạt"}</div>
-                  <div>Màn hình chào &lt;2s: {dryRunResult.checks.lcd ? "Đạt" : "Chưa đạt"}</div>
+                  <div>
+                    Màn hình chào ≤2s:{" "}
+                    {dryRunResult.checks.lcd
+                      ? `Đạt${
+                          dryRunResult.metrics?.lcdElapsedMs != null
+                            ? ` (${dryRunResult.metrics.lcdElapsedMs}ms)`
+                            : ""
+                        }`
+                      : "Chưa đạt"}
+                  </div>
                 </div>
               </div>
             )}

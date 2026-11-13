@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { renderInvitationCard, getInvitationFilename } from "@/lib/ticket/render";
+import { getInvitationFilename } from "@/lib/ticket/render";
+import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 
@@ -89,19 +90,21 @@ export async function GET(
       ? await getEffectiveEventDomainInfo(event.id, event.slug)
       : null;
 
-    const pngBuffer = await renderInvitationCard({
-      ticketCode: ticketCodeVal,
-      signature: ticketSigVal,
-      eventName: event?.name || "Picity Event",
-      startsAt: event?.startsAt || new Date().toISOString(),
-      location: event?.location || "Trung tâm hội nghị",
-      fullName: reg.fullName,
-      attendeeTypeName: attendeeType?.name,
+    const { buffer: pngBuffer } = await renderRegistrationInvitationCard({
+      registration: reg,
+      event: event || {
+        id: reg.eventId,
+        tenantId: reg.tenantId,
+        name: "Picity Event",
+        slug: "",
+        startsAt: new Date().toISOString(),
+        location: "Trung tâm hội nghị",
+      },
       agencyName: agency?.name,
+      attendeeTypeName: attendeeType?.name,
       timeSlotLabel,
-      avatarUrl: reg.avatarUrl,
-      brandOverride: (event?.brandOverride as any) || undefined,
-      domain: effectiveDomain?.baseUrl,
+      effectiveBaseUrl: effectiveDomain?.baseUrl,
+      upload: false,
     });
 
     const disposition = isDownload

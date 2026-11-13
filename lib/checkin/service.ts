@@ -181,7 +181,7 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     expiresAt = new Date(end.getTime() + 12 * 60 * 60 * 1000);
   }
 
-  if (now > expiresAt) {
+  if (!input.ignoreExpiry && now > expiresAt) {
     return {
       result: "EXPIRED",
       message: "Vé đã hết hạn sử dụng",

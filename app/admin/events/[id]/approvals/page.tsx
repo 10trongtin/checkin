@@ -87,9 +87,13 @@ export default function ApprovalsPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between pb-6 border-b border-slate-200">
         <div>
-          <div className="flex items-center space-x-2 text-xs text-slate-500 mb-1">
+          <div className="flex items-center space-x-3 text-xs text-slate-500 mb-1">
             <Link href={`/admin/events/${eventId}/dashboard`} className="hover:underline">
               ← Bảng điều khiển sự kiện
+            </Link>
+            <span>•</span>
+            <Link href={`/admin/events/${eventId}/registrations`} className="hover:underline text-blue-900 font-semibold">
+              Danh sách đăng ký →
             </Link>
           </div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">

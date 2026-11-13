@@ -1,14 +1,16 @@
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq, and, sql, desc, or, ilike } from "drizzle-orm";
+import { eq, and, sql, desc, or, ilike, inArray } from "drizzle-orm";
 import { EVENT_PRESETS, DEFAULT_ATTENDEE_TYPES } from "@/lib/presets";
 import { resolveBranding } from "@/lib/registration/service";
 import { checkOpenEventsLimit } from "@/lib/saas/limits";
 import { invalidateHostCache } from "@/lib/saas/host";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { logAudit } from "@/lib/audit/log";
+import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
+import { enqueueJob } from "@/lib/jobs/queue";
 import * as XLSX from "xlsx";
-import { randomBytes } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
 
 export interface CreateEventInput {
@@ -226,6 +228,55 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     )
     .orderBy(schema.eventTimeSlots.sortOrder);
 
+  // Registration counts & template lock indicator (§19.2)
+  const [regCounts] = await db
+    .select({
+      total: sql<number>`count(*)::int`,
+      active: sql<number>`count(*) filter (where ${schema.registrations.status} not in ('CANCELLED', 'REJECTED'))::int`,
+    })
+    .from(schema.registrations)
+    .where(
+      and(
+        eq(schema.registrations.tenantId, tenantId),
+        eq(schema.registrations.eventId, eventId)
+      )
+    );
+  const totalRegistrationCount = Number(regCounts?.total || 0);
+  const activeRegistrationCount = Number(regCounts?.active || 0);
+  const isTemplateLocked =
+    (event.status === "OPEN" || event.status === "CLOSED") && totalRegistrationCount > 0;
+
+  // Invite list stats
+  const [inviteStatsRow] = await db
+    .select({
+      totalInvited: sql<number>`count(*)::int`,
+      totalClaimed: sql<number>`count(*) filter (where ${schema.inviteListEntries.status} = 'CLAIMED')::int`,
+    })
+    .from(schema.inviteListEntries)
+    .where(
+      and(
+        eq(schema.inviteListEntries.tenantId, tenantId),
+        eq(schema.inviteListEntries.eventId, eventId)
+      )
+    );
+
+  // Integration summary (never exposes signing secret)
+  const [integrationRow] = await db
+    .select({
+      enabled: schema.eventIntegrations.enabled,
+      destinationUrl: schema.eventIntegrations.destinationUrl,
+      events: schema.eventIntegrations.events,
+      signingSecretEncrypted: schema.eventIntegrations.signingSecretEncrypted,
+    })
+    .from(schema.eventIntegrations)
+    .where(
+      and(
+        eq(schema.eventIntegrations.tenantId, tenantId),
+        eq(schema.eventIntegrations.eventId, eventId)
+      )
+    )
+    .limit(1);
+
   const effectiveUrls = await getEffectiveEventDomainInfo(event.id, event.slug);
 
   return {
@@ -236,6 +287,28 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     attendeeTypes: attendeeTypeList,
     timeSlots: slotList,
     effectiveUrls,
+    registrationCounts: {
+      total: totalRegistrationCount,
+      active: activeRegistrationCount,
+    },
+    isTemplateLocked,
+    inviteStats: {
+      totalInvited: Number(inviteStatsRow?.totalInvited || 0),
+      totalClaimed: Number(inviteStatsRow?.totalClaimed || 0),
+    },
+    integration: integrationRow
+      ? {
+          enabled: integrationRow.enabled,
+          destinationUrl: integrationRow.destinationUrl,
+          events: (integrationRow.events as string[]) || [],
+          hasSigningSecret: Boolean(integrationRow.signingSecretEncrypted),
+        }
+      : {
+          enabled: false,
+          destinationUrl: "",
+          events: ["REGISTRATION_CREATED", "REGISTRATION_APPROVED", "CHECKED_IN"],
+          hasSigningSecret: false,
+        },
   };
 }
 
@@ -393,6 +466,50 @@ export async function createAdminEvent(
         name: agName,
         isActive: true,
       });
+    }
+
+    // 2b. Seed default editable time slots when slotsEnabled is true (§25.3, #5)
+    if (eventRow.slotsEnabled) {
+      const startMs = startsAt.getTime();
+      const endMs = endsAt.getTime();
+      const durationMs = endMs - startMs;
+
+      if (durationMs >= 2 * 3600 * 1000) {
+        const midIso = new Date(startMs + Math.floor(durationMs / 2)).toISOString();
+        await tx.insert(schema.eventTimeSlots).values([
+          {
+            tenantId,
+            eventId: eventRow.id,
+            label: "Ca 1 (Đầu giờ)",
+            startsAt: startsAt.toISOString(),
+            endsAt: midIso,
+            capacity: null,
+            sortOrder: 1,
+            isActive: true,
+          },
+          {
+            tenantId,
+            eventId: eventRow.id,
+            label: "Ca 2 (Cuối giờ)",
+            startsAt: midIso,
+            endsAt: endsAt.toISOString(),
+            capacity: null,
+            sortOrder: 2,
+            isActive: true,
+          },
+        ]);
+      } else {
+        await tx.insert(schema.eventTimeSlots).values({
+          tenantId,
+          eventId: eventRow.id,
+          label: "Ca tham quan chính",
+          startsAt: startsAt.toISOString(),
+          endsAt: endsAt.toISOString(),
+          capacity: null,
+          sortOrder: 1,
+          isActive: true,
+        });
+      }
     }
 
     // 3. If created by an EVENT_MANAGER, automatically assign them to this event (§11)
@@ -654,11 +771,11 @@ export async function updateAdminEvent(
     );
   const totalRegistrations = Number(regCount[0]?.count) || 0;
 
-  // RULE §19.2, §15: Template Lock check when event is OPEN and has registrations
-  if (existing.status === "OPEN" && totalRegistrations > 0) {
-    const oldTemplateId = (existing.invitationConfig as any)?.templateId;
+  // RULE §19.2, §15: Template Lock check once event has opened (OPEN/CLOSED) and has registrations
+  if ((existing.status === "OPEN" || existing.status === "CLOSED") && totalRegistrations > 0) {
+    const oldTemplateId = (existing.invitationConfig as any)?.templateId || null;
     const newTemplateId = (input.invitationConfig as any)?.templateId;
-    if (newTemplateId && oldTemplateId && newTemplateId !== oldTemplateId) {
+    if (input.invitationConfig !== undefined && newTemplateId && newTemplateId !== oldTemplateId) {
       const error: any = new Error(
         "Mẫu thiệp đã bị khoá vì sự kiện đã mở đăng ký và có người đăng ký. Vui lòng dùng luồng đổi mẫu có tạo lại thiệp và gửi lại email."
       );
@@ -824,6 +941,199 @@ export async function updateAdminEvent(
   }
 
   return updatedEvent;
+}
+
+/**
+ * 4-step Admin Template Change flow after event OPEN (§19.2, API #10):
+ * 1) Validates new templateId
+ * 2) Updates events.invitationConfig.templateId + re-renders cards for all active registrations
+ * 3) Optionally queues/sends INVITATION emails to active registrations (required for full completion §19.2)
+ * 4) Supports instant revert back to previousTemplateId inside the same Admin session + audit log.
+ */
+export async function changeEventTemplate(params: {
+  tenantId: string;
+  userId: string;
+  eventId: string;
+  templateId: string;
+  resendEmails: boolean;
+  isRevert?: boolean;
+}): Promise<{
+  previousTemplateId: string | null;
+  newTemplateId: string;
+  newTemplateKey: string;
+  reRenderedCount: number;
+  queuedEmailCount: number;
+  activeRegistrationCount: number;
+}> {
+  const { tenantId, userId, eventId, templateId, resendEmails, isRevert = false } = params;
+
+  const [event] = await db
+    .select()
+    .from(schema.events)
+    .where(and(eq(schema.events.id, eventId), eq(schema.events.tenantId, tenantId)))
+    .limit(1);
+
+  if (!event) {
+    const error: any = new Error("Sự kiện không tồn tại");
+    error.statusCode = 404;
+    error.code = "EVENT_NOT_FOUND";
+    throw error;
+  }
+
+  const [targetTemplate] = await db
+    .select()
+    .from(schema.invitationTemplates)
+    .where(
+      and(
+        eq(schema.invitationTemplates.id, templateId),
+        eq(schema.invitationTemplates.isActive, true)
+      )
+    )
+    .limit(1);
+
+  if (!targetTemplate) {
+    const error: any = new Error("Mẫu thiệp không tồn tại hoặc không hoạt động");
+    error.statusCode = 422;
+    error.code = "TEMPLATE_NOT_FOUND";
+    throw error;
+  }
+
+  const prevInvConfig =
+    typeof event.invitationConfig === "object" && event.invitationConfig
+      ? (event.invitationConfig as Record<string, any>)
+      : {};
+  let previousTemplateId: string | null = prevInvConfig.templateId || null;
+  if (!previousTemplateId) {
+    const [defaultTmpl] = await db
+      .select({ id: schema.invitationTemplates.id })
+      .from(schema.invitationTemplates)
+      .where(eq(schema.invitationTemplates.isActive, true))
+      .orderBy(schema.invitationTemplates.sortOrder)
+      .limit(1);
+    previousTemplateId = defaultTmpl?.id || null;
+  }
+
+  const nextInvConfig = {
+    ...prevInvConfig,
+    templateId: targetTemplate.id,
+  };
+
+  const nowIso = new Date().toISOString();
+  const [updatedEvent] = await db
+    .update(schema.events)
+    .set({
+      invitationConfig: nextInvConfig,
+      updatedAt: nowIso,
+    })
+    .where(and(eq(schema.events.id, eventId), eq(schema.events.tenantId, tenantId)))
+    .returning();
+
+  const [tenantRow] = await db
+    .select({ brandConfig: schema.tenants.brandConfig })
+    .from(schema.tenants)
+    .where(eq(schema.tenants.id, tenantId))
+    .limit(1);
+  const effectiveDomain = await getEffectiveEventDomainInfo(event.id, event.slug);
+
+  const [agencyRows, attendeeTypeRows, slotRows, activeRegs] = await Promise.all([
+    db.select().from(schema.agencies).where(eq(schema.agencies.eventId, eventId)),
+    db.select().from(schema.attendeeTypes).where(eq(schema.attendeeTypes.eventId, eventId)),
+    db.select().from(schema.eventTimeSlots).where(eq(schema.eventTimeSlots.eventId, eventId)),
+    db
+      .select()
+      .from(schema.registrations)
+      .where(
+        and(
+          eq(schema.registrations.tenantId, tenantId),
+          eq(schema.registrations.eventId, eventId),
+          sql`${schema.registrations.status} not in ('CANCELLED', 'REJECTED')`
+        )
+      ),
+  ]);
+
+  const agencyMap = new Map(agencyRows.map((a) => [a.id, a.name]));
+  const typeMap = new Map(attendeeTypeRows.map((t) => [t.id, t.name]));
+  const slotMap = new Map(slotRows.map((s) => [s.id, s.label]));
+
+  let reRenderedCount = 0;
+  let queuedEmailCount = 0;
+  const batchTs = Date.now();
+
+  for (const reg of activeRegs) {
+    if (reg.ticketCode && reg.ticketSignature) {
+      const rendered = await renderRegistrationInvitationCard({
+        registration: reg,
+        event: updatedEvent || event,
+        agencyName: agencyMap.get(reg.agencyId) || "Khách mời",
+        attendeeTypeName: typeMap.get(reg.attendeeTypeId) || "Khách",
+        timeSlotLabel: reg.timeSlotId ? slotMap.get(reg.timeSlotId) : undefined,
+        effectiveBaseUrl: effectiveDomain.baseUrl,
+        tenantBrandConfig: tenantRow?.brandConfig || null,
+        upload: true,
+      });
+
+      if (rendered.imageUrl) {
+        await db
+          .update(schema.registrations)
+          .set({ invitationImageUrl: rendered.imageUrl, updatedAt: new Date().toISOString() })
+          .where(eq(schema.registrations.id, reg.id));
+      }
+      reRenderedCount++;
+
+      if (resendEmails && reg.email && reg.email.trim()) {
+        const emailLogId = randomUUID();
+        await db.insert(schema.emailLogs).values({
+          id: emailLogId,
+          tenantId,
+          registrationId: reg.id,
+          eventId,
+          type: "INVITATION",
+          toEmail: reg.email,
+          subject: `Thiệp mời (cập nhật): ${event.name} — Mã vé ${reg.ticketCode}`,
+          status: "QUEUED",
+          sentBy: "ADMIN",
+        });
+
+        await enqueueJob({
+          tenantId,
+          type: "SEND_EMAIL",
+          payload: {
+            registrationId: reg.id,
+            type: "INVITATION",
+            sentBy: "ADMIN",
+            emailLogId,
+          },
+          dedupeKey: `template_change:${eventId}:${reg.id}:${batchTs}`,
+        });
+        queuedEmailCount++;
+      }
+    }
+  }
+
+  await logAudit({
+    tenantId,
+    actorUserId: userId,
+    action: isRevert ? "invitation.template.revert" : "invitation.template.change",
+    entityType: "event",
+    entityId: eventId,
+    detail: {
+      previousTemplateId,
+      newTemplateId: targetTemplate.id,
+      newTemplateKey: targetTemplate.key,
+      reRenderedCount,
+      queuedEmailCount,
+      resendEmails,
+    },
+  });
+
+  return {
+    previousTemplateId,
+    newTemplateId: targetTemplate.id,
+    newTemplateKey: targetTemplate.key,
+    reRenderedCount,
+    queuedEmailCount,
+    activeRegistrationCount: activeRegs.length,
+  };
 }
 
 /**

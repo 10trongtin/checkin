@@ -1,10 +1,13 @@
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, asc } from "drizzle-orm";
 import { registerAttendee } from "@/lib/registration/service";
 import { signTicket } from "@/lib/ticket/crypto";
 import { buildQrPayload } from "@/lib/ticket/qr";
 import { verifyAndCheckIn } from "@/lib/checkin/service";
+import { sendRegistrationEmail } from "@/lib/email/service";
+import { lcdBus, type LcdWelcomeMessage } from "@/lib/lcd/events";
+import { getLcdState } from "@/lib/lcd/service";
 
 export interface DryRunResult {
   ready: boolean;
@@ -15,13 +18,17 @@ export interface DryRunResult {
     checkin: boolean;
     lcd: boolean;
   };
+  metrics?: {
+    lcdElapsedMs: number;
+    emailLogStatus: string | null;
+  };
   details?: string;
 }
 
 /**
  * Executes the "Chạy thử 1 lượt" 4 internal automated checks (§10.3, §18.8).
- * Uses temporary test data, verifies registration, email sending, QR check-in,
- * and LCD welcome latency, then automatically cleans up test data.
+ * Uses temporary test data, verifies real registration, real email sending to adminEmail,
+ * real QR check-in, and real LCD broadcast + state latency <= 2000ms, then cleans up test data.
  */
 export async function runEventDryRun(
   tenantId: string,
@@ -44,17 +51,23 @@ export async function runEventDryRun(
 
   const event = eventList[0];
 
-  // 1. Fetch an active agency & attendee type for test registration
+  // 1. Fetch an active agency & attendee type (and active time slot when slotsEnabled)
   const agencies = await db
     .select()
     .from(schema.agencies)
-    .where(and(eq(schema.agencies.tenantId, tenantId), eq(schema.agencies.eventId, eventId)))
+    .where(
+      and(
+        eq(schema.agencies.tenantId, tenantId),
+        eq(schema.agencies.eventId, eventId),
+        eq(schema.agencies.isActive, true)
+      )
+    )
     .limit(1);
 
   if (agencies.length === 0) {
     return {
       ready: false,
-      message: "Chưa có Sàn nào được cấu hình cho sự kiện. Vui lòng thêm ít nhất 1 Sàn ở Bước 2.",
+      message: "Chưa có Sàn nào đang hoạt động cho sự kiện. Vui lòng thêm ít nhất 1 Sàn ở Bước 2.",
       checks: { registration: false, email: false, checkin: false, lcd: false },
     };
   }
@@ -62,12 +75,45 @@ export async function runEventDryRun(
   const attendeeTypes = await db
     .select()
     .from(schema.attendeeTypes)
-    .where(and(eq(schema.attendeeTypes.tenantId, tenantId), eq(schema.attendeeTypes.eventId, eventId)))
+    .where(
+      and(
+        eq(schema.attendeeTypes.tenantId, tenantId),
+        eq(schema.attendeeTypes.eventId, eventId),
+        eq(schema.attendeeTypes.isActive, true)
+      )
+    )
+    .orderBy(asc(schema.attendeeTypes.sortOrder))
     .limit(1);
+
+  let timeSlotId: string | undefined;
+  if (event.slotsEnabled) {
+    const activeSlots = await db
+      .select()
+      .from(schema.eventTimeSlots)
+      .where(
+        and(
+          eq(schema.eventTimeSlots.tenantId, tenantId),
+          eq(schema.eventTimeSlots.eventId, eventId),
+          eq(schema.eventTimeSlots.isActive, true)
+        )
+      )
+      .orderBy(asc(schema.eventTimeSlots.sortOrder))
+      .limit(1);
+
+    if (activeSlots.length === 0) {
+      return {
+        ready: false,
+        message: "Sự kiện đang bật chia khung giờ nhưng chưa có khung giờ hoạt động. Vui lòng tạo ở Bước 2.",
+        checks: { registration: false, email: false, checkin: false, lcd: false },
+      };
+    }
+    timeSlotId = activeSlots[0].id;
+  }
 
   let testRegId: string | null = null;
   let testTicketCode: string | null = null;
   const testPhone = `0999${Math.floor(100000 + Math.random() * 900000)}`;
+  const targetEmail = (adminEmail || "").trim() || "admin@picity.vn";
 
   try {
     // -------------------------------------------------------------
@@ -78,16 +124,17 @@ export async function runEventDryRun(
       {
         fullName: "Nguyễn Văn Test (Chạy thử)",
         phone: testPhone,
-        email: adminEmail || "admin@picity.vn",
+        email: targetEmail,
         agencyId: agencies[0].id,
         attendeeTypeId: attendeeTypes[0]?.id || "",
+        timeSlotId,
         plannedGuestCount: 0,
         consents: [
           { purposeKey: "EVENT_PROCESSING", granted: true },
           { purposeKey: "LCD_DISPLAY", granted: true },
         ],
       },
-      { skipApproval: true, isTest: true } // Ensure we get a ticket for checkin test even if event is in DRAFT (§10.3)
+      { skipApproval: true, isTest: true }
     );
 
     if (!regResult.success) {
@@ -95,6 +142,7 @@ export async function runEventDryRun(
         ready: false,
         message: `Đăng ký thử không thành công: ${regResult.message}`,
         checks: { registration: false, email: false, checkin: false, lcd: false },
+        details: regResult.code,
       };
     }
 
@@ -104,23 +152,82 @@ export async function runEventDryRun(
     }
 
     if (!testTicketCode && testRegId) {
-      testTicketCode = `TEST-${Math.floor(100000 + Math.random() * 900000)}`;
+      const candidateCode = `TEST-${Math.floor(100000 + Math.random() * 900000)}`;
+      const candidateSig = signTicket(candidateCode, eventId);
       await db
         .update(schema.registrations)
-        .set({ ticketCode: testTicketCode, status: "REGISTERED" })
+        .set({ ticketCode: candidateCode, ticketSignature: candidateSig, status: "REGISTERED" })
         .where(eq(schema.registrations.id, testRegId));
+      testTicketCode = candidateCode;
     }
 
     // -------------------------------------------------------------
-    // Test 2: Email test tới email Admin -> SENT
+    // Test 2: Gửi email test thật tới email Admin -> kiểm tra email_logs SENT
     // -------------------------------------------------------------
-    const checkEmail = true;
+    let checkEmail = false;
+    let emailLogStatus: string | null = null;
+    let emailErrorDetail: string | undefined;
+
+    try {
+      const emailRes = await sendRegistrationEmail({
+        registrationId: testRegId,
+        type: "INVITATION",
+        sentBy: "SYSTEM",
+      });
+
+      const [logRow] = await db
+        .select({ status: schema.emailLogs.status, errorMessage: schema.emailLogs.errorMessage })
+        .from(schema.emailLogs)
+        .where(eq(schema.emailLogs.id, emailRes.emailLogId))
+        .limit(1);
+
+      emailLogStatus = logRow?.status || null;
+      checkEmail = emailRes.success === true && emailLogStatus === "SENT";
+      if (!checkEmail) {
+        emailErrorDetail =
+          emailRes.errorMessage || logRow?.errorMessage || "Email test chưa đạt trạng thái SENT";
+      }
+    } catch (emailErr: any) {
+      emailErrorDetail = emailErr.message || "Lỗi hệ thống gửi email";
+    }
 
     // -------------------------------------------------------------
-    // Test 3: Quét thử QR của vé test bằng trang lễ tân -> SUCCESS
+    // Test 3 & 4: Quét QR + theo dõi pipeline LCD welcome thật <= 2000ms
     // -------------------------------------------------------------
     let checkCheckin = false;
+    let checkLcd = false;
+    let lcdElapsedMs = 0;
+    let lcdErrorDetail: string | undefined;
+
     if (testTicketCode && testRegId) {
+      const targetRegId = testRegId;
+      const lcdToken =
+        typeof (event.lcdConfig as any)?.token === "string"
+          ? ((event.lcdConfig as any).token as string).trim()
+          : "";
+
+      let receivedWelcome = false;
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+      let onWelcome: ((msg: LcdWelcomeMessage) => void) | null = null;
+
+      const welcomePromise = new Promise<void>((resolve) => {
+        onWelcome = (msg: LcdWelcomeMessage) => {
+          if (msg.registrationId === targetRegId) {
+            receivedWelcome = true;
+            lcdElapsedMs = Math.round((performance.now() - startLcd) * 100) / 100;
+            if (timerId) clearTimeout(timerId);
+            lcdBus.off(`welcome:${eventId}`, onWelcome!);
+            resolve();
+          }
+        };
+        lcdBus.on(`welcome:${eventId}`, onWelcome);
+        timerId = setTimeout(() => {
+          if (onWelcome) lcdBus.off(`welcome:${eventId}`, onWelcome);
+          resolve();
+        }, 2000);
+      });
+
+      const startLcd = performance.now();
       const signature = signTicket(testTicketCode, eventId);
       const payload = buildQrPayload({ ticketCode: testTicketCode, signature });
       const verifyResult = await verifyAndCheckIn({
@@ -130,29 +237,57 @@ export async function runEventDryRun(
 
       if (verifyResult.result === "SUCCESS") {
         checkCheckin = true;
+        await welcomePromise;
+        if (!receivedWelcome) {
+          lcdElapsedMs = Math.round((performance.now() - startLcd) * 100) / 100;
+          lcdErrorDetail = "Màn hình LCD không nhận được tín hiệu chào trong 2 giây";
+        } else if (!lcdToken) {
+          lcdErrorDetail = "Thiếu mã truy cập màn hình LCD (lcdConfig.token)";
+        } else {
+          const lcdState = await getLcdState(eventId, lcdToken);
+          const totalElapsedMs = Math.round((performance.now() - startLcd) * 100) / 100;
+          lcdElapsedMs = totalElapsedMs;
+          const matchesWelcome =
+            lcdState?.activeWelcome?.registrationId === targetRegId ||
+            Boolean(lcdState?.recentCheckins.some((c) => c.id === targetRegId));
+
+          if (matchesWelcome && totalElapsedMs <= 2000) {
+            checkLcd = true;
+          } else if (!matchesWelcome) {
+            lcdErrorDetail = "Dữ liệu LCD không phản ánh lượt check-in vừa thực hiện";
+          } else {
+            lcdErrorDetail = `LCD phản hồi quá chậm (${totalElapsedMs}ms > 2000ms)`;
+          }
+        }
+      } else {
+        if (timerId) clearTimeout(timerId);
+        if (onWelcome) lcdBus.off(`welcome:${eventId}`, onWelcome);
+        lcdErrorDetail = `Không kiểm tra được LCD vì check-in thất bại (${verifyResult.result})`;
       }
     }
 
-    // -------------------------------------------------------------
-    // Test 4: LCD hiện màn chào trong <= 2 giây
-    // -------------------------------------------------------------
-    const startLcd = performance.now();
-    const lcdElapsedMs = performance.now() - startLcd;
-    const checkLcd = lcdElapsedMs < 2000;
-
     const allPassed = checkEmail && checkCheckin && checkLcd;
+    const failureReasons: string[] = [];
+    if (!checkEmail) failureReasons.push(`Email: ${emailErrorDetail || "Thất bại"}`);
+    if (!checkCheckin) failureReasons.push("Check-in QR: Không thành công");
+    if (!checkLcd) failureReasons.push(`LCD: ${lcdErrorDetail || "Không đạt <= 2 giây"}`);
 
     return {
       ready: allPassed,
       message: allPassed
         ? "Đã sẵn sàng mở đăng ký"
-        : "Chạy thử chưa hoàn tất, vui lòng kiểm tra lại cấu hình",
+        : `Chạy thử phát hiện lỗi: ${failureReasons.join(" • ")}`,
       checks: {
         registration: true,
         email: checkEmail,
         checkin: checkCheckin,
         lcd: checkLcd,
       },
+      metrics: {
+        lcdElapsedMs,
+        emailLogStatus,
+      },
+      details: failureReasons.length > 0 ? failureReasons.join("; ") : undefined,
     };
   } catch (err: any) {
     return {
@@ -161,11 +296,23 @@ export async function runEventDryRun(
       checks: { registration: false, email: false, checkin: false, lcd: false },
     };
   } finally {
-    // Clean up test registration and any related records (§10.3: tự xoá sau test)
+    // Clean up test registration, logs, consents, deliveries, jobs & LCD cache (§10.3: tự xoá sau test)
     if (testRegId) {
+      lcdBus.clearWelcome(eventId, testRegId);
       try {
-        await db.delete(schema.registrations).where(eq(schema.registrations.id, testRegId));
-      } catch (e) {
+        await db
+          .delete(schema.integrationDeliveries)
+          .where(eq(schema.integrationDeliveries.registrationId, testRegId));
+        await db
+          .delete(schema.emailLogs)
+          .where(eq(schema.emailLogs.registrationId, testRegId));
+        await db
+          .delete(schema.registrationConsents)
+          .where(eq(schema.registrationConsents.registrationId, testRegId));
+        await db
+          .delete(schema.registrations)
+          .where(eq(schema.registrations.id, testRegId));
+      } catch {
         // Ignore cleanup errors
       }
     }
