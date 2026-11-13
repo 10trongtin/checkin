@@ -44,6 +44,21 @@ export async function POST(request: NextRequest) {
 
     await requireEventAccess(ctx, eventId, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
 
+    const hasEventConsent =
+      Array.isArray(consents) &&
+      consents.some((c: any) => c?.purposeKey === "EVENT_PROCESSING" && c?.granted === true);
+    if (!hasEventConsent) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "CONSENT_REQUIRED",
+            message: "Khách cần đồng ý mục đích xử lý dữ liệu tổ chức sự kiện trước khi đăng ký tại quầy",
+          },
+        },
+        { status: 422 }
+      );
+    }
+
     const result = await walkInRegisterAndCheckIn({
       eventId,
       fullName,
@@ -64,7 +79,7 @@ export async function POST(request: NextRequest) {
 
     if (!result.success) {
       const code = result.error?.code || "WALK_IN_FAILED";
-      const status = code.endsWith("_FULL") ? 409 : 422;
+      const status = code.endsWith("_FULL") || code === "DUPLICATE_PHONE" ? 409 : 422;
       return NextResponse.json({ error: result.error }, { status });
     }
 

@@ -442,12 +442,34 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
       expect(checkinRes.avatarUrl).toBeNull();
     });
 
-    it("validates LCD token properly (§10.2)", async () => {
+    it("validates LCD token properly without falling back to eventId (§10.2, #15)", async () => {
       const validCheck = await validateLcdToken(eventId, lcdToken);
       expect(validCheck.valid).toBe(true);
 
       const invalidCheck = await validateLcdToken(eventId, "wrong-token-123");
       expect(invalidCheck.valid).toBe(false);
+
+      const eventIdFallbackCheck = await validateLcdToken(eventId, eventId);
+      expect(eventIdFallbackCheck.valid).toBe(false);
+
+      const [evNoToken] = await db
+        .insert(schema.events)
+        .values({
+          tenantId,
+          createdBy: userId,
+          name: "Sự kiện thiếu LCD token",
+          slug: `su-kien-thieu-lcd-${Date.now()}`,
+          startsAt: new Date().toISOString(),
+          endsAt: new Date(Date.now() + 3600000).toISOString(),
+          location: "Phòng họp",
+          registrationDeadline: new Date().toISOString(),
+          lcdConfig: {},
+          status: "OPEN",
+        })
+        .returning();
+
+      const missingTokenCheck = await validateLcdToken(evNoToken.id, evNoToken.id);
+      expect(missingTokenCheck.valid).toBe(false);
     });
 
     it("retrieves LCD state snapshot with realtime counters and recent check-ins", async () => {
@@ -511,6 +533,36 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
       expect(lookup.found).toBe(true);
       expect(lookup.registration?.fullName).toBe("Đỗ Tra Mã");
       expect(lookup.registration?.status).toBe("REGISTERED");
+    });
+
+    it("normalizes +84 and 84 phone prefixes during manual lookup (#15)", async () => {
+      const plus84 = await manualLookup({ eventId, phone: "+84 907 891 234" });
+      expect(plus84.found).toBe(true);
+      expect(plus84.registration?.fullName).toBe("Hoàng Tra Tay");
+
+      const bare84 = await manualLookup({ eventId, phone: "84907891234" });
+      expect(bare84.found).toBe(true);
+      expect(bare84.registration?.fullName).toBe("Hoàng Tra Tay");
+    });
+
+    it("blocks check-in of PENDING_APPROVAL registration (#3)", async () => {
+      const pendingCode = generateTicketCode("PCT");
+      await db.insert(schema.registrations).values({
+        tenantId,
+        eventId,
+        agencyId,
+        attendeeTypeId: attendeeTypeIdStandard,
+        fullName: "Nguyễn Chờ Duyệt",
+        phone: "0909888777",
+        email: "choduyet@picity.vn",
+        ticketCode: pendingCode,
+        ticketSignature: signTicket(pendingCode, eventId),
+        status: "PENDING_APPROVAL",
+      });
+
+      const res = await verifyAndCheckIn({ ticketCode: pendingCode, eventId });
+      expect(res.result).toBe("INVALID");
+      expect(res.message).toContain("chờ duyệt");
     });
   });
 
@@ -616,6 +668,138 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
         );
       expect(audit.length).toBeGreaterThan(0);
       expect((audit[0].detail as any).overrideReason).toBe("Khách mời của Lãnh đạo cấp cao");
+    });
+
+    it("blocks duplicate phone, enforces 4-tier quotas, and enqueues walk-in jobs (#3)", async () => {
+      const [evTier] = await db
+        .insert(schema.events)
+        .values({
+          tenantId,
+          createdBy: userId,
+          name: "Sự kiện kiểm tra 4 tầng tại quầy",
+          slug: `su-kien-4-tang-${Date.now()}`,
+          startsAt: new Date().toISOString(),
+          endsAt: new Date(Date.now() + 3600000).toISOString(),
+          location: "Hall A",
+          registrationDeadline: new Date().toISOString(),
+          capacity: 20,
+          slotsEnabled: true,
+          status: "OPEN",
+        })
+        .returning();
+
+      const [limitedAgency] = await db
+        .insert(schema.agencies)
+        .values({ tenantId, eventId: evTier.id, name: "Sàn Quota 2", quota: 2 })
+        .returning();
+      const [limitedType] = await db
+        .insert(schema.attendeeTypes)
+        .values({
+          tenantId,
+          eventId: evTier.id,
+          code: "VIP_Q",
+          name: "VIP Quota 1",
+          colorHex: "#D4AF37",
+          quota: 1,
+        })
+        .returning();
+      const [normalType] = await db
+        .insert(schema.attendeeTypes)
+        .values({
+          tenantId,
+          eventId: evTier.id,
+          code: "STD_Q",
+          name: "Chuẩn Unlimited",
+          colorHex: "#00D2D3",
+          quota: null,
+        })
+        .returning();
+      const [slotLimited] = await db
+        .insert(schema.eventTimeSlots)
+        .values({
+          tenantId,
+          eventId: evTier.id,
+          label: "Ca sáng (1 người)",
+          startsAt: new Date().toISOString(),
+          endsAt: new Date(Date.now() + 3600000).toISOString(),
+          capacity: 1,
+        })
+        .returning();
+
+      // 1. First walk-in fills slot + VIP_Q (with email -> enqueues RENDER, PUSH_REGISTRATION, SEND_EMAIL)
+      const first = await walkInRegisterAndCheckIn({
+        eventId: evTier.id,
+        fullName: "Khách Walkin Email",
+        phone: "+84931234567",
+        email: "walkin-job@picity.vn",
+        agencyId: limitedAgency.id,
+        attendeeTypeId: limitedType.id,
+        timeSlotId: slotLimited.id,
+        checkInNow: false,
+      });
+      expect(first.success).toBe(true);
+
+      const enqueuedJobs = await db
+        .select()
+        .from(schema.jobs)
+        .where(eq(schema.jobs.tenantId, tenantId));
+      expect(enqueuedJobs.some((j) => j.dedupeKey === `render:${first.registrationId}`)).toBe(true);
+      expect(enqueuedJobs.some((j) => j.dedupeKey === `push:created:${first.registrationId}`)).toBe(true);
+      expect(enqueuedJobs.some((j) => j.dedupeKey === `email_invitation:${first.registrationId}`)).toBe(true);
+
+      // 2. Duplicate normalized phone -> DUPLICATE_PHONE
+      const dup = await walkInRegisterAndCheckIn({
+        eventId: evTier.id,
+        fullName: "Trùng SĐT",
+        phone: "0931234567",
+        agencyId: limitedAgency.id,
+        attendeeTypeId: normalType.id,
+      });
+      expect(dup.success).toBe(false);
+      expect(dup.error?.code).toBe("DUPLICATE_PHONE");
+
+      // 3. Tier 2 SLOT_FULL
+      const slotFull = await walkInRegisterAndCheckIn({
+        eventId: evTier.id,
+        fullName: "Vượt Slot",
+        phone: "0931234568",
+        agencyId: limitedAgency.id,
+        attendeeTypeId: normalType.id,
+        timeSlotId: slotLimited.id,
+      });
+      expect(slotFull.success).toBe(false);
+      expect(slotFull.error?.code).toBe("SLOT_FULL");
+
+      // 4. Tier 4 TYPE_QUOTA_FULL
+      const typeFull = await walkInRegisterAndCheckIn({
+        eventId: evTier.id,
+        fullName: "Vượt Loại VIP",
+        phone: "0931234569",
+        agencyId: limitedAgency.id,
+        attendeeTypeId: limitedType.id,
+      });
+      expect(typeFull.success).toBe(false);
+      expect(typeFull.error?.code).toBe("TYPE_QUOTA_FULL");
+
+      // 5. Fill remaining Agency quota cleanly, then Tier 3 AGENCY_QUOTA_FULL
+      const second = await walkInRegisterAndCheckIn({
+        eventId: evTier.id,
+        fullName: "Khách thứ 2 của Sàn",
+        phone: "0931234570",
+        agencyId: limitedAgency.id,
+        attendeeTypeId: normalType.id,
+      });
+      expect(second.success).toBe(true);
+
+      const agencyFull = await walkInRegisterAndCheckIn({
+        eventId: evTier.id,
+        fullName: "Vượt Quota Sàn",
+        phone: "0931234571",
+        agencyId: limitedAgency.id,
+        attendeeTypeId: normalType.id,
+      });
+      expect(agencyFull.success).toBe(false);
+      expect(agencyFull.error?.code).toBe("AGENCY_QUOTA_FULL");
     });
   });
 

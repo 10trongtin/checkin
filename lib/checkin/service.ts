@@ -1,4 +1,4 @@
-import { eq, and, sql, desc } from "drizzle-orm";
+import { eq, and, sql, desc, inArray, notInArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { verifyTicketSignature, signTicket } from "@/lib/ticket/crypto";
@@ -6,6 +6,8 @@ import { generateTicketCode } from "@/lib/ticket/code";
 import { broadcastLcdWelcome, LcdWelcomeMessage } from "@/lib/lcd/events";
 import { dispatchDataPush } from "@/lib/integrations/push";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
+import { getEffectiveEventCapacity } from "@/lib/saas/limits";
+import { normalizePhone, normalizeAndValidateEmail } from "@/lib/registration/validation";
 import {
   CheckinResultCode,
   AttendeeTypeSummary,
@@ -144,9 +146,12 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
 
   const { reg, event, agency, attendeeType } = regList[0];
 
-  // If status is CANCELLED, REJECTED, or REVOKED
+  // If status is CANCELLED, REJECTED, or PENDING_APPROVAL
   if (reg.status === "CANCELLED" || reg.status === "REJECTED") {
     return { result: "INVALID", message: "Mã vé đã bị hủy hoặc từ chối" };
+  }
+  if (reg.status === "PENDING_APPROVAL") {
+    return { result: "INVALID", message: "Đăng ký đang chờ duyệt, chưa có vé hợp lệ" };
   }
 
   // 2. Check if belongs to current event session (§7.4)
@@ -334,7 +339,8 @@ export async function manualLookup(input: ManualLookupInput): Promise<ManualLook
   if (ticketCode) {
     condition = and(condition, eq(schema.registrations.ticketCode, ticketCode.trim().toUpperCase()));
   } else if (phone) {
-    const cleanPhone = phone.trim().replace(/\D/g, "");
+    const { normalized } = normalizePhone(phone);
+    const cleanPhone = normalized || phone.trim().replace(/\D/g, "");
     condition = and(condition, eq(schema.registrations.phone, cleanPhone));
   }
 
@@ -431,12 +437,120 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
   }
   const event = eventList[0];
 
-  const cleanPhone = phone.trim().replace(/\D/g, "");
-  const partySize = 1 + plannedGuestCount;
+  const phoneCheck = normalizePhone(phone);
+  if (!phoneCheck.valid) {
+    return {
+      success: false,
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Số điện thoại không hợp lệ (cần 10 chữ số bắt đầu bằng 0 hoặc +84)",
+      },
+    };
+  }
+  const cleanPhone = phoneCheck.normalized;
 
-  // 2. Capacity Check (§25.5) unless overridden
+  let normalizedEmail = "";
+  if (typeof email === "string" && email.trim().length > 0) {
+    const emailCheck = normalizeAndValidateEmail(email);
+    if (!emailCheck.valid) {
+      return {
+        success: false,
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Địa chỉ email không hợp lệ",
+        },
+      };
+    }
+    normalizedEmail = emailCheck.normalized;
+  }
+
+  const safePlannedGuests = Math.max(0, Math.min(10, Math.floor(plannedGuestCount || 0)));
+  const partySize = 1 + safePlannedGuests;
+
+  // 1b. Duplicate phone check (§6.5)
+  const existingPhoneRegs = await db
+    .select({ id: schema.registrations.id, status: schema.registrations.status })
+    .from(schema.registrations)
+    .where(
+      and(
+        eq(schema.registrations.eventId, eventId),
+        eq(schema.registrations.phone, cleanPhone),
+        notInArray(schema.registrations.status, ["CANCELLED", "REJECTED", "EXPIRED"])
+      )
+    )
+    .limit(1);
+
+  if (existingPhoneRegs.length > 0) {
+    return {
+      success: false,
+      error: {
+        code: "DUPLICATE_PHONE",
+        message: "Số điện thoại này đã đăng ký cho sự kiện",
+      },
+    };
+  }
+
+  // 1c. Validate Agency, AttendeeType (within tenant), and optional TimeSlot (within event)
+  const [agencyRows, typeRows, slotRows] = await Promise.all([
+    db
+      .select()
+      .from(schema.agencies)
+      .where(and(eq(schema.agencies.id, agencyId), eq(schema.agencies.tenantId, event.tenantId)))
+      .limit(1),
+    db
+      .select()
+      .from(schema.attendeeTypes)
+      .where(
+        and(
+          eq(schema.attendeeTypes.id, attendeeTypeId),
+          eq(schema.attendeeTypes.tenantId, event.tenantId)
+        )
+      )
+      .limit(1),
+    timeSlotId
+      ? db
+          .select()
+          .from(schema.eventTimeSlots)
+          .where(
+            and(
+              eq(schema.eventTimeSlots.id, timeSlotId),
+              eq(schema.eventTimeSlots.eventId, event.id)
+            )
+          )
+          .limit(1)
+      : Promise.resolve([]),
+  ]);
+
+  const agencyRow = agencyRows[0];
+  const typeRow = typeRows[0];
+  const slotRow = slotRows[0];
+
+  if (!agencyRow) {
+    return {
+      success: false,
+      error: { code: "INVALID_AGENCY", message: "Sàn / Đại lý không hợp lệ" },
+    };
+  }
+  if (!typeRow) {
+    return {
+      success: false,
+      error: { code: "INVALID_ATTENDEE_TYPE", message: "Loại người tham dự không hợp lệ" },
+    };
+  }
+  if (timeSlotId && !slotRow) {
+    return {
+      success: false,
+      error: { code: "INVALID_TIME_SLOT", message: "Khung giờ không hợp lệ" },
+    };
+  }
+
+  // 2. 4-Tier Capacity Check (§25.5) unless overridden
   if (!forceOverCapacity) {
-    if (event.capacity !== null && event.capacity !== undefined) {
+    const activeStatuses = ["PENDING_APPROVAL", "REGISTERED", "CHECKED_IN"] as const;
+
+    // Tier 1: Overall Event Capacity
+    const effectiveCap = await getEffectiveEventCapacity(event.tenantId, event.capacity);
+    if (effectiveCap !== null && effectiveCap !== undefined) {
       const currentEventGuests = await db
         .select({
           total: sql<number>`coalesce(sum(1 + ${schema.registrations.plannedGuestCount}), 0)::int`,
@@ -445,28 +559,114 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
         .where(
           and(
             eq(schema.registrations.eventId, eventId),
-            sql`${schema.registrations.status} not in ('CANCELLED', 'REJECTED')`
+            inArray(schema.registrations.status, [...activeStatuses])
           )
         );
 
-      if ((currentEventGuests[0]?.total || 0) + partySize > event.capacity) {
+      if ((currentEventGuests[0]?.total || 0) + partySize > effectiveCap) {
         return {
           success: false,
           error: {
             code: "EVENT_FULL",
-            message: "Sự kiện đã hết chỗ. Cần quyền vượt sức chứa để đăng ký tại quầy.",
+            message: "Sự kiện đã hết chỗ. Cần xác nhận vượt sức chứa để đăng ký tại quầy.",
+          },
+        };
+      }
+    }
+
+    // Tier 2: Time Slot Capacity
+    if (slotRow && slotRow.capacity !== null) {
+      const currentSlotGuests = await db
+        .select({
+          total: sql<number>`coalesce(sum(1 + ${schema.registrations.plannedGuestCount}), 0)::int`,
+        })
+        .from(schema.registrations)
+        .where(
+          and(
+            eq(schema.registrations.timeSlotId, slotRow.id),
+            inArray(schema.registrations.status, [...activeStatuses])
+          )
+        );
+
+      if ((currentSlotGuests[0]?.total || 0) + partySize > slotRow.capacity) {
+        return {
+          success: false,
+          error: {
+            code: "SLOT_FULL",
+            message: "Khung giờ đã chọn đã hết chỗ. Cần xác nhận vượt sức chứa để đăng ký tại quầy.",
+          },
+        };
+      }
+    }
+
+    // Tier 3: Agency Quota
+    if (agencyRow.quota !== null) {
+      const currentAgencyRegs = await db
+        .select({
+          total: sql<number>`count(*)::int`,
+        })
+        .from(schema.registrations)
+        .where(
+          and(
+            eq(schema.registrations.agencyId, agencyRow.id),
+            inArray(schema.registrations.status, [...activeStatuses])
+          )
+        );
+
+      if ((currentAgencyRegs[0]?.total || 0) + 1 > agencyRow.quota) {
+        return {
+          success: false,
+          error: {
+            code: "AGENCY_QUOTA_FULL",
+            message: "Sàn / Đại lý đã đủ hạn mức đăng ký. Cần xác nhận vượt sức chứa để tiếp tục.",
+          },
+        };
+      }
+    }
+
+    // Tier 4: Attendee Type Quota
+    if (typeRow.quota !== null) {
+      const currentTypeRegs = await db
+        .select({
+          total: sql<number>`count(*)::int`,
+        })
+        .from(schema.registrations)
+        .where(
+          and(
+            eq(schema.registrations.attendeeTypeId, typeRow.id),
+            inArray(schema.registrations.status, [...activeStatuses])
+          )
+        );
+
+      if ((currentTypeRegs[0]?.total || 0) + 1 > typeRow.quota) {
+        return {
+          success: false,
+          error: {
+            code: "TYPE_QUOTA_FULL",
+            message: "Loại người tham dự đã đủ hạn mức. Cần xác nhận vượt sức chứa để tiếp tục.",
           },
         };
       }
     }
   } else {
+    const cleanReason = typeof overrideReason === "string" ? overrideReason.trim() : "";
+    if (!cleanReason) {
+      return {
+        success: false,
+        error: {
+          code: "OVERRIDE_REASON_REQUIRED",
+          message: "Vui lòng nhập lý do khi vượt sức chứa",
+        },
+      };
+    }
+
     // Record override audit log (§25.6)
     await db.insert(schema.auditLogs).values({
       tenantId: event.tenantId,
       actorUserId: checkedInBy || null,
       action: "registration.walk_in.over_capacity_override",
       entityType: "registration",
-      detail: { eventId, fullName, cleanPhone, overrideReason },
+      detail: { eventId, fullName, cleanPhone, overrideReason: cleanReason },
     });
   }
 
@@ -476,7 +676,8 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
 
   const initialStatus = checkInNow ? "CHECKED_IN" : "REGISTERED";
   const nowIso = new Date().toISOString();
-  const effectiveActualGuests = typeof actualGuestCount === "number" ? actualGuestCount : plannedGuestCount;
+  const effectiveActualGuests =
+    typeof actualGuestCount === "number" ? actualGuestCount : safePlannedGuests;
   const effectivePartySize = 1 + effectiveActualGuests;
 
   const insertedReg = await db
@@ -484,13 +685,13 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     .values({
       tenantId: event.tenantId,
       eventId: event.id,
-      agencyId,
-      attendeeTypeId,
-      timeSlotId: timeSlotId || null,
+      agencyId: agencyRow.id,
+      attendeeTypeId: typeRow.id,
+      timeSlotId: slotRow?.id || null,
       fullName: fullName.trim(),
       phone: cleanPhone,
-      email: email.trim(),
-      plannedGuestCount,
+      email: normalizedEmail,
+      plannedGuestCount: safePlannedGuests,
       actualGuestCount: checkInNow ? effectiveActualGuests : null,
       checkedInPartySize: checkInNow ? effectivePartySize : null,
       registrationSource: "WALK_IN",
@@ -519,46 +720,95 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     });
   }
 
+  // 4b. Enqueue background jobs (§25.6, §25.8): render invitation, email (only if given), webhook CREATED
+  const walkInJobs: Array<{
+    tenantId: string;
+    type: "RENDER_INVITATION" | "SEND_EMAIL" | "PUSH_REGISTRATION";
+    payload: Record<string, any>;
+    dedupeKey: string;
+    status: "QUEUED";
+    attempts: number;
+  }> = [
+    {
+      tenantId: event.tenantId,
+      type: "RENDER_INVITATION",
+      payload: {
+        registrationId: reg.id,
+        eventId: event.id,
+        tenantId: event.tenantId,
+      },
+      dedupeKey: `render:${reg.id}`,
+      status: "QUEUED",
+      attempts: 0,
+    },
+    {
+      tenantId: event.tenantId,
+      type: "PUSH_REGISTRATION",
+      payload: {
+        eventId: event.id,
+        tenantId: event.tenantId,
+        registrationId: reg.id,
+        eventKind: "REGISTRATION_CREATED",
+        dedupeKey: `push:created:${reg.id}`,
+      },
+      dedupeKey: `push:created:${reg.id}`,
+      status: "QUEUED",
+      attempts: 0,
+    },
+  ];
+
+  if (normalizedEmail) {
+    const [queuedEmailLog] = await db
+      .insert(schema.emailLogs)
+      .values({
+        tenantId: event.tenantId,
+        registrationId: reg.id,
+        eventId: event.id,
+        type: "INVITATION",
+        toEmail: normalizedEmail,
+        subject: `Thiệp mời: ${event.name} — Mã vé ${ticketCode}`,
+        status: "QUEUED",
+        sentBy: "SYSTEM",
+      })
+      .returning({ id: schema.emailLogs.id });
+
+    walkInJobs.push({
+      tenantId: event.tenantId,
+      type: "SEND_EMAIL",
+      payload: {
+        registrationId: reg.id,
+        type: "INVITATION",
+        sentBy: "SYSTEM",
+        emailLogId: queuedEmailLog.id,
+      },
+      dedupeKey: `email_invitation:${reg.id}`,
+      status: "QUEUED",
+      attempts: 0,
+    });
+  }
+
+  await db.insert(schema.jobs).values(walkInJobs).onConflictDoNothing();
+
   const effectiveDomain = await getEffectiveEventDomainInfo(event.id, event.slug);
   const ticketUrl = `${effectiveDomain.baseUrl}/t/${ticketCode}`;
 
   let checkinResult: VerifyCheckinResult | undefined;
   if (checkInNow) {
     const consentLcd = consents.find((c) => c.purposeKey === "LCD_DISPLAY")?.granted ?? false;
-    const agencyRow = await db
-      .select()
-      .from(schema.agencies)
-      .where(eq(schema.agencies.id, agencyId))
-      .limit(1);
-
-    const typeRow = await db
-      .select()
-      .from(schema.attendeeTypes)
-      .where(eq(schema.attendeeTypes.id, attendeeTypeId))
-      .limit(1);
-
-    const attendeeTypeSummary: AttendeeTypeSummary = typeRow[0]
-      ? {
-          id: typeRow[0].id,
-          code: typeRow[0].code,
-          name: typeRow[0].name,
-          colorHex: typeRow[0].colorHex,
-          receptionNote: typeRow[0].receptionNote,
-        }
-      : {
-          id: "",
-          code: "KHACH",
-          name: "Khách mời",
-          colorHex: "#1E90FF",
-          receptionNote: null,
-        };
+    const attendeeTypeSummary: AttendeeTypeSummary = {
+      id: typeRow.id,
+      code: typeRow.code,
+      name: typeRow.name,
+      colorHex: typeRow.colorHex,
+      receptionNote: typeRow.receptionNote,
+    };
 
     const welcomeMsg: LcdWelcomeMessage = {
       id: reg.id,
       registrationId: reg.id,
       eventId: reg.eventId,
       fullName: reg.fullName,
-      agencyName: agencyRow[0]?.name || "Khách mời",
+      agencyName: agencyRow.name || "Khách mời",
       attendeeTypeName: attendeeTypeSummary.name,
       attendeeTypeColorHex: attendeeTypeSummary.colorHex,
       avatarUrl: consentLcd ? reg.avatarUrl : null,
@@ -568,6 +818,16 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     };
     await broadcastLcdWelcome(welcomeMsg);
 
+    dispatchDataPush({
+      eventId: reg.eventId,
+      tenantId: reg.tenantId,
+      registrationId: reg.id,
+      eventKind: "CHECKED_IN",
+      dedupeKey: `push:${reg.id}:CHECKED_IN`,
+    }).catch((err: any) => {
+      console.error("Failed to push CHECKED_IN integration for walk-in:", err);
+    });
+
     checkinResult = {
       result: "SUCCESS",
       message: "Đăng ký tại quầy và check-in thành công",
@@ -575,10 +835,10 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       ticketCode,
       fullName: reg.fullName,
       phoneMasked: maskPhone(cleanPhone),
-      agencyName: agencyRow[0]?.name || "Khách mời",
+      agencyName: agencyRow.name || "Khách mời",
       attendeeType: attendeeTypeSummary,
       avatarUrl: consentLcd ? reg.avatarUrl : null,
-      plannedGuestCount,
+      plannedGuestCount: safePlannedGuests,
       actualGuestCount: effectiveActualGuests,
       checkedInPartySize: effectivePartySize,
       checkedInAt: nowIso,

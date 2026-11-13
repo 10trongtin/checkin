@@ -56,9 +56,10 @@ export async function validateLcdToken(eventId: string, token?: string): Promise
   const event = eventList[0];
 
   const lcdConfig = (event.lcdConfig as any) || {};
-  const expectedToken: string = lcdConfig.token || event.id;
+  const expectedToken: string =
+    typeof lcdConfig.token === "string" ? lcdConfig.token.trim() : "";
 
-  if (!token) return { valid: false, event };
+  if (!token || !expectedToken) return { valid: false, event };
 
   try {
     const bufA = Buffer.from(token);

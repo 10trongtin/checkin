@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminContext, requireRole } from "@/lib/auth/context";
+import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { listEventInvites } from "@/lib/admin/invites";
 
 /**
@@ -13,6 +13,7 @@ export async function GET(
     const { id } = await context.params;
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
 
     const { searchParams } = new URL(request.url);
     const page = parseInt(searchParams.get("page") || "1", 10);

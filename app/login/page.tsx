@@ -36,8 +36,14 @@ function LoginForm() {
         return;
       }
 
-      if (data.user?.role === "SUPER_ADMIN" && safeRedirect === "/admin/events") {
-        router.push("/super");
+      if (data.user?.role === "SUPER_ADMIN") {
+        if (!data.saasEnabled) {
+          setError(
+            "Tài khoản SUPER_ADMIN hợp lệ nhưng chế độ SaaS Console (/super) hiện đang tắt (SAAS_ENABLED != true) trên môi trường này."
+          );
+          return;
+        }
+        router.push(safeRedirect.startsWith("/admin") ? "/super" : safeRedirect);
       } else if (data.user?.role === "RECEPTIONIST" && safeRedirect === "/admin/events") {
         router.push("/admin/events");
       } else {

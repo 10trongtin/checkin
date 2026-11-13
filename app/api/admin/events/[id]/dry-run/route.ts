@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminContext, requireRole } from "@/lib/auth/context";
+import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { runEventDryRun } from "@/lib/admin/dryrun";
 
 /**
@@ -14,6 +14,7 @@ export async function POST(
     const { id } = await context.params;
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER"]);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER"]);
 
     const result = await runEventDryRun(ctx.tenantId, id, ctx.email);
 
@@ -21,11 +22,15 @@ export async function POST(
   } catch (error: any) {
     return NextResponse.json(
       {
+        error: {
+          code: error.code || "INTERNAL_SERVER_ERROR",
+          message: error.message || "Lỗi trong quá trình chạy thử",
+        },
         ready: false,
         message: `Lỗi trong quá trình chạy thử: ${error.message}`,
         checks: { registration: false, email: false, checkin: false, lcd: false },
       },
-      { status: 500 }
+      { status: error.statusCode || 500 }
     );
   }
 }

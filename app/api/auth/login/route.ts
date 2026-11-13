@@ -10,6 +10,7 @@ import {
 } from "@/lib/security/rate-limit";
 import { logAudit } from "@/lib/audit/log";
 import { getClientIp } from "@/lib/security/rate-limit";
+import { isSaasEnabled } from "@/lib/saas/config";
 
 export async function POST(request: NextRequest) {
   try {
@@ -179,6 +180,7 @@ export async function POST(request: NextRequest) {
           email: appUser.email,
           role: appUser.role,
         },
+        saasEnabled: isSaasEnabled(),
       },
       { status: 200 }
     );

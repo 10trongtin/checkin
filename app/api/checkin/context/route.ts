@@ -23,7 +23,22 @@ export async function GET(request: NextRequest) {
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
     await requireEventAccess(ctx, eventId, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
 
-    const [regCounts, agencies, attendeeTypes, timeSlots] = await Promise.all([
+    const [eventRows, regCounts, agencies, attendeeTypes, timeSlots] = await Promise.all([
+      db
+        .select({
+          id: schema.events.id,
+          name: schema.events.name,
+          slotsEnabled: schema.events.slotsEnabled,
+          companionsEnabled: schema.events.companionsEnabled,
+        })
+        .from(schema.events)
+        .where(
+          and(
+            eq(schema.events.tenantId, ctx.tenantId),
+            eq(schema.events.id, eventId)
+          )
+        )
+        .limit(1),
       db
         .select({
           totalRegistered: sql<number>`count(*)::int`,
@@ -83,7 +98,10 @@ export async function GET(request: NextRequest) {
         .orderBy(schema.eventTimeSlots.sortOrder),
     ]);
 
+    const eventMeta = eventRows[0] || null;
+
     return NextResponse.json({
+      event: eventMeta,
       stats: {
         registered: regCounts[0]?.totalRegistered || 0,
         checkedIn: regCounts[0]?.totalCheckedIn || 0,

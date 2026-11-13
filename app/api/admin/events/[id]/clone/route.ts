@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminContext, requireRole } from "@/lib/auth/context";
+import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { cloneAdminEvent } from "@/lib/admin/events";
 
 /**
@@ -15,6 +15,7 @@ export async function POST(
     const { id } = await context.params;
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER"]);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER"]);
 
     const body = await request.json();
     if (!body.name || !body.startsAt || !body.endsAt) {

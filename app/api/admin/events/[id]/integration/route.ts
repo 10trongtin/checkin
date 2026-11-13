@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminContext, requireRole } from "@/lib/auth/context";
+import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
@@ -17,6 +17,7 @@ export async function GET(
     const { id } = await context.params;
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
 
     const integrationList = await db
       .select()
@@ -72,6 +73,7 @@ export async function PATCH(
     const ctx = await getAdminContext(request);
     // §11: Admin only
     requireRole(ctx, ["ADMIN"]);
+    await requireEventAccess(ctx, id, ["ADMIN"]);
 
     const body = await request.json();
     const destinationUrl = body.destinationUrl ? String(body.destinationUrl).trim() : "";
@@ -157,6 +159,7 @@ export async function POST(
     const { id } = await context.params;
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN"]);
+    await requireEventAccess(ctx, id, ["ADMIN"]);
 
     const dedupeKey = `test-${id}-${Date.now()}`;
     const result = await dispatchDataPush({

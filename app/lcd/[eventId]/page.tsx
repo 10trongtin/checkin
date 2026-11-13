@@ -87,18 +87,20 @@ export default function LcdDisplayPage() {
     }
   }, []);
 
-  // 1. Token Initialization & Persistence (§10.2)
+  // 1. Token Initialization & Persistence (§10.2) — requires explicit lcdConfig.token
   useEffect(() => {
-    let activeToken = searchParams.get("token");
+    let activeToken = searchParams.get("token")?.trim() || null;
     if (!activeToken && typeof window !== "undefined") {
-      activeToken = sessionStorage.getItem(`lcd_token_${eventId}`);
+      activeToken = sessionStorage.getItem(`lcd_token_${eventId}`)?.trim() || null;
     }
     if (activeToken) {
       setToken(activeToken);
+      setTokenError(false);
       sessionStorage.setItem(`lcd_token_${eventId}`, activeToken);
     } else {
-      // Fallback: try eventId as token
-      setToken(eventId);
+      setToken("");
+      setTokenError(true);
+      setLoading(false);
     }
   }, [eventId, searchParams]);
 

@@ -43,6 +43,14 @@ import { PATCH as patchEventApi } from "@/app/api/admin/events/[id]/route";
 import { DELETE as deleteRegistrationApi } from "@/app/api/admin/registrations/[id]/route";
 import { GET as getTicketApi } from "@/app/api/public/tickets/[ticketCode]/route";
 import { POST as verifyCheckinApi } from "@/app/api/checkin/verify/route";
+import { GET as getAttendeeTypesApi } from "@/app/api/admin/events/[id]/attendee-types/route";
+import { POST as cloneEventApi } from "@/app/api/admin/events/[id]/clone/route";
+import { POST as dryRunEventApi } from "@/app/api/admin/events/[id]/dry-run/route";
+import { GET as getIntegrationApi, PATCH as patchIntegrationApi } from "@/app/api/admin/events/[id]/integration/route";
+import { GET as getInvitesApi } from "@/app/api/admin/events/[id]/invites/route";
+import { POST as importInvitesApi } from "@/app/api/admin/events/[id]/invites/import/route";
+import { GET as getStatsApi } from "@/app/api/admin/events/[id]/stats/route";
+import { GET as getTimeSlotsApi } from "@/app/api/admin/events/[id]/time-slots/route";
 
 describe("Security, RBAC, and SaaS Limits — Task T7 (§11, §12, §15, §17.9)", () => {
   let tenantId: string;
@@ -620,6 +628,89 @@ describe("Security, RBAC, and SaaS Limits — Task T7 (§11, §12, §15, §17.9)
       });
       const unassignedRes = await verifyCheckinApi(unassignedReq);
       expect(unassignedRes.status).toBe(403);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 9. Event-Level RBAC Enforcement across all 8 Admin Event Routes (#3)
+  // ---------------------------------------------------------------------------
+  describe("9. Event-Level RBAC across all 8 Admin Event Routes (#3)", () => {
+    it("blocks unassigned EVENT_MANAGER with 403 on all 8 event sub-routes", async () => {
+      const headers = {
+        "x-user-id": eventManagerUserId,
+        "x-tenant-id": tenantId,
+        "Content-Type": "application/json",
+      };
+      const params = Promise.resolve({ id: unassignedEventId });
+
+      const r1 = await getAttendeeTypesApi(
+        new NextRequest(`http://localhost:3000/api/admin/events/${unassignedEventId}/attendee-types`, { headers }),
+        { params }
+      );
+      expect(r1.status).toBe(403);
+
+      const r2 = await cloneEventApi(
+        new NextRequest(`http://localhost:3000/api/admin/events/${unassignedEventId}/clone`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ name: "Clone", startsAt: new Date().toISOString(), endsAt: new Date().toISOString() }),
+        }),
+        { params }
+      );
+      expect(r2.status).toBe(403);
+
+      const r3 = await dryRunEventApi(
+        new NextRequest(`http://localhost:3000/api/admin/events/${unassignedEventId}/dry-run`, {
+          method: "POST",
+          headers,
+        }),
+        { params }
+      );
+      expect(r3.status).toBe(403);
+
+      const r4 = await getIntegrationApi(
+        new NextRequest(`http://localhost:3000/api/admin/events/${unassignedEventId}/integration`, { headers }),
+        { params }
+      );
+      expect(r4.status).toBe(403);
+
+      const r5 = await getInvitesApi(
+        new NextRequest(`http://localhost:3000/api/admin/events/${unassignedEventId}/invites`, { headers }),
+        { params }
+      );
+      expect(r5.status).toBe(403);
+
+      const r6 = await importInvitesApi(
+        new NextRequest(`http://localhost:3000/api/admin/events/${unassignedEventId}/invites/import`, {
+          method: "POST",
+          headers: { "x-user-id": eventManagerUserId, "x-tenant-id": tenantId },
+        }),
+        { params }
+      );
+      expect(r6.status).toBe(403);
+
+      const r7 = await getStatsApi(
+        new NextRequest(`http://localhost:3000/api/admin/events/${unassignedEventId}/stats`, { headers }),
+        { params }
+      );
+      expect(r7.status).toBe(403);
+
+      const r8 = await getTimeSlotsApi(
+        new NextRequest(`http://localhost:3000/api/admin/events/${unassignedEventId}/time-slots`, { headers }),
+        { params }
+      );
+      expect(r8.status).toBe(403);
+
+      // Non-ADMIN cannot PATCH integration even on assigned event
+      const rPatchAssigned = await patchIntegrationApi(
+        new NextRequest(`http://localhost:3000/api/admin/events/${testEventId}/integration`, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({ enabled: false }),
+        }),
+        { params: Promise.resolve({ id: testEventId }) }
+      );
+      expect(rPatchAssigned.status).toBe(403);
     });
   });
 });

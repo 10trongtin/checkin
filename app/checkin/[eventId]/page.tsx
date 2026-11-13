@@ -53,7 +53,11 @@ export default function ReceptionCheckinPage() {
   const [manualLookupLoading, setManualLookupLoading] = useState(false);
   const [manualActualGuests, setManualActualGuests] = useState<number>(0);
 
-  // Walk-in form state
+  // Walk-in form state (§25.6, §25.9: mọi ô đồng ý mặc định false)
+  const [eventConfig, setEventConfig] = useState({
+    slotsEnabled: false,
+    companionsEnabled: false,
+  });
   const [agencies, setAgencies] = useState<any[]>([]);
   const [attendeeTypes, setAttendeeTypes] = useState<any[]>([]);
   const [timeSlots, setTimeSlots] = useState<any[]>([]);
@@ -66,20 +70,27 @@ export default function ReceptionCheckinPage() {
     timeSlotId: "",
     plannedGuestCount: 0,
     checkInNow: true,
-    consentEvent: true,
-    consentLcd: true,
+    consentEvent: false,
+    consentLcd: false,
     consentMarketing: false,
+    forceOverCapacity: false,
+    overrideReason: "",
   });
+  const [walkInError, setWalkInError] = useState<string | null>(null);
+  const [walkInCapacityBlocked, setWalkInCapacityBlocked] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const roiCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const autoHideTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastScannedRef = useRef<{ value: string; at: number }>({ value: "", at: 0 });
   const isCheckingInRef = useRef(false);
   const handleCheckinRef = useRef<(payloadOrCode: string) => Promise<void>>(async () => {});
 
-  const [cameraStatus, setCameraStatus] = useState<"starting" | "ready" | "error" | "unsupported">("starting");
+  const [cameraStatus, setCameraStatus] = useState<
+    "starting" | "needs_play" | "ready" | "error" | "unsupported"
+  >("starting");
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraRestartNonce, setCameraRestartNonce] = useState(0);
   const soundEnabledRef = useRef(soundEnabled);
@@ -148,15 +159,19 @@ export default function ReceptionCheckinPage() {
         const res = await fetch(`/api/checkin/context?eventId=${encodeURIComponent(eventId)}`);
         if (res.ok) {
           const data = await res.json();
+          setEventConfig({
+            slotsEnabled: Boolean(data.event?.slotsEnabled),
+            companionsEnabled: Boolean(data.event?.companionsEnabled),
+          });
           setAgencies(data.agencies || []);
           setAttendeeTypes(data.attendeeTypes || []);
           setTimeSlots(data.timeSlots || []);
-          if (data.agencies?.[0]) {
-            setWalkInForm((prev) => ({ ...prev, agencyId: data.agencies[0].id }));
-          }
-          if (data.attendeeTypes?.[0]) {
-            setWalkInForm((prev) => ({ ...prev, attendeeTypeId: data.attendeeTypes[0].id }));
-          }
+          setWalkInForm((prev) => ({
+            ...prev,
+            agencyId: prev.agencyId || data.agencies?.[0]?.id || "",
+            attendeeTypeId: prev.attendeeTypeId || data.attendeeTypes?.[0]?.id || "",
+            timeSlotId: prev.timeSlotId || data.timeSlots?.[0]?.id || "",
+          }));
         }
       } catch {
         // Fallback
@@ -172,6 +187,14 @@ export default function ReceptionCheckinPage() {
     async function acquireStream(): Promise<MediaStream> {
       const mediaDevices = navigator.mediaDevices;
       const attempts: MediaStreamConstraints[] = [
+        {
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+          audio: false,
+        },
         {
           video: {
             facingMode: { ideal: "environment" },
@@ -204,6 +227,22 @@ export default function ReceptionCheckinPage() {
       throw lastErr || new Error("Không thể mở camera");
     }
 
+    function waitForVideoMetadata(video: HTMLVideoElement): Promise<void> {
+      if (video.readyState >= 1) return Promise.resolve();
+      return new Promise((resolve) => {
+        const timer = window.setTimeout(() => {
+          video.removeEventListener("loadedmetadata", onLoaded);
+          resolve();
+        }, 2500);
+        const onLoaded = () => {
+          window.clearTimeout(timer);
+          video.removeEventListener("loadedmetadata", onLoaded);
+          resolve();
+        };
+        video.addEventListener("loadedmetadata", onLoaded);
+      });
+    }
+
     async function startCamera() {
       if (typeof window === "undefined") return;
       if (!window.isSecureContext && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
@@ -232,17 +271,42 @@ export default function ReceptionCheckinPage() {
           return;
         }
 
+        // Request continuous autofocus when hardware/browser supports it (Android Chrome / newer Safari)
+        const track = stream.getVideoTracks()[0];
+        if (track?.getCapabilities && track.applyConstraints) {
+          try {
+            const caps = track.getCapabilities() as any;
+            if (Array.isArray(caps?.focusMode) && caps.focusMode.includes("continuous")) {
+              await track.applyConstraints({ advanced: [{ focusMode: "continuous" } as any] });
+            }
+          } catch {
+            // Optional autofocus hint — ignore if browser rejects
+          }
+        }
+
         mediaStreamRef.current = stream;
         const video = videoRef.current;
         if (video) {
           video.setAttribute("playsinline", "true");
           video.setAttribute("webkit-playsinline", "true");
           video.muted = true;
+          video.autoplay = true;
           video.srcObject = stream;
+          await waitForVideoMetadata(video);
+
           try {
             await video.play();
-          } catch {
-            // Safari may wait for metadata before play() resolves
+          } catch (playErr: any) {
+            if (!active) return;
+            const errName = playErr?.name || "";
+            if (errName === "NotAllowedError" || errName === "AbortError") {
+              setCameraStatus("needs_play");
+              setCameraError(
+                "Trình duyệt iOS/mobile tạm chặn tự phát camera. Chạm nút bên dưới để kích hoạt quét QR."
+              );
+              return;
+            }
+            throw playErr;
           }
         }
         if (active) {
@@ -255,7 +319,7 @@ export default function ReceptionCheckinPage() {
             ? "Trình duyệt chưa được cấp quyền Camera. Hãy mở Cài đặt quyền trang web cho Safari/Chrome và bấm Bật lại camera."
             : err?.name === "NotFoundError"
             ? "Không tìm thấy camera trên thiết bị."
-            : "Không thể khởi động camera. Kiểm tra xem có ứng dụng khác đang giữ camera không rồi thử lại.";
+            : `Không thể khởi động camera (${err?.name || "Lỗi"}). Kiểm tra xem có ứng dụng khác đang giữ camera không rồi thử lại.`;
         setCameraStatus("error");
         setCameraError(msg);
       }
@@ -271,7 +335,18 @@ export default function ReceptionCheckinPage() {
         if (!hasLiveTrack) {
           setCameraRestartNonce((n) => n + 1);
         } else if (video && video.paused) {
-          video.play().catch(() => {});
+          video
+            .play()
+            .then(() => {
+              if (active) setCameraStatus("ready");
+            })
+            .catch((playErr: any) => {
+              if (!active) return;
+              setCameraStatus("needs_play");
+              setCameraError(
+                `Camera bị tạm dừng khi chuyển tab (${playErr?.name || "Autoplay"}). Chạm để tiếp tục quét QR.`
+              );
+            });
         }
       }
     };
@@ -333,45 +408,108 @@ export default function ReceptionCheckinPage() {
 
       try {
         let decodedText = "";
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
 
-        // Scale down large mobile camera feeds (e.g. 1920x1080) to max 720px for fast mobile decoding
-        const maxDim = 720;
-        const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
-        const targetWidth = Math.max(1, Math.round(video.videoWidth * scale));
-        const targetHeight = Math.max(1, Math.round(video.videoHeight * scale));
+        const detectWithCanvas = async (
+          targetCanvas: HTMLCanvasElement,
+          sx: number,
+          sy: number,
+          sw: number,
+          sh: number,
+          outW: number,
+          outH: number
+        ): Promise<string> => {
+          if (targetCanvas.width !== outW || targetCanvas.height !== outH) {
+            targetCanvas.width = outW;
+            targetCanvas.height = outH;
+          }
+          const ctx = targetCanvas.getContext("2d", { willReadFrequently: true });
+          if (!ctx) return "";
 
+          ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+
+          if (barcodeDetector) {
+            try {
+              const codes = await barcodeDetector.detect(targetCanvas);
+              if (codes && codes.length > 0 && codes[0]?.rawValue) {
+                return String(codes[0].rawValue).trim();
+              }
+            } catch {
+              // Fall through to jsQR
+            }
+          }
+
+          const imageData = ctx.getImageData(0, 0, outW, outH);
+          const qr = jsQR(imageData.data, outW, outH, {
+            inversionAttempts: "attemptBoth",
+          });
+          return qr?.data ? qr.data.trim() : "";
+        };
+
+        if (!roiCanvasRef.current) {
+          roiCanvasRef.current = document.createElement("canvas");
+        }
         if (!canvasRef.current) {
           canvasRef.current = document.createElement("canvas");
         }
-        const canvas = canvasRef.current;
-        if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
-          canvas.width = targetWidth;
-          canvas.height = targetHeight;
+
+        // Pass 1: Crop high-resolution center ROI matching the 220x220 viewfinder
+        const minSide = Math.min(vw, vh);
+        const roiSize = Math.max(120, Math.round(minSide * 0.65));
+        const roiX = Math.max(0, Math.round((vw - roiSize) / 2));
+        const roiY = Math.max(0, Math.round((vh - roiSize) / 2));
+        const roiOutSize = Math.min(roiSize, 720);
+
+        decodedText = await detectWithCanvas(
+          roiCanvasRef.current,
+          roiX,
+          roiY,
+          roiSize,
+          roiSize,
+          roiOutSize,
+          roiOutSize
+        );
+
+        // Pass 2: Medium downscale of ROI (480px) helps jsQR on high-res mobile macro noise
+        if (!decodedText && roiOutSize > 480) {
+          decodedText = await detectWithCanvas(
+            roiCanvasRef.current,
+            roiX,
+            roiY,
+            roiSize,
+            roiSize,
+            480,
+            480
+          );
         }
 
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        if (!ctx) return;
-
-        ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
-
-        if (barcodeDetector) {
-          try {
-            const codes = await barcodeDetector.detect(canvas);
-            if (codes && codes.length > 0 && codes[0]?.rawValue) {
-              decodedText = String(codes[0].rawValue).trim();
-            }
-          } catch {
-            // Fall through to jsQR
-          }
-        }
-
+        // Pass 3: Full-frame downscale + native BarcodeDetector on video element
         if (!decodedText) {
-          const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
-          const qr = jsQR(imageData.data, targetWidth, targetHeight, {
-            inversionAttempts: "attemptBoth",
-          });
-          if (qr?.data) {
-            decodedText = qr.data.trim();
+          if (barcodeDetector) {
+            try {
+              const directCodes = await barcodeDetector.detect(video);
+              if (directCodes && directCodes.length > 0 && directCodes[0]?.rawValue) {
+                decodedText = String(directCodes[0].rawValue).trim();
+              }
+            } catch {
+              // Ignore direct video detect error and fall back to scaled frame
+            }
+          }
+          if (!decodedText) {
+            const maxDim = 720;
+            const scale = Math.min(1, maxDim / Math.max(vw, vh));
+            const targetWidth = Math.max(1, Math.round(vw * scale));
+            const targetHeight = Math.max(1, Math.round(vh * scale));
+            decodedText = await detectWithCanvas(
+              canvasRef.current,
+              0,
+              0,
+              vw,
+              vh,
+              targetWidth,
+              targetHeight
+            );
           }
         }
 
@@ -540,11 +678,45 @@ export default function ReceptionCheckinPage() {
     }
   };
 
+  // Manual resume for iOS/Safari autoplay blocks inside user tap gesture
+  const handleManualCameraPlay = async () => {
+    const video = videoRef.current;
+    const tracks = mediaStreamRef.current?.getVideoTracks() || [];
+    const hasLiveTrack = tracks.some((t) => t.readyState === "live");
+    if (video && hasLiveTrack) {
+      try {
+        await video.play();
+        setCameraError(null);
+        setCameraStatus("ready");
+        return;
+      } catch (err: any) {
+        setCameraStatus("error");
+        setCameraError(
+          `Không thể phát luồng camera (${err?.name || "Lỗi"}). Hãy kiểm tra quyền Camera rồi bấm Bật lại camera.`
+        );
+        return;
+      }
+    }
+    setCameraRestartNonce((n) => n + 1);
+  };
+
   // Walk-in Submit
   const handleWalkInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!walkInForm.fullName || !walkInForm.phone || !walkInForm.agencyId || !walkInForm.attendeeTypeId) {
-      alert("Vui lòng điền đủ họ tên, SĐT, Sàn và loại khách");
+    setWalkInError(null);
+
+    if (!walkInForm.fullName.trim() || !walkInForm.phone.trim() || !walkInForm.agencyId || !walkInForm.attendeeTypeId) {
+      setWalkInError("Vui lòng điền đủ họ tên, SĐT, Sàn và loại khách.");
+      return;
+    }
+
+    if (!walkInForm.consentEvent) {
+      setWalkInError("Khách cần tích đồng ý xử lý dữ liệu sự kiện (mục bắt buộc theo §25.9).");
+      return;
+    }
+
+    if (walkInForm.forceOverCapacity && !walkInForm.overrideReason.trim()) {
+      setWalkInError("Vui lòng nhập lý do xác nhận vượt sức chứa.");
       return;
     }
 
@@ -555,15 +727,17 @@ export default function ReceptionCheckinPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           eventId,
-          fullName: walkInForm.fullName,
-          phone: walkInForm.phone,
-          email: walkInForm.email || undefined,
+          fullName: walkInForm.fullName.trim(),
+          phone: walkInForm.phone.trim(),
+          email: walkInForm.email.trim() || undefined,
           agencyId: walkInForm.agencyId,
           attendeeTypeId: walkInForm.attendeeTypeId,
           timeSlotId: walkInForm.timeSlotId || undefined,
           plannedGuestCount: walkInForm.plannedGuestCount,
           actualGuestCount: walkInForm.plannedGuestCount,
           checkInNow: walkInForm.checkInNow,
+          forceOverCapacity: walkInForm.forceOverCapacity,
+          overrideReason: walkInForm.forceOverCapacity ? walkInForm.overrideReason.trim() : undefined,
           consents: [
             { purposeKey: "EVENT_PROCESSING", granted: walkInForm.consentEvent },
             { purposeKey: "LCD_DISPLAY", granted: walkInForm.consentLcd },
@@ -575,7 +749,21 @@ export default function ReceptionCheckinPage() {
       const data = await res.json();
       if (res.ok) {
         setShowWalkInModal(false);
-        setWalkInForm((prev) => ({ ...prev, fullName: "", phone: "", email: "", plannedGuestCount: 0 }));
+        setWalkInCapacityBlocked(false);
+        setWalkInError(null);
+        setWalkInForm((prev) => ({
+          ...prev,
+          fullName: "",
+          phone: "",
+          email: "",
+          plannedGuestCount: 0,
+          checkInNow: true,
+          consentEvent: false,
+          consentLcd: false,
+          consentMarketing: false,
+          forceOverCapacity: false,
+          overrideReason: "",
+        }));
         refreshStats();
 
         if (data.checkinResult) {
@@ -587,10 +775,14 @@ export default function ReceptionCheckinPage() {
           alert(`Đã tạo vé thành công! Mã vé: ${data.ticketCode}`);
         }
       } else {
-        alert(data.error?.message || "Đăng ký tại quầy không thành công");
+        const errCode = data.error?.code || "";
+        if (res.status === 409 && errCode.endsWith("_FULL")) {
+          setWalkInCapacityBlocked(true);
+        }
+        setWalkInError(data.error?.message || "Đăng ký tại quầy không thành công");
       }
     } catch {
-      alert("Lỗi kết nối");
+      setWalkInError("Lỗi kết nối máy chủ");
     } finally {
       setLoading(false);
     }
@@ -684,7 +876,20 @@ export default function ReceptionCheckinPage() {
           </button>
 
           <button
-            type="button" onClick={() => setShowWalkInModal(true)}
+            type="button"
+            onClick={() => {
+              setWalkInError(null);
+              setWalkInCapacityBlocked(false);
+              setWalkInForm((prev) => ({
+                ...prev,
+                consentEvent: false,
+                consentLcd: false,
+                consentMarketing: false,
+                forceOverCapacity: false,
+                overrideReason: "",
+              }));
+              setShowWalkInModal(true);
+            }}
             style={{
               padding: "6px 12px",
               backgroundColor: "#059669",
@@ -782,42 +987,43 @@ export default function ReceptionCheckinPage() {
               : "Chế độ nhập tay / máy đọc mã"}
           </div>
 
-          {(cameraStatus === "error" || cameraStatus === "unsupported") && cameraError && (
-            <div style={{
-              position: "absolute",
-              inset: 0,
-              backgroundColor: "rgba(6, 19, 45, 0.92)",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              padding: "20px",
-              textAlign: "center",
-              gap: "12px",
-              zIndex: 5
-            }}>
-              <p style={{ margin: 0, fontSize: "14px", lineHeight: 1.5, color: "#FCA5A5", maxWidth: "360px" }}>
-                {cameraError}
-              </p>
-              <button
-                type="button"
-                onClick={() => setCameraRestartNonce((n) => n + 1)}
-                style={{
-                  padding: "10px 18px",
-                  minHeight: "44px",
-                  borderRadius: "8px",
-                  border: "none",
-                  backgroundColor: "#00D2D3",
-                  color: "#0A2969",
-                  fontWeight: "bold",
-                  fontSize: "13px",
-                  cursor: "pointer"
-                }}
-              >
-                Bật lại camera
-              </button>
-            </div>
-          )}
+          {(cameraStatus === "needs_play" || cameraStatus === "error" || cameraStatus === "unsupported") &&
+            cameraError && (
+              <div style={{
+                position: "absolute",
+                inset: 0,
+                backgroundColor: "rgba(6, 19, 45, 0.92)",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "20px",
+                textAlign: "center",
+                gap: "12px",
+                zIndex: 5
+              }}>
+                <p style={{ margin: 0, fontSize: "14px", lineHeight: 1.5, color: cameraStatus === "needs_play" ? "#E2E8F0" : "#FCA5A5", maxWidth: "360px" }}>
+                  {cameraError}
+                </p>
+                <button
+                  type="button"
+                  onClick={cameraStatus === "needs_play" ? handleManualCameraPlay : () => setCameraRestartNonce((n) => n + 1)}
+                  style={{
+                    padding: "10px 18px",
+                    minHeight: "44px",
+                    borderRadius: "8px",
+                    border: "none",
+                    backgroundColor: "#00D2D3",
+                    color: "#0A2969",
+                    fontWeight: "bold",
+                    fontSize: "13px",
+                    cursor: "pointer"
+                  }}
+                >
+                  {cameraStatus === "needs_play" ? "Chạm để kích hoạt camera" : "Bật lại camera"}
+                </button>
+              </div>
+            )}
         </div>
 
         {/* Barcode/USB Gun/Manual Input (§10.1) */}
@@ -1193,6 +1399,23 @@ export default function ReceptionCheckinPage() {
             </div>
 
             <form onSubmit={handleWalkInSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              {walkInError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: "8px",
+                    backgroundColor: "rgba(239, 68, 68, 0.16)",
+                    border: "1px solid #EF4444",
+                    color: "#FECACA",
+                    fontSize: "12px",
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {walkInError}
+                </div>
+              )}
+
               <div>
                 <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "#94A3B8" }}>
                   Họ và tên *
@@ -1263,6 +1486,75 @@ export default function ReceptionCheckinPage() {
                 </div>
               </div>
 
+              {(eventConfig.slotsEnabled || timeSlots.length > 0) && timeSlots.length > 0 && (
+                <div>
+                  <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "#94A3B8" }}>
+                    Khung giờ tham dự
+                  </label>
+                  <select
+                    value={walkInForm.timeSlotId}
+                    onChange={(e) => setWalkInForm({ ...walkInForm, timeSlotId: e.target.value })}
+                    style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: "1px solid #334155", background: "#1E293B", color: "#fff" }}
+                  >
+                    <option value="">-- Chọn khung giờ --</option>
+                    {timeSlots.map((slot) => (
+                      <option key={slot.id} value={slot.id}>{slot.label}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {eventConfig.companionsEnabled && (
+                <div>
+                  <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "#94A3B8" }}>
+                    Số người đi cùng (0–10)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={walkInForm.plannedGuestCount}
+                    onChange={(e) => {
+                      const val = Math.max(0, Math.min(10, parseInt(e.target.value || "0", 10) || 0));
+                      setWalkInForm({ ...walkInForm, plannedGuestCount: val });
+                    }}
+                    style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: "1px solid #334155", background: "#1E293B", color: "#fff" }}
+                  />
+                </div>
+              )}
+
+              {(walkInCapacityBlocked || walkInForm.forceOverCapacity) && (
+                <div style={{
+                  padding: "10px",
+                  borderRadius: "8px",
+                  backgroundColor: "rgba(245, 158, 11, 0.12)",
+                  border: "1px solid rgba(245, 158, 11, 0.45)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "8px"
+                }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "#FDE68A", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={walkInForm.forceOverCapacity}
+                      onChange={(e) => setWalkInForm({ ...walkInForm, forceOverCapacity: e.target.checked })}
+                    />
+                    <span>Xác nhận vượt sức chứa tại quầy (ghi nhật ký kiểm toán)</span>
+                  </label>
+
+                  {walkInForm.forceOverCapacity && (
+                    <input
+                      type="text"
+                      required
+                      placeholder="Nhập lý do vượt sức chứa (VD: Khách mời VIP của Ban Tổ Chức)…"
+                      value={walkInForm.overrideReason}
+                      onChange={(e) => setWalkInForm({ ...walkInForm, overrideReason: e.target.value })}
+                      style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: "1px solid #F59E0B", background: "#1E293B", color: "#fff", fontSize: "12px" }}
+                    />
+                  )}
+                </div>
+              )}
+
               {/* Checkin Now Switch */}
               <label style={{
                 marginTop: "4px",
@@ -1283,23 +1575,31 @@ export default function ReceptionCheckinPage() {
                 />
               </label>
 
-              {/* Consents (§25.9) */}
-              <div style={{ fontSize: "12px", color: "#94A3B8", marginTop: "4px" }}>
-                <label style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
+              {/* Consents (§25.9: tất cả mặc định false) */}
+              <div style={{ fontSize: "12px", color: "#94A3B8", marginTop: "4px", display: "flex", flexDirection: "column", gap: "6px" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
                   <input
                     type="checkbox"
                     checked={walkInForm.consentEvent}
                     onChange={(e) => setWalkInForm({ ...walkInForm, consentEvent: e.target.checked })}
                   />
-                  <span>Đồng ý xử lý dữ liệu sự kiện (Bắt buộc)</span>
+                  <span>Đồng ý xử lý dữ liệu tổ chức sự kiện (Bắt buộc) *</span>
                 </label>
-                <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
                   <input
                     type="checkbox"
                     checked={walkInForm.consentLcd}
                     onChange={(e) => setWalkInForm({ ...walkInForm, consentLcd: e.target.checked })}
                   />
-                  <span>Đồng ý hiện tên và ảnh trên màn hình chào LCD</span>
+                  <span>Đồng ý hiển thị tên và ảnh trên màn hình chào LCD</span>
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={walkInForm.consentMarketing}
+                    onChange={(e) => setWalkInForm({ ...walkInForm, consentMarketing: e.target.checked })}
+                  />
+                  <span>Đồng ý nhận thông tin ưu đãi &amp; sự kiện tiếp theo (tuỳ chọn)</span>
                 </label>
               </div>
 

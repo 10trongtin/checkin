@@ -344,6 +344,23 @@ export async function getSuperAdminPageContext(): Promise<SuperAdminContext | nu
 }
 
 /**
+ * Server Component helper returning the current session user (if cookie is valid), or null.
+ */
+export async function getSessionPageUser(): Promise<SessionUser | null> {
+  try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(ACCESS_TOKEN_COOKIE)?.value;
+    if (!token) {
+      return null;
+    }
+
+    return await resolveSessionFromTokenAndHeaders(token);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Asserts user has one of the allowed tenant roles (§11, §15).
  */
 export function requireRole(ctx: AdminContext, allowedRoles: UserRole[]): void {

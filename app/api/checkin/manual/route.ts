@@ -55,6 +55,12 @@ export async function POST(request: NextRequest) {
           { status: 404 }
         );
       }
+      if (lookupResult.registration.status === "PENDING_APPROVAL") {
+        return NextResponse.json(
+          { result: "INVALID", message: "Đăng ký đang chờ duyệt, chưa có vé hợp lệ" },
+          { status: 200 }
+        );
+      }
       targetTicketCode = lookupResult.registration.ticketCode;
     }
 
