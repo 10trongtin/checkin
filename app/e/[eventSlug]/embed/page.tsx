@@ -15,18 +15,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   if (!eventData || !eventData.embedConfig.enabled || eventData.embedConfig.allowedOrigins.length === 0) {
     return {
       title: "Nhúng form đăng ký | Picity",
-      other: {
-        "Content-Security-Policy": "frame-ancestors 'none';",
-      },
     };
   }
 
-  const origins = eventData.embedConfig.allowedOrigins.join(" ");
   return {
     title: `${eventData.event.name} - Đăng ký`,
-    other: {
-      "Content-Security-Policy": `frame-ancestors 'self' ${origins};`,
-    },
   };
 }
 

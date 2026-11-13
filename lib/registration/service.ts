@@ -341,6 +341,9 @@ export async function registerAttendee(
   const initialEvent = initialEventQuery[0];
   const tenantId = initialEvent.tenantId;
 
+  // Resolve plan capacity BEFORE opening transaction/withTenantContext to prevent pg.Pool self-deadlock under concurrency
+  const effectiveCap = await getEffectiveEventCapacity(tenantId, initialEvent.capacity);
+
   // Run inside isolated tenant context (§9.2, §17.3)
   return await withTenantContext(tenantId, async (tx) => {
     // 1. Lock and retrieve current event record
@@ -348,6 +351,7 @@ export async function registerAttendee(
       .select()
       .from(schema.events)
       .where(eq(schema.events.id, initialEvent.id))
+      .for("update")
       .limit(1);
 
     const event = eventQuery[0];
@@ -591,7 +595,6 @@ export async function registerAttendee(
 
     // Tier 1: Overall Event Capacity (counts persons: 1 + plannedGuestCount)
     // §17.9: Respects effective capacity = min(event.capacity, planLimit)
-    const effectiveCap = await getEffectiveEventCapacity(event.tenantId, event.capacity);
     if (effectiveCap !== null && effectiveCap !== undefined) {
       const eventPeopleQuery = await tx
         .select({

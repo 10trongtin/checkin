@@ -45,4 +45,15 @@
 ## Kiểm tra sau khi sửa
 
 - `npm run typecheck` (`tsc --noEmit`): **PASS** (0 lỗi).
-- Ghi chú: Chưa chạy kiểm tra trình duyệt thật (Playwright MCP) và các test tích hợp/tải do chưa có `.env` / `DATABASE_URL` / Staging trong workspace hiện tại.
+
+## Rà soát bổ sung sau commit `de0b748` / `0f36ddd`
+
+Rà soát thêm các file UI được tạo/sửa sau `a4a0ce7`: `app/login/page.tsx`, `components/admin/logout-button.tsx`, `app/admin/layout.tsx`, `app/admin/settings/email/page.tsx`.
+
+| File | Vị trí | Phát hiện | Mức | Trạng thái |
+|---|---|---|---|---|
+| `app/login/page.tsx` | `:127` | Nút `Đăng nhập` thiếu `focus-visible:ring-2 focus-visible:ring-[#0A2969] focus-visible:ring-offset-2` | Khuyến nghị | **Đã sửa** |
+| `app/admin/settings/email/page.tsx` | `:199–400` | Các `<label>` thông tin người gửi, mẫu nội dung và cấu hình nâng cao thiếu `htmlFor`/`id` gắn với `<input>`/`<textarea>`/`<select>`, ô `replyTo` thiếu `autoComplete`/`spellCheck`, nút mở rộng nâng cao thiếu `aria-expanded` | Chặn | **Đã sửa** |
+| `app/admin/settings/email/page.tsx` | `:406, 427, 435` | Ô email gửi thử thiếu `name`/`autoComplete`/`spellCheck`, nút lưu & gửi thử thiếu `focus-visible:ring-2` | Khuyến nghị | **Đã sửa** |
+| `components/admin/logout-button.tsx` | `:28–55` | Có `aria-label`, `title`, `focus-visible:ring-2`, `aria-hidden` cho SVG | Đạt | **Không phát hiện lỗi** |
+| `app/admin/layout.tsx` | `:1–93` | Header có semantic `<header>`, `<nav>`, `<main>`, branding `#0A2969` | Đạt | **Không phát hiện lỗi** |

@@ -127,7 +127,7 @@ function LoginForm() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full h-11 rounded-xl font-bold text-sm text-white shadow-sm transition-opacity hover:opacity-95 disabled:opacity-50 cursor-pointer"
+            className="w-full h-11 rounded-xl font-bold text-sm text-white shadow-sm transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A2969] focus-visible:ring-offset-2 disabled:opacity-50 cursor-pointer"
             style={{ backgroundColor: "#0A2969" }}
           >
             {loading ? "Đang đăng nhập…" : "Đăng nhập"}

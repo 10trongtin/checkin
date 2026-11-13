@@ -196,16 +196,17 @@ export default function AdminEmailSettingsPage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* 1. Tên hiển thị (fromName) */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="email-from-name" className="block text-xs font-bold text-slate-700 mb-1">
                 Tên hiển thị <span className="text-rose-500">*</span>
               </label>
               <input
+                id="email-from-name"
                 type="text"
                 required
                 placeholder="Ví dụ: Picity Events"
                 value={fromName}
                 onChange={(e) => setFromName(e.target.value)}
-                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-900"
+                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
               />
               <span className="block text-[10px] text-slate-400 mt-1">
                 Tên khách nhìn thấy khi mở hộp thư
@@ -214,10 +215,11 @@ export default function AdminEmailSettingsPage() {
 
             {/* 2. Địa chỉ gửi (fromEmail) - Chỉ đọc ở Mức 1 */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="email-from-address" className="block text-xs font-bold text-slate-700 mb-1">
                 Địa chỉ gửi (chỉ đọc ở Mức 1)
               </label>
               <input
+                id="email-from-address"
                 type="email"
                 readOnly
                 disabled
@@ -231,15 +233,18 @@ export default function AdminEmailSettingsPage() {
 
             {/* 3. Địa chỉ nhận trả lời (replyTo) */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="email-reply-to" className="block text-xs font-bold text-slate-700 mb-1">
                 Địa chỉ nhận trả lời
               </label>
               <input
+                id="email-reply-to"
                 type="email"
+                autoComplete="email"
+                spellCheck={false}
                 placeholder="Ví dụ: hotro@picity.vn"
                 value={replyTo}
                 onChange={(e) => setReplyTo(e.target.value)}
-                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-900 font-mono"
+                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900 font-mono"
               />
               <span className="block text-[10px] text-slate-400 mt-1">
                 Hộp thư nhận phản hồi khi khách bấm Reply
@@ -254,27 +259,29 @@ export default function AdminEmailSettingsPage() {
 
           <div className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="email-inv-subject" className="block text-xs font-bold text-slate-700 mb-1">
                 Tiêu đề email gửi vé mời tham dự
               </label>
               <input
+                id="email-inv-subject"
                 type="text"
                 required
                 value={invitationSubject}
                 onChange={(e) => setInvitationSubject(e.target.value)}
-                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="email-inv-body" className="block text-xs font-bold text-slate-700 mb-1">
                 Lời nhắn kèm theo trong email vé mời (HTML)
               </label>
               <textarea
+                id="email-inv-body"
                 rows={3}
                 value={invitationBodyHtml}
                 onChange={(e) => setInvitationBodyHtml(e.target.value)}
-                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono"
+                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
               />
               <span className="block text-[10px] text-slate-400 mt-1">
                 Vé mời định dạng PNG và mã QR sẽ tự động được đính kèm vào email gửi đi (§19.1).
@@ -282,15 +289,16 @@ export default function AdminEmailSettingsPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="email-rem-subject" className="block text-xs font-bold text-slate-700 mb-1">
                 Tiêu đề email nhắc lịch
               </label>
               <input
+                id="email-rem-subject"
                 type="text"
                 required
                 value={reminderSubject}
                 onChange={(e) => setReminderSubject(e.target.value)}
-                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
               />
             </div>
           </div>
@@ -307,8 +315,9 @@ export default function AdminEmailSettingsPage() {
             </div>
             <button
               type="button"
+              aria-expanded={showAdvanced}
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="text-xs font-bold text-blue-900 hover:underline"
+              className="text-xs font-bold text-blue-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900 rounded px-1.5 py-1 cursor-pointer"
             >
               {showAdvanced ? "Thu gọn ▲" : "Mở rộng ▼"}
             </button>
@@ -318,13 +327,14 @@ export default function AdminEmailSettingsPage() {
             <div className="pt-4 mt-4 border-t border-slate-100 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="email-provider-type" className="block text-xs font-bold text-slate-700 mb-1">
                     Nhà cung cấp gửi email
                   </label>
                   <select
+                    id="email-provider-type"
                     value={providerType}
                     onChange={(e) => setProviderType(e.target.value)}
-                    className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+                    className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
                   >
                     <option value="SMTP">Máy chủ SMTP</option>
                     <option value="BREVO">Brevo API</option>
@@ -337,63 +347,68 @@ export default function AdminEmailSettingsPage() {
                 {providerType === "SMTP" ? (
                   <>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                      <label htmlFor="email-smtp-host" className="block text-xs font-bold text-slate-700 mb-1">
                         Máy chủ SMTP (Host)
                       </label>
                       <input
+                        id="email-smtp-host"
                         type="text"
                         placeholder="smtp.example.com"
                         value={smtpHost}
                         onChange={(e) => setSmtpHost(e.target.value)}
-                        className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+                        className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                      <label htmlFor="email-smtp-port" className="block text-xs font-bold text-slate-700 mb-1">
                         Cổng SMTP (Port)
                       </label>
                       <input
+                        id="email-smtp-port"
                         type="number"
                         value={smtpPort}
                         onChange={(e) => setSmtpPort(Number(e.target.value))}
-                        className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+                        className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                      <label htmlFor="email-smtp-user" className="block text-xs font-bold text-slate-700 mb-1">
                         Tài khoản SMTP (Username)
                       </label>
                       <input
+                        id="email-smtp-user"
                         type="text"
                         value={smtpUser}
                         onChange={(e) => setSmtpUser(e.target.value)}
-                        className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+                        className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                      <label htmlFor="email-smtp-pass" className="block text-xs font-bold text-slate-700 mb-1">
                         Mật khẩu SMTP {settings.hasSmtpPass ? "(Đã lưu: ••••••)" : ""}
                       </label>
                       <input
+                        id="email-smtp-pass"
                         type="password"
                         placeholder={settings.hasSmtpPass ? "Nhập để thay đổi..." : ""}
                         value={smtpPass}
                         onChange={(e) => setSmtpPass(e.target.value)}
-                        className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+                        className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
                       />
                     </div>
                   </>
                 ) : (
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label htmlFor="email-api-key" className="block text-xs font-bold text-slate-700 mb-1">
                       API Key {settings.hasApiKey ? "(Đã lưu: ••••••)" : ""}
                     </label>
                     <input
+                      id="email-api-key"
                       type="password"
                       placeholder={settings.hasApiKey ? "Nhập để thay đổi..." : ""}
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
-                      className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+                      className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
                     />
                   </div>
                 )}
@@ -406,7 +421,7 @@ export default function AdminEmailSettingsPage() {
           <button
             type="submit"
             disabled={saving}
-            className="px-6 py-2.5 rounded-xl font-bold text-xs text-white shadow-xs"
+            className="px-6 py-2.5 rounded-xl font-bold text-xs text-white shadow-xs transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A2969] focus-visible:ring-offset-2 disabled:opacity-50 cursor-pointer"
             style={{ backgroundColor: "#0A2969" }}
           >
             {saving ? "Đang lưu cấu hình..." : "Lưu thay đổi"}
@@ -426,17 +441,20 @@ export default function AdminEmailSettingsPage() {
         <div className="flex items-center space-x-3 max-w-md">
           <input
             type="email"
+            name="testEmail"
+            autoComplete="email"
+            spellCheck={false}
             aria-label="Địa chỉ email nhận thư kiểm tra"
             placeholder="nhan-vien@picity.vn"
             value={testEmail}
             onChange={(e) => setTestEmail(e.target.value)}
-            className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+            className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
           />
           <button
             type="button"
             onClick={handleTestEmail}
             disabled={testing}
-            className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0 shadow-xs"
+            className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0 shadow-xs transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 disabled:opacity-50 cursor-pointer"
           >
             {testing ? "Đang gửi…" : "Gửi thư kiểm tra"}
           </button>
