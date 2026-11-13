@@ -1,4 +1,23 @@
 import type { Metadata } from "next";
+import localFont from "next/font/local";
+import "./globals.css";
+
+const beVietnamPro = localFont({
+  src: [
+    {
+      path: "../assets/fonts/BeVietnamPro-Regular.ttf",
+      weight: "400",
+      style: "normal",
+    },
+    {
+      path: "../assets/fonts/BeVietnamPro-Bold.ttf",
+      weight: "700",
+      style: "normal",
+    },
+  ],
+  variable: "--font-be-vietnam",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "Picity Check-in Platform",
@@ -11,8 +30,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="vi">
-      <body>{children}</body>
+    <html lang="vi" className={beVietnamPro.variable}>
+      <body className={beVietnamPro.className}>{children}</body>
     </html>
   );
 }
