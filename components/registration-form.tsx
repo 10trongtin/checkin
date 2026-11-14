@@ -740,11 +740,16 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             </div>
           )}
 
-          {/* Consent Checkboxes (§25.9) - NONE pre-selected */}
+          {/* Consent Checkboxes (§25.9, Luật 91/2025/QH15 & Nghị định 356/2025/NĐ-CP) - NONE pre-selected */}
           <div className="pt-2 border-t border-slate-200 space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Đồng ý xử lý dữ liệu cá nhân
-            </h4>
+            <div className="flex flex-col space-y-0.5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Đồng ý xử lý dữ liệu cá nhân
+              </h4>
+              <p className="text-[11px] text-slate-500">
+                Theo quy định của Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP.
+              </p>
+            </div>
 
             {consentPurposes.map((purpose) => {
               const isChecked = Boolean(consents[purpose.key]);

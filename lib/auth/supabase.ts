@@ -23,7 +23,7 @@ export function getSupabaseAuthClient() {
 
 export async function verifySupabaseAccessToken(
   accessToken: string
-): Promise<{ authUserId: string; email: string } | null> {
+): Promise<{ authUserId: string; email: string; emailConfirmed: boolean } | null> {
   if (!accessToken || !process.env.SUPABASE_URL || !process.env.SUPABASE_ANON_KEY) {
     return null;
   }
@@ -34,9 +34,11 @@ export async function verifySupabaseAccessToken(
     if (error || !data.user || !data.user.email) {
       return null;
     }
+    const emailConfirmed = Boolean(data.user.email_confirmed_at);
     return {
       authUserId: data.user.id,
       email: data.user.email.toLowerCase(),
+      emailConfirmed,
     };
   } catch {
     return null;

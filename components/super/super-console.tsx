@@ -414,6 +414,7 @@ export function SuperConsole() {
       {feedback && (
         <div
           role="status"
+          aria-live="polite"
           className={`p-3.5 rounded-xl border text-xs font-medium ${
             feedback.type === "ok"
               ? "bg-emerald-50 border-emerald-200 text-emerald-800"
@@ -431,12 +432,14 @@ export function SuperConsole() {
             <div className="flex items-center gap-2 flex-wrap">
               <input
                 type="text"
-                placeholder="Tìm tên hoặc slug tổ chức..."
+                aria-label="Tìm tên hoặc slug tổ chức"
+                placeholder="Tìm tên hoặc slug tổ chức…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="px-3.5 py-2 text-xs bg-white rounded-xl border border-slate-200 w-64"
               />
               <select
+                aria-label="Lọc theo trạng thái tổ chức"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as any)}
                 className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200 font-medium"
@@ -460,7 +463,7 @@ export function SuperConsole() {
           <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
             {loading ? (
               <div className="p-10 text-center text-sm text-slate-500">
-                Đang tải danh sách tổ chức...
+                Đang tải danh sách tổ chức…
               </div>
             ) : filteredTenants.length === 0 ? (
               <div className="p-10 text-center text-sm text-slate-500">
@@ -707,6 +710,7 @@ export function SuperConsole() {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
             <select
+              aria-label="Lọc nhật ký theo tổ chức"
               value={auditTenantFilter}
               onChange={(e) => setAuditTenantFilter(e.target.value)}
               className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200"
@@ -720,7 +724,9 @@ export function SuperConsole() {
             </select>
             <input
               type="text"
-              placeholder="Lọc action (vd: tenant.create)..."
+              aria-label="Lọc nhật ký theo mã hành động"
+              spellCheck={false}
+              placeholder="Lọc action (vd: tenant.create)…"
               value={auditActionFilter}
               onChange={(e) => setAuditActionFilter(e.target.value)}
               className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200 w-56"
@@ -736,7 +742,7 @@ export function SuperConsole() {
 
           <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
             {loadingAudit ? (
-              <div className="p-8 text-center text-xs text-slate-500">Đang tải nhật ký...</div>
+              <div className="p-8 text-center text-xs text-slate-500">Đang tải nhật ký…</div>
             ) : (
               <table className="w-full text-left border-collapse text-xs">
                 <thead>

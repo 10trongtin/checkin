@@ -712,5 +712,28 @@ describe("Security, RBAC, and SaaS Limits — Task T7 (§11, §12, §15, §17.9)
       );
       expect(rPatchAssigned.status).toBe(403);
     });
+
+    it("ignores x-user-id and x-tenant-id headers when NODE_ENV is NOT 'test' (§11, §12)", async () => {
+      const originalEnv = process.env.NODE_ENV;
+      try {
+        // Temporarily simulate production runtime
+        (process.env as any).NODE_ENV = "production";
+
+        const forgedReq = new NextRequest("http://localhost:3000/api/admin/users", {
+          headers: {
+            "x-user-id": adminUserId,
+            "x-tenant-id": tenantId,
+          },
+        });
+
+        const res = await getUsersApi(forgedReq);
+        // Header spoofing must be completely ignored outside test -> returns 401 UNAUTHORIZED
+        expect(res.status).toBe(401);
+        const json = await res.json();
+        expect(json.code).toBe("UNAUTHORIZED");
+      } finally {
+        (process.env as any).NODE_ENV = originalEnv;
+      }
+    });
   });
 });

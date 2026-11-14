@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { eq, and, sql, lte, inArray, asc } from "drizzle-orm";
+import { eq, and, sql, inArray, asc } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { sendRegistrationEmail } from "@/lib/email/service";
@@ -296,7 +296,7 @@ export async function processNextJobs(batchSize = 10, tenantId?: string): Promis
   const claimedJobs = await db.transaction(async (tx) => {
     const conditions = [
       eq(schema.jobs.status, "QUEUED"),
-      lte(schema.jobs.runAfter, new Date().toISOString()),
+      sql`${schema.jobs.runAfter} <= (NOW() + interval '10 seconds')`,
     ];
     if (tenantId) {
       conditions.push(eq(schema.jobs.tenantId, tenantId));

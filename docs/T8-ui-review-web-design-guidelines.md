@@ -57,3 +57,12 @@ Rà soát thêm các file UI được tạo/sửa sau `a4a0ce7`: `app/login/page
 | `app/admin/settings/email/page.tsx` | `:406, 427, 435` | Ô email gửi thử thiếu `name`/`autoComplete`/`spellCheck`, nút lưu & gửi thử thiếu `focus-visible:ring-2` | Khuyến nghị | **Đã sửa** |
 | `components/admin/logout-button.tsx` | `:28–55` | Có `aria-label`, `title`, `focus-visible:ring-2`, `aria-hidden` cho SVG | Đạt | **Không phát hiện lỗi** |
 | `app/admin/layout.tsx` | `:1–93` | Header có semantic `<header>`, `<nav>`, `<main>`, branding `#0A2969` | Đạt | **Không phát hiện lỗi** |
+
+## Rà soát bổ sung các màn hình T9 & T10 (`super`, `domains`, `embed`, `registrations`)
+
+| File | Vị trí | Phát hiện | Mức | Trạng thái |
+|---|---|---|---|---|
+| `components/super/super-console.tsx` | `:414–448`, `:464`, `:712–739` | Banner `feedback` thiếu `aria-live="polite"`, input tìm kiếm/lọc nhật ký thiếu `aria-label`/`spellCheck`, chuỗi tải dùng `...` | Khuyến nghị | **Đã sửa** (`aria-live="polite"`, `aria-label`, `spellCheck={false}`, chuẩn hoá `…`) |
+| `app/admin/events/[id]/domains/page.tsx` | `:243`, `:298–314`, `:356`, `:379` | Banner lỗi/thành công thiếu `aria-live="polite"`, input tên miền thiếu `name`/`autoComplete`/`spellCheck`, chuỗi tải dùng `...` | Khuyến nghị | **Đã sửa** |
+| `app/admin/events/[id]/embed/page.tsx` | `:215–231`, `:250`, `:308` | Banner lỗi/thành công thiếu `aria-live="polite"`, nút `role="switch"` dùng `focus:outline-none` không có ring thay thế | Chặn | **Đã sửa** (`aria-live="polite"`, `aria-label`, `focus-visible:ring-2 focus-visible:ring-[#0A2969]`, `…`) |
+| `app/admin/events/[id]/registrations/page.tsx` | `:234–310` | Banner `toast`/`error` thiếu `role`/`aria-live="polite"`, bộ lọc tìm kiếm/Sàn/trạng thái thiếu `aria-label`, placeholder dùng `...` | Khuyến nghị | **Đã sửa** (`role`, `aria-live="polite"`, `aria-label`, `…`) |

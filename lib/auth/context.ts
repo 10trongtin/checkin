@@ -165,7 +165,7 @@ async function resolveSessionFromTokenAndHeaders(
     );
   }
 
-  // 3. Match Supabase Auth user with `public.users`
+  // 3. Match Supabase Auth user with `public.users` via `authUserId` (or email on first link ONLY if email is confirmed)
   let userRows = await db
     .select()
     .from(schema.users)
@@ -173,6 +173,15 @@ async function resolveSessionFromTokenAndHeaders(
     .limit(1);
 
   if (userRows.length === 0) {
+    // Only map by email if the user's email has been confirmed in Supabase Auth
+    if (!verified.emailConfirmed) {
+      throw createAuthError(
+        "Email tài khoản chưa được xác thực trong hệ thống xác thực",
+        403,
+        "EMAIL_NOT_CONFIRMED"
+      );
+    }
+
     userRows = await db
       .select()
       .from(schema.users)

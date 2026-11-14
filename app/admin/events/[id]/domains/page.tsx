@@ -243,7 +243,7 @@ export default function EventDomainsPage() {
   if (loading && !data) {
     return (
       <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-xs text-slate-500">
-        Đang tải cấu hình tên miền sự kiện...
+        Đang tải cấu hình tên miền sự kiện…
       </div>
     );
   }
@@ -298,6 +298,7 @@ export default function EventDomainsPage() {
       {error && (
         <div
           role="alert"
+          aria-live="polite"
           className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 text-xs"
         >
           {error}
@@ -307,6 +308,7 @@ export default function EventDomainsPage() {
       {notice && (
         <div
           role="status"
+          aria-live="polite"
           className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-2xl p-4 text-xs font-semibold"
         >
           ✓ {notice}
@@ -353,8 +355,11 @@ export default function EventDomainsPage() {
             </label>
             <input
               id="custom-domain-input"
+              name="hostname"
               type="text"
               required
+              autoComplete="off"
+              spellCheck={false}
               placeholder="Ví dụ: checkin-skyview.chudautu.vn"
               value={newHostname}
               onChange={(e) => setNewHostname(e.target.value)}
@@ -371,7 +376,7 @@ export default function EventDomainsPage() {
             className="px-5 py-2.5 rounded-xl text-xs font-bold text-white shrink-0 self-start cursor-pointer disabled:opacity-50"
             style={{ backgroundColor: "#0A2969" }}
           >
-            {adding ? "Đang tạo..." : "+ Thêm tên miền riêng"}
+            {adding ? "Đang tạo…" : "+ Thêm tên miền riêng"}
           </button>
         </div>
       </form>

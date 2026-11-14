@@ -215,6 +215,7 @@ export default function EventEmbedPage() {
       {error && (
         <div
           role="alert"
+          aria-live="polite"
           className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl text-xs font-medium"
         >
           {error}
@@ -224,6 +225,7 @@ export default function EventEmbedPage() {
       {notice && (
         <div
           role="status"
+          aria-live="polite"
           className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs font-medium"
         >
           {notice}
@@ -249,10 +251,11 @@ export default function EventEmbedPage() {
             id="embed-enabled-toggle"
             type="button"
             role="switch"
+            aria-label="Bật hoặc tắt nhúng form vào trang ngoài"
             aria-checked={enabled}
             disabled={!data.canEdit}
             onClick={() => setEnabled((prev) => !prev)}
-            className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
+            className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A2969] focus-visible:ring-offset-2 ${
               enabled ? "bg-emerald-600" : "bg-slate-300"
             } ${!data.canEdit ? "opacity-60 cursor-not-allowed" : ""}`}
           >
@@ -305,7 +308,7 @@ export default function EventEmbedPage() {
               className="px-6 py-2.5 rounded-xl text-xs font-bold text-white shadow-xs transition-opacity disabled:opacity-60"
               style={{ backgroundColor: "#0A2969" }}
             >
-              {saving ? "Đang lưu..." : "Lưu cấu hình nhúng"}
+              {saving ? "Đang lưu…" : "Lưu cấu hình nhúng"}
             </button>
           </div>
         ) : (

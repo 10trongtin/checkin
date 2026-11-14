@@ -78,7 +78,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. Look up internal user record and verify active status
+    // 3. Verify email confirmation status before granting access (§11, §13, T8)
+    if (!data.user.email_confirmed_at) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "EMAIL_NOT_CONFIRMED",
+            message: "Email tài khoản chưa được xác thực trong hệ thống xác thực.",
+          },
+        },
+        { status: 403 }
+      );
+    }
+
+    // 4. Look up internal user record and verify active status
     let userRows = await db
       .select()
       .from(schema.users)

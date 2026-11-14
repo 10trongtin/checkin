@@ -233,6 +233,8 @@ export default function EventRegistrationsPage() {
 
       {toast && (
         <div
+          role={toast.type === "err" ? "alert" : "status"}
+          aria-live="polite"
           className={`rounded-xl px-4 py-3 text-xs font-medium border ${
             toast.type === "ok"
               ? "bg-emerald-50 border-emerald-200 text-emerald-900"
@@ -255,9 +257,10 @@ export default function EventRegistrationsPage() {
         <div className="md:col-span-2 flex gap-2">
           <input
             type="text"
+            aria-label="Tìm họ tên, SĐT, email hoặc mã vé"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Tìm họ tên, SĐT, email hoặc mã vé..."
+            placeholder="Tìm họ tên, SĐT, email hoặc mã vé…"
             className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
           />
           <button
@@ -270,6 +273,7 @@ export default function EventRegistrationsPage() {
         </div>
 
         <select
+          aria-label="Lọc theo Sàn phân phối"
           value={agencyFilter}
           onChange={(e) => {
             setAgencyFilter(e.target.value);
@@ -286,6 +290,7 @@ export default function EventRegistrationsPage() {
         </select>
 
         <select
+          aria-label="Lọc theo trạng thái đăng ký"
           value={statusFilter}
           onChange={(e) => {
             setStatusFilter(e.target.value);
@@ -303,7 +308,11 @@ export default function EventRegistrationsPage() {
       </form>
 
       {error && (
-        <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 text-xs">
+        <div
+          role="alert"
+          aria-live="polite"
+          className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 text-xs"
+        >
           {error}
         </div>
       )}
