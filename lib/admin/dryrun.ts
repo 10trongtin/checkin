@@ -115,6 +115,24 @@ export async function runEventDryRun(
   const testPhone = `0999${Math.floor(100000 + Math.random() * 900000)}`;
   const targetEmail = (adminEmail || "").trim() || "admin@picity.vn";
 
+  // Build valid dummy values for all enabled required customFields in formConfig (§15.1)
+  const rawFormConfig = (event.formConfig && typeof event.formConfig === "object"
+    ? event.formConfig
+    : {}) as Record<string, any>;
+  const dryRunCustomFields: Record<string, string | number> = {};
+  if (Array.isArray(rawFormConfig.customFields)) {
+    for (const cf of rawFormConfig.customFields) {
+      if (!cf || !cf.key || cf.enabled === false || !cf.required) continue;
+      if (cf.type === "number") {
+        dryRunCustomFields[String(cf.key)] = 1;
+      } else if (cf.type === "select" && Array.isArray(cf.options) && cf.options.length > 0) {
+        dryRunCustomFields[String(cf.key)] = String(cf.options[0]);
+      } else {
+        dryRunCustomFields[String(cf.key)] = "Giá trị chạy thử";
+      }
+    }
+  }
+
   try {
     // -------------------------------------------------------------
     // Test 1: Đăng ký thử bằng form thật -> tạo được vé test
@@ -129,6 +147,7 @@ export async function runEventDryRun(
         attendeeTypeId: attendeeTypes[0]?.id || "",
         timeSlotId,
         plannedGuestCount: 0,
+        customFields: dryRunCustomFields,
         consents: [
           { purposeKey: "EVENT_PROCESSING", granted: true },
           { purposeKey: "LCD_DISPLAY", granted: true },
