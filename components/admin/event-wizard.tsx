@@ -15,6 +15,12 @@ import {
   toVietnamDatetimeLocalInput,
   fromVietnamDatetimeLocalInput,
 } from "@/lib/format/datetime";
+import {
+  CustomInvitationLayout,
+  InvitationTemplateMode,
+  DEFAULT_CUSTOM_INVITATION_LAYOUT,
+  normalizeCustomInvitationLayout,
+} from "@/lib/templates";
 
 interface AgendaItem {
   time: string;
@@ -99,6 +105,11 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   // Step 3 State
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [selectedTemplateKey, setSelectedTemplateKey] = useState("navy-sang-trong");
+  const [templateMode, setTemplateMode] = useState<InvitationTemplateMode>("SYSTEM");
+  const [customBackgroundUrl, setCustomBackgroundUrl] = useState<string | null>(null);
+  const [customLayout, setCustomLayout] = useState<CustomInvitationLayout>(
+    DEFAULT_CUSTOM_INVITATION_LAYOUT
+  );
   const [isTemplateLocked, setIsTemplateLocked] = useState(false);
   const [activeRegistrationCount, setActiveRegistrationCount] = useState(0);
   const [reminder24h, setReminder24h] = useState(true);
@@ -243,6 +254,9 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         : {};
     if (invCfg.templateId) setSelectedTemplateId(invCfg.templateId);
     if (data.invitationTemplateKey) setSelectedTemplateKey(data.invitationTemplateKey);
+    setTemplateMode(invCfg.templateMode === "CUSTOM_IMAGE" ? "CUSTOM_IMAGE" : "SYSTEM");
+    setCustomBackgroundUrl(invCfg.customBackgroundUrl || null);
+    setCustomLayout(normalizeCustomInvitationLayout(invCfg.customLayout));
     setIsTemplateLocked(Boolean(data.isTemplateLocked));
     setActiveRegistrationCount(data.registrationCounts?.active ?? 0);
 
@@ -424,9 +438,20 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         },
       };
 
-      // Only persist templateId via regular PATCH before template lock (§19.2)
-      if (selectedTemplateId && !isTemplateLocked) {
-        patchBody.invitationConfig = { templateId: selectedTemplateId };
+      // Only persist template & custom layout via regular PATCH before template lock (§19.2)
+      if (!isTemplateLocked && (selectedTemplateId || templateMode === "CUSTOM_IMAGE")) {
+        patchBody.invitationConfig =
+          templateMode === "CUSTOM_IMAGE"
+            ? {
+                templateId: selectedTemplateId,
+                templateMode: "CUSTOM_IMAGE",
+                customBackgroundUrl,
+                customLayout,
+              }
+            : {
+                templateId: selectedTemplateId,
+                templateMode: "SYSTEM",
+              };
       }
 
       const evRes = await fetch(`/api/admin/events/${eventId}`, {
@@ -1178,6 +1203,12 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           setSelectedTemplateId={setSelectedTemplateId}
           selectedTemplateKey={selectedTemplateKey}
           setSelectedTemplateKey={setSelectedTemplateKey}
+          templateMode={templateMode}
+          setTemplateMode={setTemplateMode}
+          customBackgroundUrl={customBackgroundUrl}
+          setCustomBackgroundUrl={setCustomBackgroundUrl}
+          customLayout={customLayout}
+          setCustomLayout={setCustomLayout}
           reminder24h={reminder24h}
           setReminder24h={setReminder24h}
           reminder3h={reminder3h}

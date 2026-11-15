@@ -18,7 +18,8 @@ export async function POST(
     await requireEventAccess(ctx, id, ["ADMIN"]);
 
     const body = await request.json();
-    if (!body.templateId) {
+    const isCustomMode = body.invitationConfig?.templateMode === "CUSTOM_IMAGE";
+    if (!body.templateId && !isCustomMode && !body.isRevert) {
       return NextResponse.json(
         { error: { code: "TEMPLATE_ID_REQUIRED", message: "Vui lòng chọn mẫu thiệp mới" } },
         { status: 422 }
@@ -29,7 +30,9 @@ export async function POST(
       tenantId: ctx.tenantId,
       userId: ctx.userId,
       eventId: id,
-      templateId: String(body.templateId),
+      templateId: body.templateId ? String(body.templateId) : null,
+      invitationConfig: body.invitationConfig,
+      previousInvitationConfig: body.previousInvitationConfig || null,
       resendEmails: Boolean(body.resendEmails),
       isRevert: Boolean(body.isRevert),
     });

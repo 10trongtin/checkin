@@ -10,6 +10,10 @@ import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { logAudit } from "@/lib/audit/log";
 import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import { enqueueJob } from "@/lib/jobs/queue";
+import {
+  EventInvitationConfig,
+  normalizeCustomInvitationLayout,
+} from "@/lib/templates";
 import * as XLSX from "xlsx";
 import { randomBytes, randomUUID } from "crypto";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
@@ -779,9 +783,33 @@ export async function updateAdminEvent(
 
   // RULE §19.2, §15: Template Lock check once event has opened (OPEN/CLOSED) and has registrations
   if ((existing.status === "OPEN" || existing.status === "CLOSED") && totalRegistrations > 0) {
-    const oldTemplateId = (existing.invitationConfig as any)?.templateId || null;
-    const newTemplateId = (input.invitationConfig as any)?.templateId;
-    if (input.invitationConfig !== undefined && newTemplateId && newTemplateId !== oldTemplateId) {
+    const oldInv = (existing.invitationConfig as Record<string, any>) || {};
+    const newInv = (input.invitationConfig as Record<string, any>) || {};
+    const oldTemplateId = oldInv.templateId || null;
+    const newTemplateId = newInv.templateId;
+    const oldMode = oldInv.templateMode === "CUSTOM_IMAGE" ? "CUSTOM_IMAGE" : "SYSTEM";
+    const newMode =
+      newInv.templateMode !== undefined
+        ? newInv.templateMode === "CUSTOM_IMAGE"
+          ? "CUSTOM_IMAGE"
+          : "SYSTEM"
+        : oldMode;
+
+    const customBgChanged =
+      newInv.customBackgroundUrl !== undefined &&
+      (newInv.customBackgroundUrl || null) !== (oldInv.customBackgroundUrl || null);
+    const customLayoutChanged =
+      newInv.customLayout !== undefined &&
+      JSON.stringify(normalizeCustomInvitationLayout(newInv.customLayout)) !==
+        JSON.stringify(normalizeCustomInvitationLayout(oldInv.customLayout));
+
+    if (
+      input.invitationConfig !== undefined &&
+      ((newTemplateId && newTemplateId !== oldTemplateId) ||
+        newMode !== oldMode ||
+        customBgChanged ||
+        customLayoutChanged)
+    ) {
       const error: any = new Error(
         "Mẫu thiệp đã bị khoá vì sự kiện đã mở đăng ký và có người đăng ký. Vui lòng dùng luồng đổi mẫu có tạo lại thiệp và gửi lại email."
       );
@@ -910,7 +938,21 @@ export async function updateAdminEvent(
   }
   if (input.landingConfig !== undefined) updateData.landingConfig = input.landingConfig;
   if (input.formConfig !== undefined) updateData.formConfig = input.formConfig;
-  if (input.invitationConfig !== undefined) updateData.invitationConfig = input.invitationConfig;
+  if (input.invitationConfig !== undefined) {
+    const rawInv = (input.invitationConfig || {}) as EventInvitationConfig;
+    updateData.invitationConfig =
+      rawInv.templateMode === "CUSTOM_IMAGE"
+        ? {
+            ...rawInv,
+            templateMode: "CUSTOM_IMAGE",
+            customBackgroundUrl: rawInv.customBackgroundUrl || null,
+            customLayout: normalizeCustomInvitationLayout(rawInv.customLayout),
+          }
+        : {
+            ...rawInv,
+            templateMode: "SYSTEM",
+          };
+  }
   if (input.lcdConfig !== undefined) {
     const prevLcd =
       typeof existing.lcdConfig === "object" && existing.lcdConfig ? (existing.lcdConfig as any) : {};
@@ -969,18 +1011,31 @@ export async function changeEventTemplate(params: {
   tenantId: string;
   userId: string;
   eventId: string;
-  templateId: string;
+  templateId?: string | null;
+  invitationConfig?: Partial<EventInvitationConfig>;
+  previousInvitationConfig?: EventInvitationConfig | null;
   resendEmails: boolean;
   isRevert?: boolean;
 }): Promise<{
   previousTemplateId: string | null;
+  previousInvitationConfig: EventInvitationConfig;
   newTemplateId: string;
   newTemplateKey: string;
+  newInvitationConfig: EventInvitationConfig;
   reRenderedCount: number;
   queuedEmailCount: number;
   activeRegistrationCount: number;
 }> {
-  const { tenantId, userId, eventId, templateId, resendEmails, isRevert = false } = params;
+  const {
+    tenantId,
+    userId,
+    eventId,
+    templateId,
+    invitationConfig: incomingInvConfig,
+    previousInvitationConfig: revertToConfig,
+    resendEmails,
+    isRevert = false,
+  } = params;
 
   const [event] = await db
     .select()
@@ -995,28 +1050,11 @@ export async function changeEventTemplate(params: {
     throw error;
   }
 
-  const [targetTemplate] = await db
-    .select()
-    .from(schema.invitationTemplates)
-    .where(
-      and(
-        eq(schema.invitationTemplates.id, templateId),
-        eq(schema.invitationTemplates.isActive, true)
-      )
-    )
-    .limit(1);
-
-  if (!targetTemplate) {
-    const error: any = new Error("Mẫu thiệp không tồn tại hoặc không hoạt động");
-    error.statusCode = 422;
-    error.code = "TEMPLATE_NOT_FOUND";
-    throw error;
-  }
-
-  const prevInvConfig =
+  const prevInvConfig = (
     typeof event.invitationConfig === "object" && event.invitationConfig
-      ? (event.invitationConfig as Record<string, any>)
-      : {};
+      ? event.invitationConfig
+      : {}
+  ) as EventInvitationConfig;
   let previousTemplateId: string | null = prevInvConfig.templateId || null;
   if (!previousTemplateId) {
     const [defaultTmpl] = await db
@@ -1028,10 +1066,73 @@ export async function changeEventTemplate(params: {
     previousTemplateId = defaultTmpl?.id || null;
   }
 
-  const nextInvConfig = {
-    ...prevInvConfig,
-    templateId: targetTemplate.id,
-  };
+  const isTargetCustom =
+    isRevert && revertToConfig
+      ? revertToConfig.templateMode === "CUSTOM_IMAGE"
+      : incomingInvConfig?.templateMode === "CUSTOM_IMAGE";
+
+  let targetTemplate: { id: string; key: string } | null = null;
+  if (!isTargetCustom) {
+    const lookupTemplateId =
+      (isRevert && revertToConfig?.templateId) || templateId || previousTemplateId;
+    if (!lookupTemplateId) {
+      const error: any = new Error("Vui lòng chọn mẫu thiệp mới");
+      error.statusCode = 422;
+      error.code = "TEMPLATE_ID_REQUIRED";
+      throw error;
+    }
+
+    const [foundTemplate] = await db
+      .select({ id: schema.invitationTemplates.id, key: schema.invitationTemplates.key })
+      .from(schema.invitationTemplates)
+      .where(
+        and(
+          eq(schema.invitationTemplates.id, lookupTemplateId),
+          eq(schema.invitationTemplates.isActive, true)
+        )
+      )
+      .limit(1);
+
+    if (!foundTemplate) {
+      const error: any = new Error("Mẫu thiệp không tồn tại hoặc không hoạt động");
+      error.statusCode = 422;
+      error.code = "TEMPLATE_NOT_FOUND";
+      throw error;
+    }
+    targetTemplate = foundTemplate;
+  }
+
+  const nextInvConfig: EventInvitationConfig =
+    isRevert && revertToConfig
+      ? revertToConfig.templateMode === "CUSTOM_IMAGE"
+        ? {
+            ...revertToConfig,
+            templateMode: "CUSTOM_IMAGE",
+            customLayout: normalizeCustomInvitationLayout(revertToConfig.customLayout),
+          }
+        : {
+            ...revertToConfig,
+            templateMode: "SYSTEM",
+            templateId: targetTemplate?.id || revertToConfig.templateId || previousTemplateId,
+          }
+      : isTargetCustom
+      ? {
+          ...prevInvConfig,
+          ...incomingInvConfig,
+          templateMode: "CUSTOM_IMAGE",
+          customBackgroundUrl:
+            incomingInvConfig?.customBackgroundUrl !== undefined
+              ? incomingInvConfig.customBackgroundUrl
+              : prevInvConfig.customBackgroundUrl || null,
+          customLayout: normalizeCustomInvitationLayout(
+            incomingInvConfig?.customLayout || prevInvConfig.customLayout
+          ),
+        }
+      : {
+          ...prevInvConfig,
+          templateMode: "SYSTEM",
+          templateId: targetTemplate!.id,
+        };
 
   const nowIso = new Date().toISOString();
   const [updatedEvent] = await db
@@ -1125,6 +1226,12 @@ export async function changeEventTemplate(params: {
     }
   }
 
+  const resolvedNewTemplateId = targetTemplate?.id || nextInvConfig.templateId || "";
+  const resolvedNewTemplateKey =
+    nextInvConfig.templateMode === "CUSTOM_IMAGE"
+      ? "custom-image"
+      : targetTemplate?.key || "navy-sang-trong";
+
   await logAudit({
     tenantId,
     actorUserId: userId,
@@ -1133,8 +1240,10 @@ export async function changeEventTemplate(params: {
     entityId: eventId,
     detail: {
       previousTemplateId,
-      newTemplateId: targetTemplate.id,
-      newTemplateKey: targetTemplate.key,
+      previousTemplateMode: prevInvConfig.templateMode || "SYSTEM",
+      newTemplateId: resolvedNewTemplateId,
+      newTemplateKey: resolvedNewTemplateKey,
+      newTemplateMode: nextInvConfig.templateMode || "SYSTEM",
       reRenderedCount,
       queuedEmailCount,
       resendEmails,
@@ -1143,8 +1252,10 @@ export async function changeEventTemplate(params: {
 
   return {
     previousTemplateId,
-    newTemplateId: targetTemplate.id,
-    newTemplateKey: targetTemplate.key,
+    previousInvitationConfig: prevInvConfig,
+    newTemplateId: resolvedNewTemplateId,
+    newTemplateKey: resolvedNewTemplateKey,
+    newInvitationConfig: nextInvConfig,
     reRenderedCount,
     queuedEmailCount,
     activeRegistrationCount: activeRegs.length,

@@ -4,12 +4,21 @@ import fs from "fs";
 import path from "path";
 import { buildQrPayload, generateQrDataUrl } from "./qr";
 import { formatVietnamCardDateTime } from "@/lib/format/datetime";
+import {
+  CUSTOM_CARD_HEIGHT,
+  CUSTOM_CARD_WIDTH,
+  CustomInvitationLayout,
+  EventInvitationConfig,
+  MIN_CUSTOM_QR_PX,
+  normalizeCustomInvitationLayout,
+} from "@/lib/templates";
 
 export type InvitationTemplateKey =
   | "navy-sang-trong"
   | "hien-dai-cyan"
   | "toi-gian"
-  | "le-hoi";
+  | "le-hoi"
+  | "custom-image";
 
 export interface RenderInvitationParams {
   ticketCode: string;
@@ -23,6 +32,9 @@ export interface RenderInvitationParams {
   timeSlotLabel?: string;
   avatarUrl?: string | null;
   templateKey?: InvitationTemplateKey;
+  templateMode?: "SYSTEM" | "CUSTOM_IMAGE";
+  customBackgroundUrl?: string | null;
+  customLayout?: Partial<CustomInvitationLayout> | null;
   brandOverride?: {
     logoUrl?: string;
     primaryColor?: string;
@@ -78,6 +90,380 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+function fitTextFontSize(
+  text: string,
+  boxWidthPx: number,
+  boxHeightPx: number,
+  minSize: number,
+  maxSize: number
+): number {
+  const safeLen = Math.max(6, text.trim().length);
+  const byHeight = Math.floor(boxHeightPx * 0.44);
+  // Estimate 2 lines comfortably inside width
+  const byWidthTwoLines = Math.floor((boxWidthPx * 1.9) / safeLen);
+  return Math.max(minSize, Math.min(maxSize, byHeight, byWidthTwoLines));
+}
+
+function buildCustomImageVnode(params: {
+  customBackgroundUrl?: string | null;
+  customLayout?: Partial<CustomInvitationLayout> | null;
+  fullName: string;
+  agencyName?: string;
+  ticketCode: string;
+  formattedDateTime: string;
+  avatarUrl?: string | null;
+  qrDataUrl: string;
+  accentColor: string;
+  initials: string;
+}) {
+  const layout = normalizeCustomInvitationLayout(params.customLayout);
+  const toPxX = (pct: number) => Math.round((pct / 100) * CUSTOM_CARD_WIDTH);
+  const toPxY = (pct: number) => Math.round((pct / 100) * CUSTOM_CARD_HEIGHT);
+  const justifyFromAlign = (align?: "left" | "center" | "right") =>
+    align === "left" ? "flex-start" : align === "right" ? "flex-end" : "center";
+
+  const children: any[] = [];
+
+  // 1. Background Layer (1080x1350 white canvas fallback when no image uploaded yet)
+  if (params.customBackgroundUrl && params.customBackgroundUrl.startsWith("data:")) {
+    children.push({
+      type: "img",
+      props: {
+        src: params.customBackgroundUrl,
+        style: {
+          position: "absolute",
+          top: "0px",
+          left: "0px",
+          width: `${CUSTOM_CARD_WIDTH}px`,
+          height: `${CUSTOM_CARD_HEIGHT}px`,
+          objectFit: "cover",
+        },
+      },
+    });
+  } else {
+    children.push({
+      type: "div",
+      props: {
+        style: {
+          position: "absolute",
+          top: "0px",
+          left: "0px",
+          width: `${CUSTOM_CARD_WIDTH}px`,
+          height: `${CUSTOM_CARD_HEIGHT}px`,
+          backgroundColor: "#FFFFFF",
+          border: "2px solid #E2E8F0",
+          boxSizing: "border-box",
+        },
+      },
+    });
+  }
+
+  // 2. Avatar Region
+  if (layout.avatar.enabled !== false) {
+    const left = toPxX(layout.avatar.x);
+    const top = toPxY(layout.avatar.y);
+    const w = toPxX(layout.avatar.width);
+    const h = toPxY(layout.avatar.height);
+    const size = Math.max(64, Math.min(w, h));
+    const radius = Math.round(size / 2);
+
+    children.push({
+      type: "div",
+      props: {
+        style: {
+          position: "absolute",
+          left: `${left}px`,
+          top: `${top}px`,
+          width: `${w}px`,
+          height: `${h}px`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: justifyFromAlign(layout.avatar.align),
+          overflow: "hidden",
+        },
+        children: [
+          params.avatarUrl && params.avatarUrl.startsWith("data:")
+            ? {
+                type: "img",
+                props: {
+                  src: params.avatarUrl,
+                  style: {
+                    width: `${size}px`,
+                    height: `${size}px`,
+                    borderRadius: `${radius}px`,
+                    border: `4px solid ${params.accentColor}`,
+                    objectFit: "cover",
+                  },
+                },
+              }
+            : {
+                type: "div",
+                props: {
+                  style: {
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    width: `${size}px`,
+                    height: `${size}px`,
+                    borderRadius: `${radius}px`,
+                    backgroundColor: "#EEF2FF",
+                    border: `4px solid ${params.accentColor}`,
+                    fontSize: `${Math.max(22, Math.floor(size * 0.34))}px`,
+                    fontWeight: 700,
+                    color: "#0A2969",
+                  },
+                  children: params.initials,
+                },
+              },
+        ],
+      },
+    });
+  }
+
+  // 3. Full Name Region (auto-shrink & wrap inside frame, never overflow)
+  if (layout.fullName.enabled !== false) {
+    const left = toPxX(layout.fullName.x);
+    const top = toPxY(layout.fullName.y);
+    const w = Math.max(120, toPxX(layout.fullName.width));
+    const h = Math.max(44, toPxY(layout.fullName.height));
+    const fontSize = fitTextFontSize(params.fullName, w, h, 18, 48);
+
+    children.push({
+      type: "div",
+      props: {
+        style: {
+          position: "absolute",
+          left: `${left}px`,
+          top: `${top}px`,
+          width: `${w}px`,
+          height: `${h}px`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: justifyFromAlign(layout.fullName.align),
+          overflow: "hidden",
+          padding: "4px 8px",
+          boxSizing: "border-box",
+        },
+        children: [
+          {
+            type: "div",
+            props: {
+              style: {
+                width: "100%",
+                fontSize: `${fontSize}px`,
+                fontWeight: 700,
+                lineHeight: 1.2,
+                color: layout.fullName.color || "#0A2969",
+                textAlign: layout.fullName.align || "center",
+                wordBreak: "break-word",
+              },
+              children: params.fullName,
+            },
+          },
+        ],
+      },
+    });
+  }
+
+  // 4. Agency Name Region
+  if (layout.agencyName.enabled !== false && params.agencyName) {
+    const left = toPxX(layout.agencyName.x);
+    const top = toPxY(layout.agencyName.y);
+    const w = Math.max(100, toPxX(layout.agencyName.width));
+    const h = Math.max(32, toPxY(layout.agencyName.height));
+    const fontSize = fitTextFontSize(params.agencyName, w, h, 14, 28);
+
+    children.push({
+      type: "div",
+      props: {
+        style: {
+          position: "absolute",
+          left: `${left}px`,
+          top: `${top}px`,
+          width: `${w}px`,
+          height: `${h}px`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: justifyFromAlign(layout.agencyName.align),
+          overflow: "hidden",
+          padding: "2px 6px",
+          boxSizing: "border-box",
+        },
+        children: [
+          {
+            type: "div",
+            props: {
+              style: {
+                width: "100%",
+                fontSize: `${fontSize}px`,
+                fontWeight: 700,
+                lineHeight: 1.2,
+                color: layout.agencyName.color || "#334155",
+                textAlign: layout.agencyName.align || "center",
+                wordBreak: "break-word",
+              },
+              children: params.agencyName,
+            },
+          },
+        ],
+      },
+    });
+  }
+
+  // 5. Event DateTime Region
+  if (layout.eventDateTime.enabled !== false) {
+    const left = toPxX(layout.eventDateTime.x);
+    const top = toPxY(layout.eventDateTime.y);
+    const w = Math.max(120, toPxX(layout.eventDateTime.width));
+    const h = Math.max(32, toPxY(layout.eventDateTime.height));
+    const fontSize = fitTextFontSize(params.formattedDateTime, w, h, 14, 28);
+
+    children.push({
+      type: "div",
+      props: {
+        style: {
+          position: "absolute",
+          left: `${left}px`,
+          top: `${top}px`,
+          width: `${w}px`,
+          height: `${h}px`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: justifyFromAlign(layout.eventDateTime.align),
+          overflow: "hidden",
+          padding: "2px 6px",
+          boxSizing: "border-box",
+        },
+        children: [
+          {
+            type: "div",
+            props: {
+              style: {
+                width: "100%",
+                fontSize: `${fontSize}px`,
+                fontWeight: 700,
+                lineHeight: 1.2,
+                color: layout.eventDateTime.color || "#1E293B",
+                textAlign: layout.eventDateTime.align || "center",
+                wordBreak: "break-word",
+              },
+              children: params.formattedDateTime,
+            },
+          },
+        ],
+      },
+    });
+  }
+
+  // 6. QR Code Region — guaranteed >= 300x300px on light background with white quiet zone
+  if (layout.qrCode.enabled !== false) {
+    const rawW = toPxX(layout.qrCode.width);
+    const rawH = toPxY(layout.qrCode.height);
+    const qrSide = Math.max(MIN_CUSTOM_QR_PX, Math.min(rawW, rawH));
+    const pad = 16;
+    const containerSide = qrSide + pad * 2;
+    const left = Math.min(
+      CUSTOM_CARD_WIDTH - containerSide,
+      Math.max(0, toPxX(layout.qrCode.x) + Math.round((rawW - containerSide) / 2))
+    );
+    const top = Math.min(
+      CUSTOM_CARD_HEIGHT - containerSide,
+      Math.max(0, toPxY(layout.qrCode.y) + Math.round((rawH - containerSide) / 2))
+    );
+
+    children.push({
+      type: "div",
+      props: {
+        style: {
+          position: "absolute",
+          left: `${left}px`,
+          top: `${top}px`,
+          width: `${containerSide}px`,
+          height: `${containerSide}px`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "#FFFFFF",
+          borderRadius: "16px",
+          padding: `${pad}px`,
+          boxSizing: "border-box",
+          boxShadow: "0 4px 16px rgba(15, 23, 42, 0.10)",
+        },
+        children: [
+          {
+            type: "img",
+            props: {
+              src: params.qrDataUrl,
+              style: {
+                width: `${qrSide}px`,
+                height: `${qrSide}px`,
+              },
+            },
+          },
+        ],
+      },
+    });
+  }
+
+  // 7. Ticket Code Region
+  if (layout.ticketCode.enabled !== false) {
+    const left = toPxX(layout.ticketCode.x);
+    const top = toPxY(layout.ticketCode.y);
+    const w = Math.max(100, toPxX(layout.ticketCode.width));
+    const h = Math.max(30, toPxY(layout.ticketCode.height));
+    const fontSize = fitTextFontSize(params.ticketCode, w, h, 16, 32);
+
+    children.push({
+      type: "div",
+      props: {
+        style: {
+          position: "absolute",
+          left: `${left}px`,
+          top: `${top}px`,
+          width: `${w}px`,
+          height: `${h}px`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: justifyFromAlign(layout.ticketCode.align),
+          overflow: "hidden",
+        },
+        children: [
+          {
+            type: "span",
+            props: {
+              style: {
+                fontSize: `${fontSize}px`,
+                fontFamily: "monospace",
+                fontWeight: 700,
+                letterSpacing: "3px",
+                color: layout.ticketCode.color || "#0A2969",
+                textAlign: layout.ticketCode.align || "center",
+              },
+              children: params.ticketCode,
+            },
+          },
+        ],
+      },
+    });
+  }
+
+  return {
+    type: "div",
+    props: {
+      style: {
+        position: "relative",
+        display: "flex",
+        width: `${CUSTOM_CARD_WIDTH}px`,
+        height: `${CUSTOM_CARD_HEIGHT}px`,
+        backgroundColor: "#FFFFFF",
+        fontFamily: "Be Vietnam Pro",
+        overflow: "hidden",
+      },
+      children,
+    },
+  };
+}
+
 /**
  * Server-side Ticket PNG Renderer (§8.2)
  * Dimensions: 1080 x 1350 px (4:5 ratio)
@@ -98,6 +484,9 @@ export async function renderInvitationCard(
     timeSlotLabel,
     avatarUrl,
     templateKey = "navy-sang-trong",
+    templateMode,
+    customBackgroundUrl,
+    customLayout,
     brandOverride,
     domain,
   } = params;
@@ -108,9 +497,13 @@ export async function renderInvitationCard(
   const qrPayload = buildQrPayload({ ticketCode, signature, domain });
   const qrDataUrl = await generateQrDataUrl(qrPayload, {
     width: 480,
-    margin: 3,
+    margin: 4,
     errorCorrectionLevel: "M",
   });
+
+  const formattedDateTime = formatDate(startsAt);
+  const initials = getInitials(fullName);
+  const isCustomImage = templateMode === "CUSTOM_IMAGE" || templateKey === "custom-image";
 
   // 2. Resolve template styles (§19.2, §19.3)
   const isDark = templateKey === "navy-sang-trong" || templateKey === "le-hoi";
@@ -160,12 +553,22 @@ export async function renderInvitationCard(
       : `2px solid ${accentColor}`;
   const frameRadius = templateKey === "toi-gian" ? "8px" : "24px";
 
-  const formattedDateTime = formatDate(startsAt);
-  const initials = getInitials(fullName);
-
   // 3. Construct Satori VNode tree
   // NOTE: Strictly NO phone or email included (§8.2)
-  const vnode: any = {
+  const vnode: any = isCustomImage
+    ? buildCustomImageVnode({
+        customBackgroundUrl,
+        customLayout,
+        fullName,
+        agencyName,
+        ticketCode,
+        formattedDateTime,
+        avatarUrl,
+        qrDataUrl,
+        accentColor: brandOverride?.secondaryColor || "#00D2D3",
+        initials,
+      })
+    : {
     type: "div",
     props: {
       style: {

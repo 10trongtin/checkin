@@ -1,6 +1,13 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import {
+  CustomInvitationLayout,
+  EventInvitationConfig,
+  InvitationTemplateMode,
+  normalizeCustomInvitationLayout,
+} from "@/lib/templates";
+import { CustomInvitationEditor } from "./custom-invitation-editor";
 
 export interface WizardTemplateItem {
   id: string;
@@ -22,6 +29,12 @@ interface WizardStep3TemplatesProps {
   setSelectedTemplateId: (id: string | null) => void;
   selectedTemplateKey: string;
   setSelectedTemplateKey: (key: string) => void;
+  templateMode: InvitationTemplateMode;
+  setTemplateMode: (mode: InvitationTemplateMode) => void;
+  customBackgroundUrl: string | null;
+  setCustomBackgroundUrl: (url: string | null) => void;
+  customLayout: CustomInvitationLayout;
+  setCustomLayout: React.Dispatch<React.SetStateAction<CustomInvitationLayout>>;
   reminder24h: boolean;
   setReminder24h: (val: boolean) => void;
   reminder3h: boolean;
@@ -125,6 +138,12 @@ export function WizardStep3Templates({
   setSelectedTemplateId,
   selectedTemplateKey,
   setSelectedTemplateKey,
+  templateMode,
+  setTemplateMode,
+  customBackgroundUrl,
+  setCustomBackgroundUrl,
+  customLayout,
+  setCustomLayout,
   reminder24h,
   setReminder24h,
   reminder3h,
@@ -142,9 +161,15 @@ export function WizardStep3Templates({
   const [modalOpen, setModalOpen] = useState(false);
   const [modalStep, setModalStep] = useState<1 | 2 | 3 | 4>(1);
   const [targetTemplateId, setTargetTemplateId] = useState<string>("");
+  const [targetMode, setTargetMode] = useState<InvitationTemplateMode>("SYSTEM");
+  const [modalCustomBg, setModalCustomBg] = useState<string | null>(null);
+  const [modalCustomLayout, setModalCustomLayout] =
+    useState<CustomInvitationLayout>(customLayout);
   const [changeBusy, setChangeBusy] = useState(false);
   const [changeError, setChangeError] = useState<string | null>(null);
   const [previousTemplateId, setPreviousTemplateId] = useState<string | null>(null);
+  const [previousInvitationConfig, setPreviousInvitationConfig] =
+    useState<EventInvitationConfig | null>(null);
   const [changeResult, setChangeResult] = useState<{
     reRenderedCount: number;
     queuedEmailCount: number;
@@ -256,8 +281,28 @@ function doPost(e) {
 
   const targetTmpl = templates.find((t) => t.id === targetTemplateId) || currentTmpl;
 
+  function buildTargetPayload() {
+    if (targetMode === "CUSTOM_IMAGE") {
+      return {
+        templateId: selectedTemplateId || undefined,
+        invitationConfig: {
+          templateMode: "CUSTOM_IMAGE" as const,
+          customBackgroundUrl: modalCustomBg,
+          customLayout: modalCustomLayout,
+        },
+      };
+    }
+    return {
+      templateId: targetTemplateId,
+      invitationConfig: {
+        templateMode: "SYSTEM" as const,
+        templateId: targetTemplateId,
+      },
+    };
+  }
+
   async function handleApplyRerenderOnly() {
-    if (!targetTemplateId) return;
+    if (targetMode === "SYSTEM" && !targetTemplateId) return;
     try {
       setChangeBusy(true);
       setChangeError(null);
@@ -265,7 +310,7 @@ function doPost(e) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          templateId: targetTemplateId,
+          ...buildTargetPayload(),
           resendEmails: false,
         }),
       });
@@ -273,8 +318,16 @@ function doPost(e) {
       if (!res.ok) throw new Error(data.error?.message || "Lỗi tạo lại thiệp");
 
       setPreviousTemplateId(data.previousTemplateId || selectedTemplateId);
-      setSelectedTemplateId(data.newTemplateId);
+      setPreviousInvitationConfig(data.previousInvitationConfig || null);
+      if (data.newTemplateId) setSelectedTemplateId(data.newTemplateId);
       setSelectedTemplateKey(data.newTemplateKey);
+      setTemplateMode(
+        data.newInvitationConfig?.templateMode === "CUSTOM_IMAGE" ? "CUSTOM_IMAGE" : "SYSTEM"
+      );
+      if (data.newInvitationConfig?.templateMode === "CUSTOM_IMAGE") {
+        setCustomBackgroundUrl(data.newInvitationConfig.customBackgroundUrl || null);
+        setCustomLayout(normalizeCustomInvitationLayout(data.newInvitationConfig.customLayout));
+      }
       setChangeResult({
         reRenderedCount: data.reRenderedCount,
         queuedEmailCount: data.queuedEmailCount,
@@ -289,7 +342,7 @@ function doPost(e) {
   }
 
   async function handleConfirmResendEmails() {
-    if (!targetTemplateId) return;
+    if (targetMode === "SYSTEM" && !targetTemplateId) return;
     try {
       setChangeBusy(true);
       setChangeError(null);
@@ -297,7 +350,7 @@ function doPost(e) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          templateId: targetTemplateId,
+          ...buildTargetPayload(),
           resendEmails: true,
         }),
       });
@@ -318,7 +371,7 @@ function doPost(e) {
   }
 
   async function handleRevertInSession() {
-    if (!previousTemplateId) return;
+    if (!previousTemplateId && !previousInvitationConfig) return;
     try {
       setChangeBusy(true);
       setChangeError(null);
@@ -327,6 +380,7 @@ function doPost(e) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           templateId: previousTemplateId,
+          previousInvitationConfig,
           resendEmails: false,
           isRevert: true,
         }),
@@ -334,10 +388,18 @@ function doPost(e) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error?.message || "Lỗi hoàn tác mẫu cũ");
 
-      setSelectedTemplateId(data.newTemplateId);
+      if (data.newTemplateId) setSelectedTemplateId(data.newTemplateId);
       setSelectedTemplateKey(data.newTemplateKey);
-      setTargetTemplateId(data.newTemplateId);
+      setTemplateMode(
+        data.newInvitationConfig?.templateMode === "CUSTOM_IMAGE" ? "CUSTOM_IMAGE" : "SYSTEM"
+      );
+      if (data.newInvitationConfig?.templateMode === "CUSTOM_IMAGE") {
+        setCustomBackgroundUrl(data.newInvitationConfig.customBackgroundUrl || null);
+        setCustomLayout(normalizeCustomInvitationLayout(data.newInvitationConfig.customLayout));
+      }
+      setTargetTemplateId(data.newTemplateId || "");
       setPreviousTemplateId(null);
+      setPreviousInvitationConfig(null);
       setModalOpen(false);
       onTemplateChanged();
     } catch (err: any) {
@@ -377,6 +439,9 @@ function doPost(e) {
               onClick={() => {
                 const other = templates.find((t) => t.id !== selectedTemplateId) || templates[0];
                 setTargetTemplateId(other?.id || "");
+                setTargetMode(templateMode);
+                setModalCustomBg(customBackgroundUrl);
+                setModalCustomLayout(customLayout);
                 setModalStep(1);
                 setChangeError(null);
                 setChangeResult(null);
@@ -396,7 +461,7 @@ function doPost(e) {
         <label className="block text-xs font-bold text-slate-700 mb-2">
           Chọn mẫu thiệp mời điện tử (#24)
         </label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {(templates.length > 0
             ? templates
             : Object.keys(TEMPLATE_VISUALS).map((k) => ({
@@ -409,8 +474,9 @@ function doPost(e) {
               }))
           ).map((tmpl) => {
             const isSelected =
-              tmpl.id === selectedTemplateId ||
-              (!selectedTemplateId && tmpl.key === selectedTemplateKey);
+              templateMode === "SYSTEM" &&
+              (tmpl.id === selectedTemplateId ||
+                (!selectedTemplateId && tmpl.key === selectedTemplateKey));
             const vis = TEMPLATE_VISUALS[tmpl.key] || TEMPLATE_VISUALS["navy-sang-trong"];
 
             return (
@@ -420,6 +486,7 @@ function doPost(e) {
                 disabled={isTemplateLocked}
                 onClick={() => {
                   if (isTemplateLocked) return;
+                  setTemplateMode("SYSTEM");
                   setSelectedTemplateId(tmpl.id);
                   setSelectedTemplateKey(tmpl.key);
                 }}
@@ -442,8 +509,66 @@ function doPost(e) {
               </button>
             );
           })}
+
+          {/* Option 5: Hình thiết kế sẵn (CUSTOM_IMAGE — 1080x1350) */}
+          <button
+            type="button"
+            disabled={isTemplateLocked}
+            onClick={() => {
+              if (isTemplateLocked) return;
+              setTemplateMode("CUSTOM_IMAGE");
+            }}
+            className={`text-left p-3 rounded-xl border-2 transition-all space-y-2 ${
+              templateMode === "CUSTOM_IMAGE"
+                ? "border-blue-900 bg-blue-50/40 ring-2 ring-blue-200"
+                : "border-slate-200 hover:border-slate-300"
+            } ${isTemplateLocked ? "opacity-80 cursor-not-allowed" : "cursor-pointer"}`}
+          >
+            <div
+              className="rounded-xl p-3 flex flex-col items-center justify-center text-center border-2 border-dashed border-slate-300 bg-white relative overflow-hidden"
+              style={{
+                minHeight: "152px",
+                backgroundImage: customBackgroundUrl ? `url(${customBackgroundUrl})` : undefined,
+                backgroundSize: "cover",
+                backgroundPosition: "center",
+              }}
+            >
+              {!customBackgroundUrl && (
+                <div className="space-y-1">
+                  <div className="text-lg">🖼️</div>
+                  <div className="text-[11px] font-bold text-slate-800">1080 × 1350</div>
+                  <div className="text-[9px] text-slate-500">Tải ảnh hoặc khung trắng</div>
+                </div>
+              )}
+            </div>
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-900">Hình thiết kế sẵn</span>
+                {templateMode === "CUSTOM_IMAGE" && (
+                  <span className="text-[10px] font-bold text-blue-900">✓ Đang chọn</span>
+                )}
+              </div>
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                Tải file thiết kế 1080×1350 và kéo-thả vị trí tên, Sàn, QR
+              </p>
+            </div>
+          </button>
         </div>
       </div>
+
+      {/* Trình chỉnh tọa độ cho mẫu Hình thiết kế sẵn (CUSTOM_IMAGE) */}
+      {templateMode === "CUSTOM_IMAGE" && (
+        <CustomInvitationEditor
+          eventId={eventId}
+          eventName={eventName}
+          location={location}
+          customBackgroundUrl={customBackgroundUrl}
+          setCustomBackgroundUrl={setCustomBackgroundUrl}
+          customLayout={customLayout}
+          setCustomLayout={setCustomLayout}
+          disabled={isTemplateLocked}
+        />
+      )}
 
       {/* Reminders (§25.7) */}
       <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
@@ -631,40 +756,68 @@ function doPost(e) {
                     1. Chọn mẫu thiệp mới
                   </label>
                   <select
-                    value={targetTemplateId}
-                    onChange={(e) => setTargetTemplateId(e.target.value)}
+                    value={targetMode === "CUSTOM_IMAGE" ? "__CUSTOM_IMAGE__" : targetTemplateId}
+                    onChange={(e) => {
+                      if (e.target.value === "__CUSTOM_IMAGE__") {
+                        setTargetMode("CUSTOM_IMAGE");
+                      } else {
+                        setTargetMode("SYSTEM");
+                        setTargetTemplateId(e.target.value);
+                      }
+                    }}
                     className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-white"
                   >
                     {templates.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.name} {t.id === selectedTemplateId ? "(Hiện tại)" : ""}
+                        {t.name}{" "}
+                        {templateMode === "SYSTEM" && t.id === selectedTemplateId ? "(Hiện tại)" : ""}
                       </option>
                     ))}
+                    <option value="__CUSTOM_IMAGE__">
+                      Hình thiết kế sẵn (1080×1350){" "}
+                      {templateMode === "CUSTOM_IMAGE" ? "(Hiện tại)" : ""}
+                    </option>
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-bold text-slate-500 uppercase">
-                      Mẫu cũ: {currentTmpl?.name}
+                {targetMode === "CUSTOM_IMAGE" ? (
+                  <CustomInvitationEditor
+                    eventId={eventId}
+                    eventName={eventName}
+                    location={location}
+                    customBackgroundUrl={modalCustomBg}
+                    setCustomBackgroundUrl={setModalCustomBg}
+                    customLayout={modalCustomLayout}
+                    setCustomLayout={setModalCustomLayout}
+                    disabled={false}
+                  />
+                ) : (
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-slate-500 uppercase">
+                        Mẫu cũ:{" "}
+                        {templateMode === "CUSTOM_IMAGE"
+                          ? "Hình thiết kế sẵn"
+                          : currentTmpl?.name}
+                      </div>
+                      <MiniCardPreview
+                        templateKey={currentTmpl?.key || selectedTemplateKey}
+                        eventName={eventName}
+                        location={location}
+                      />
                     </div>
-                    <MiniCardPreview
-                      templateKey={currentTmpl?.key || selectedTemplateKey}
-                      eventName={eventName}
-                      location={location}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-bold text-blue-900 uppercase">
-                      Mẫu mới: {targetTmpl?.name}
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-blue-900 uppercase">
+                        Mẫu mới: {targetTmpl?.name}
+                      </div>
+                      <MiniCardPreview
+                        templateKey={targetTmpl?.key || selectedTemplateKey}
+                        eventName={eventName}
+                        location={location}
+                      />
                     </div>
-                    <MiniCardPreview
-                      templateKey={targetTmpl?.key || selectedTemplateKey}
-                      eventName={eventName}
-                      location={location}
-                    />
                   </div>
-                </div>
+                )}
 
                 <div className="bg-rose-50 border border-rose-200 text-rose-900 rounded-xl p-3 text-xs space-y-1">
                   <div className="font-bold">⚠️ Cảnh báo tác động:</div>
@@ -685,7 +838,12 @@ function doPost(e) {
                   </button>
                   <button
                     type="button"
-                    disabled={changeBusy || !targetTemplateId || targetTemplateId === selectedTemplateId}
+                    disabled={
+                      changeBusy ||
+                      (targetMode === "SYSTEM" &&
+                        (!targetTemplateId ||
+                          (templateMode === "SYSTEM" && targetTemplateId === selectedTemplateId)))
+                    }
                     onClick={handleApplyRerenderOnly}
                     className="px-5 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50"
                     style={{ backgroundColor: "#0A2969" }}
@@ -712,7 +870,7 @@ function doPost(e) {
                 </div>
 
                 <div className="flex flex-wrap justify-between gap-2">
-                  {previousTemplateId && (
+                  {(previousTemplateId || previousInvitationConfig) && (
                     <button
                       type="button"
                       disabled={changeBusy}
@@ -749,7 +907,7 @@ function doPost(e) {
                 </div>
 
                 <div className="flex justify-between">
-                  {previousTemplateId && (
+                  {(previousTemplateId || previousInvitationConfig) && (
                     <button
                       type="button"
                       disabled={changeBusy}

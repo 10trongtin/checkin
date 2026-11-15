@@ -7,6 +7,120 @@
  * le-hoi (Lễ hội / Mở bán)
  */
 
+export type InvitationTemplateMode = "SYSTEM" | "CUSTOM_IMAGE";
+
+export type CustomRegionKey =
+  | "fullName"
+  | "agencyName"
+  | "ticketCode"
+  | "eventDateTime"
+  | "avatar"
+  | "qrCode";
+
+export interface CustomRegionBox {
+  /** % from left edge (0..100) */
+  x: number;
+  /** % from top edge (0..100) */
+  y: number;
+  /** % of 1080px width (1..100) */
+  width: number;
+  /** % of 1350px height (1..100) */
+  height: number;
+  enabled?: boolean;
+  color?: string;
+  align?: "left" | "center" | "right";
+}
+
+export type CustomInvitationLayout = Record<CustomRegionKey, CustomRegionBox>;
+
+export interface EventInvitationConfig {
+  templateId?: string | null;
+  templateKey?: string;
+  templateMode?: InvitationTemplateMode;
+  customBackgroundUrl?: string | null;
+  customLayout?: Partial<CustomInvitationLayout> | null;
+  accentColor?: string;
+}
+
+export const CUSTOM_CARD_WIDTH = 1080;
+export const CUSTOM_CARD_HEIGHT = 1350;
+export const MIN_CUSTOM_QR_PX = 300;
+export const MIN_CUSTOM_QR_WIDTH_PCT = Number(
+  ((MIN_CUSTOM_QR_PX / CUSTOM_CARD_WIDTH) * 100).toFixed(1)
+); // 27.8%
+export const MIN_CUSTOM_QR_HEIGHT_PCT = Number(
+  ((MIN_CUSTOM_QR_PX / CUSTOM_CARD_HEIGHT) * 100).toFixed(1)
+); // 22.2%
+
+export const CUSTOM_REGION_LABELS: Record<CustomRegionKey, string> = {
+  fullName: "Họ tên khách",
+  agencyName: "Tên Sàn",
+  ticketCode: "Mã vé",
+  eventDateTime: "Ngày giờ sự kiện",
+  avatar: "Ảnh đại diện",
+  qrCode: "Mã QR check-in",
+};
+
+export const DEFAULT_CUSTOM_INVITATION_LAYOUT: CustomInvitationLayout = {
+  avatar: { x: 38, y: 12, width: 24, height: 19.2, enabled: true, align: "center" },
+  fullName: { x: 10, y: 34, width: 80, height: 10, enabled: true, color: "#0A2969", align: "center" },
+  agencyName: { x: 15, y: 45, width: 70, height: 5, enabled: true, color: "#334155", align: "center" },
+  eventDateTime: { x: 12, y: 52, width: 76, height: 6, enabled: true, color: "#1E293B", align: "center" },
+  qrCode: { x: 34, y: 62, width: 32, height: 25.6, enabled: true, align: "center" },
+  ticketCode: { x: 25, y: 89.5, width: 50, height: 5, enabled: true, color: "#0A2969", align: "center" },
+};
+
+function clampPct(val: unknown, fallback: number, min: number, max: number): number {
+  const num = typeof val === "number" ? val : Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Number(Math.min(max, Math.max(min, num)).toFixed(2));
+}
+
+export function normalizeCustomInvitationLayout(
+  raw?: Partial<CustomInvitationLayout> | null
+): CustomInvitationLayout {
+  const result = {} as CustomInvitationLayout;
+  const keys: CustomRegionKey[] = [
+    "fullName",
+    "agencyName",
+    "ticketCode",
+    "eventDateTime",
+    "avatar",
+    "qrCode",
+  ];
+
+  for (const key of keys) {
+    const def = DEFAULT_CUSTOM_INVITATION_LAYOUT[key];
+    const src = raw?.[key];
+    const minW = key === "qrCode" ? MIN_CUSTOM_QR_WIDTH_PCT : 5;
+    const minH = key === "qrCode" ? MIN_CUSTOM_QR_HEIGHT_PCT : 3;
+    const width = clampPct(src?.width, def.width, minW, 100);
+    const height = clampPct(src?.height, def.height, minH, 100);
+    const x = clampPct(src?.x, def.x, 0, Math.max(0, 100 - width));
+    const y = clampPct(src?.y, def.y, 0, Math.max(0, 100 - height));
+    const color =
+      typeof src?.color === "string" && /^#[0-9a-fA-F]{6}$/.test(src.color.trim())
+        ? src.color.trim()
+        : def.color;
+    const align =
+      src?.align === "left" || src?.align === "center" || src?.align === "right"
+        ? src.align
+        : def.align || "center";
+
+    result[key] = {
+      x,
+      y,
+      width,
+      height,
+      enabled: src?.enabled !== false,
+      color,
+      align,
+    };
+  }
+
+  return result;
+}
+
 export interface InvitationTemplateDefinition {
   key: "navy-sang-trong" | "hien-dai-cyan" | "toi-gian" | "le-hoi";
   name: string;

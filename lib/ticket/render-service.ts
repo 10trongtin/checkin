@@ -2,14 +2,20 @@ import { eq, asc } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { renderInvitationCard, InvitationTemplateKey } from "./render";
-import { uploadInvitationCard } from "@/lib/storage";
+import {
+  uploadInvitationCard,
+  extractAvatarStoragePath,
+  downloadAvatarImage,
+} from "@/lib/storage";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
+import { EventInvitationConfig } from "@/lib/templates";
 
 const VALID_TEMPLATE_KEYS: ReadonlySet<string> = new Set([
   "navy-sang-trong",
   "hien-dai-cyan",
   "toi-gian",
   "le-hoi",
+  "custom-image",
 ]);
 
 function normalizeTemplateKey(key?: string | null): InvitationTemplateKey {
@@ -19,14 +25,36 @@ function normalizeTemplateKey(key?: string | null): InvitationTemplateKey {
   return "navy-sang-trong";
 }
 
+export async function resolveImageAsDataUrl(rawUrl?: string | null): Promise<string | null> {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("data:")) return trimmed;
+
+  const storagePath = extractAvatarStoragePath(trimmed);
+  if (!storagePath) return null;
+
+  try {
+    const downloaded = await downloadAvatarImage(storagePath);
+    if (!downloaded) return null;
+    return `data:${downloaded.mimeType};base64,${downloaded.buffer.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Resolves the active templateKey for an event from events.invitationConfig.templateId
+ * Resolves the active templateKey for an event from events.invitationConfig
  * falling back to the first active system template by sortOrder (§19.2).
  */
 export async function resolveEventTemplateKey(
   invitationConfig?: any
 ): Promise<InvitationTemplateKey> {
-  const cfg = (invitationConfig as Record<string, any>) || {};
+  const cfg = (invitationConfig as EventInvitationConfig) || {};
+
+  if (cfg.templateMode === "CUSTOM_IMAGE") {
+    return "custom-image";
+  }
 
   if (cfg.templateId) {
     const [tmpl] = await db
@@ -177,10 +205,19 @@ export async function renderRegistrationInvitationCard(
     input.effectiveBaseUrl ||
     (await getEffectiveEventDomainInfo(event.id, event.slug)).baseUrl;
 
-  const [templateKey, brandOverride] = await Promise.all([
-    resolveEventTemplateKey(event.invitationConfig),
-    resolveCardBrandOverride(event, input.tenantBrandConfig),
-  ]);
+  const invCfg = (event.invitationConfig && typeof event.invitationConfig === "object"
+    ? event.invitationConfig
+    : {}) as EventInvitationConfig;
+
+  const [templateKey, brandOverride, resolvedAvatarDataUrl, resolvedCustomBgDataUrl] =
+    await Promise.all([
+      resolveEventTemplateKey(invCfg),
+      resolveCardBrandOverride(event, input.tenantBrandConfig),
+      resolveImageAsDataUrl(reg.avatarUrl),
+      invCfg.templateMode === "CUSTOM_IMAGE" && invCfg.customBackgroundUrl
+        ? resolveImageAsDataUrl(invCfg.customBackgroundUrl)
+        : Promise.resolve(null),
+    ]);
 
   const buffer = await renderInvitationCard({
     ticketCode: reg.ticketCode,
@@ -192,8 +229,11 @@ export async function renderRegistrationInvitationCard(
     agencyName: agencyName || "Khách mời",
     attendeeTypeName: attendeeTypeName || "Khách",
     timeSlotLabel,
-    avatarUrl: reg.avatarUrl || undefined,
+    avatarUrl: resolvedAvatarDataUrl || undefined,
     templateKey,
+    templateMode: invCfg.templateMode === "CUSTOM_IMAGE" ? "CUSTOM_IMAGE" : "SYSTEM",
+    customBackgroundUrl: resolvedCustomBgDataUrl,
+    customLayout: invCfg.customLayout || undefined,
     brandOverride,
     domain: effectiveBaseUrl,
   });
