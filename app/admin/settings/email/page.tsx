@@ -105,7 +105,7 @@ export default function AdminEmailSettingsPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        if (!silent) setError(data.error?.message || "Không thể kiểm tra DNS email");
+        if (!silent) setError(data.error?.message || "Không thể kiểm tra cấu hình tên miền gửi email");
         return;
       }
       setDomainDnsResult(data);
@@ -275,7 +275,7 @@ export default function AdminEmailSettingsPage() {
       <div className="pb-6 border-b border-slate-200">
         <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Tích hợp Email</h1>
         <p className="text-xs text-slate-500 mt-1">
-          Quản lý người gửi, cấp độ gửi và mẫu thư mời điện tử cho toàn bộ hệ thống (§10.5)
+          Quản lý người gửi, cấp độ gửi và mẫu thư mời điện tử cho toàn bộ hệ thống
         </p>
       </div>
 
@@ -325,8 +325,8 @@ export default function AdminEmailSettingsPage() {
           </div>
           <p className="text-xs text-slate-700 mt-1 leading-relaxed">
             {settings?.level === 2
-              ? "Email gửi từ tên miền riêng của bạn cho sự kiện đã xác thực đủ SPF, DKIM và DMARC. Nếu có trục trặc DNS, hệ thống tự động quay về Mức 1 để khách luôn nhận được vé."
-              : "Email gửi từ hạ tầng tối ưu của hệ thống Picity. Các bản ghi chống thư rác đã được cấu hình sẵn sàng, đảm bảo tỷ lệ vào hộp thư chính cao nhất."}
+              ? "Email gửi từ tên miền riêng của bạn cho sự kiện đã hoàn tất xác thực tên miền gửi email. Nếu có trục trặc kết nối, hệ thống tự động quay về Mức 1 để khách luôn nhận được vé."
+              : "Email gửi từ hạ tầng tối ưu của hệ thống Picity. Các thiết lập chống thư rác đã được cấu hình sẵn sàng, đảm bảo tỷ lệ vào hộp thư chính cao nhất."}
           </p>
         </div>
       </div>
@@ -387,7 +387,7 @@ export default function AdminEmailSettingsPage() {
                     >
                       {(settings?.domainEmailConfigs || []).map((c: any) => (
                         <option key={c.eventDomainId} value={c.eventDomainId}>
-                          {c.hostname} — {c.eventName} ({c.domainStatus === "ACTIVE" ? "Đang hoạt động" : "Đang chờ DNS/SSL"})
+                          {c.hostname} — {c.eventName} ({c.domainStatus === "ACTIVE" ? "Đã sẵn sàng" : "Đang chờ tên miền cập nhật"})
                         </option>
                       ))}
                     </select>
@@ -452,8 +452,8 @@ export default function AdminEmailSettingsPage() {
 
                       <div className="space-y-2">
                         {(domainDnsResult?.dnsRecords || selectedDomainConfig.dnsRecords || []).map(
-                          (rec: any) => {
-                            const copyText = `Loại: ${rec.type} | Tên/Host: ${rec.host} | Giá trị: ${rec.recommendedValue}`;
+                          (rec: any, recIdx: number) => {
+                            const copyText = `Dòng ${recIdx + 1}: Tên/Host: ${rec.host} | Giá trị: ${rec.recommendedValue}`;
                             return (
                               <div
                                 key={rec.key}
@@ -461,7 +461,9 @@ export default function AdminEmailSettingsPage() {
                               >
                                 <div className="min-w-0 space-y-0.5">
                                   <div className="flex items-center gap-2">
-                                    <span className="font-bold text-slate-900">{rec.key}</span>
+                                    <span className="font-bold text-slate-900">
+                                      Xác thực tên miền gửi #{recIdx + 1}
+                                    </span>
                                     <span
                                       className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                                         rec.verified
@@ -469,12 +471,12 @@ export default function AdminEmailSettingsPage() {
                                           : "bg-slate-200 text-slate-700"
                                       }`}
                                     >
-                                      {rec.verified ? "Đã xác thực" : "Chưa thấy"}
+                                      {rec.verified ? "Đã xác thực" : "Đang chờ cập nhật"}
                                     </span>
                                   </div>
                                   <div className="text-[11px] text-slate-600">{rec.label}</div>
                                   <div className="font-mono text-[11px] text-slate-800 break-all">
-                                    {rec.type} · {rec.host} → {rec.recommendedValue}
+                                    {rec.host} → {rec.recommendedValue}
                                   </div>
                                 </div>
                                 <button
@@ -491,14 +493,25 @@ export default function AdminEmailSettingsPage() {
                       </div>
 
                       {showDnsTech && domainDnsResult && (
-                        <div className="rounded-xl bg-slate-900 text-slate-100 p-3 font-mono text-[11px] space-y-1">
-                          <div>senderDomain: {domainDnsResult.senderDomain}</div>
+                        <div className="rounded-xl bg-slate-900 text-slate-100 p-3 text-[11px] space-y-1">
                           <div>
-                            spfOk={String(domainDnsResult.spfOk)} | dkimOk=
-                            {String(domainDnsResult.dkimOk)} | dmarcOk=
-                            {String(domainDnsResult.dmarcOk)}
+                            Tên miền gửi email:{" "}
+                            <span className="font-mono">{domainDnsResult.senderDomain}</span>
                           </div>
-                          <div>missing: {(domainDnsResult.missing || []).join(", ") || "none"}</div>
+                          <div>
+                            Dòng 1 (cho phép máy chủ gửi):{" "}
+                            <strong>{domainDnsResult.spfOk ? "Đạt" : "Chưa đạt"}</strong> | Dòng 2
+                            (chữ ký chống giả mạo):{" "}
+                            <strong>{domainDnsResult.dkimOk ? "Đạt" : "Chưa đạt"}</strong> | Dòng 3
+                            (bảo vệ tên miền):{" "}
+                            <strong>{domainDnsResult.dmarcOk ? "Đạt" : "Chưa đạt"}</strong>
+                          </div>
+                          <div>
+                            Trạng thái tổng hợp:{" "}
+                            {domainDnsResult.level2Ready
+                              ? "Đã sẵn sàng gửi từ tên miền riêng"
+                              : "Chưa hoàn tất — đang dùng địa chỉ mặc định của hệ thống"}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -635,7 +648,7 @@ export default function AdminEmailSettingsPage() {
                 className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
               />
               <span className="block text-[10px] text-slate-400 mt-1">
-                Vé mời định dạng PNG và mã QR sẽ tự động được đính kèm vào email gửi đi (§19.1).
+                Vé mời định dạng PNG và mã QR sẽ tự động được đính kèm vào email gửi đi.
               </span>
             </div>
 
@@ -659,9 +672,9 @@ export default function AdminEmailSettingsPage() {
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Cấu hình kết nối nâng cao</h2>
+              <h2 className="text-sm font-bold text-slate-900">Chỉ dành cho người phụ trách kỹ thuật</h2>
               <p className="text-[11px] text-slate-500">
-                Chỉ dành cho người phụ trách kỹ thuật cấu hình máy chủ SMTP riêng (§10.5)
+                Cấu hình máy chủ gửi thư riêng khi cần thay đổi kết nối mặc định
               </p>
             </div>
             <button
@@ -785,7 +798,7 @@ export default function AdminEmailSettingsPage() {
         <div>
           <h2 className="text-sm font-bold text-slate-900">Gửi thư kiểm tra</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Gửi một thư thử nghiệm tới hòm thư cá nhân để xác minh cấu hình kết nối thực tế (§10.5)
+            Gửi một thư thử nghiệm tới hòm thư cá nhân để xác minh cấu hình kết nối thực tế
           </p>
         </div>
 

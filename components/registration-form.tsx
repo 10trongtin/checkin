@@ -51,6 +51,17 @@ function emitEmbedMessage(
 export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFormProps) {
   const { event, branding, agencies, attendeeTypes, timeSlots, consentPurposes } = eventData;
 
+  const customFieldsConfig: Array<{
+    key: string;
+    label: string;
+    type: "text" | "number" | "select";
+    required?: boolean;
+    enabled?: boolean;
+    options?: string[];
+  }> = Array.isArray(eventData.formConfig?.customFields)
+    ? eventData.formConfig.customFields.filter((f: any) => f && f.key && f.enabled !== false)
+    : [];
+
   // Form states
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
@@ -61,6 +72,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   );
   const [timeSlotId, setTimeSlotId] = useState(timeSlots[0]?.id || "");
   const [plannedGuestCount, setPlannedGuestCount] = useState(0);
+  const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [consents, setConsents] = useState<Record<string, boolean>>({});
@@ -194,6 +206,13 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       clientErrors.timeSlotId = "Vui lòng chọn khung giờ tham dự";
     }
 
+    // Check required custom fields (#18)
+    for (const cf of customFieldsConfig) {
+      if (cf.required && !(customFieldValues[cf.key] || "").trim()) {
+        clientErrors[`customFields.${cf.key}`] = `Vui lòng nhập ${cf.label || cf.key}`;
+      }
+    }
+
     // Check mandatory consent (§25.9)
     if (!consents["EVENT_PROCESSING"]) {
       clientErrors.consents = "Vui lòng đồng ý mục đích xử lý dữ liệu để tham dự sự kiện";
@@ -219,6 +238,10 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       }
       if (eventData.companionsEnabled) {
         formData.append("plannedGuestCount", String(plannedGuestCount));
+      }
+
+      if (customFieldsConfig.length > 0) {
+        formData.append("customFields", JSON.stringify(customFieldValues));
       }
 
       if (avatarFile) {
@@ -737,6 +760,74 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 </button>
                 <span className="text-xs text-slate-500">(Tối đa 10 người)</span>
               </div>
+            </div>
+          )}
+
+          {/* Custom Fields from formConfig (#18) */}
+          {customFieldsConfig.length > 0 && (
+            <div className="space-y-4">
+              {customFieldsConfig.map((cf) => {
+                const fieldError = errors[`customFields.${cf.key}`];
+                const fieldVal = customFieldValues[cf.key] || "";
+                const fieldId = `reg-cf-${cf.key}`;
+
+                return (
+                  <div key={cf.key}>
+                    <label
+                      htmlFor={fieldId}
+                      className="block text-sm font-semibold text-slate-800 mb-1.5"
+                    >
+                      {cf.label || cf.key}{" "}
+                      {cf.required && <span className="text-rose-500">*</span>}
+                    </label>
+                    {cf.type === "select" ? (
+                      <select
+                        id={fieldId}
+                        required={Boolean(cf.required)}
+                        value={fieldVal}
+                        onChange={(e) =>
+                          setCustomFieldValues((prev) => ({
+                            ...prev,
+                            [cf.key]: e.target.value,
+                          }))
+                        }
+                        className={`w-full h-12 px-4 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
+                          fieldError
+                            ? "border-rose-400 focus:ring-rose-200"
+                            : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
+                        }`}
+                      >
+                        <option value="">-- Chọn {cf.label || cf.key} --</option>
+                        {(Array.isArray(cf.options) ? cf.options : []).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id={fieldId}
+                        type={cf.type === "number" ? "number" : "text"}
+                        required={Boolean(cf.required)}
+                        value={fieldVal}
+                        onChange={(e) =>
+                          setCustomFieldValues((prev) => ({
+                            ...prev,
+                            [cf.key]: e.target.value,
+                          }))
+                        }
+                        placeholder={`Nhập ${cf.label || cf.key}...`}
+                        className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
+                          fieldError
+                            ? "border-rose-400 focus:ring-rose-200"
+                            : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
+                        }`}
+                      />
+                    )}
+                    {fieldError && <p className="mt-1 text-xs text-rose-600">{fieldError}</p>}
+                  </div>
+                );
+              })}
             </div>
           )}
 

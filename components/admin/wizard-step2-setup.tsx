@@ -1,6 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+import {
+  fromVietnamDatetimeLocalInput,
+  formatVietnamCompactDateTime,
+} from "@/lib/format/datetime";
 
 export interface WizardAgency {
   id: string;
@@ -125,6 +129,11 @@ export function WizardStep2Setup({
   const [newSlotStart, setNewSlotStart] = useState(() => eventStartsAt || "");
   const [newSlotEnd, setNewSlotEnd] = useState(() => eventEndsAt || "");
   const [newSlotCap, setNewSlotCap] = useState("");
+
+  useEffect(() => {
+    if (!newSlotStart && eventStartsAt) setNewSlotStart(eventStartsAt);
+    if (!newSlotEnd && eventEndsAt) setNewSlotEnd(eventEndsAt);
+  }, [eventStartsAt, eventEndsAt, newSlotStart, newSlotEnd]);
 
   // Custom field form (§10.4)
   const [newFieldLabel, setNewFieldLabel] = useState("");
@@ -298,8 +307,8 @@ export function WizardStep2Setup({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           label: newSlotLabel.trim(),
-          startsAt: new Date(newSlotStart).toISOString(),
-          endsAt: new Date(newSlotEnd).toISOString(),
+          startsAt: fromVietnamDatetimeLocalInput(newSlotStart),
+          endsAt: fromVietnamDatetimeLocalInput(newSlotEnd),
           capacity: newSlotCap !== "" ? Number(newSlotCap) : null,
         }),
       });
@@ -417,7 +426,7 @@ export function WizardStep2Setup({
           Bước 2: Quy chế, Trường đăng ký, Sàn, Khung giờ & Khách mời
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          Cấu hình đầy đủ trước khi mở đăng ký (§10.3, §25.2–§25.5)
+          Cấu hình đầy đủ trước khi mở đăng ký
         </p>
       </div>
 
@@ -468,7 +477,7 @@ export function WizardStep2Setup({
             className="w-4 h-4 mt-0.5 rounded text-blue-900"
           />
           <div>
-            <div className="text-xs font-bold text-slate-800">Chia theo khung giờ tham quan (§25.3)</div>
+            <div className="text-xs font-bold text-slate-800">Chia theo khung giờ tham quan</div>
             <div className="text-[11px] text-slate-500">
               Khách chọn khung giờ còn chỗ khi đăng ký
             </div>
@@ -521,10 +530,11 @@ export function WizardStep2Setup({
               <div>
                 <span className="font-bold text-slate-800">{sl.label}</span>
                 <span className="text-[11px] text-slate-500 ml-2">
-                  ({new Date(sl.startsAt).toLocaleString("vi-VN")} →{" "}
+                  ({formatVietnamCompactDateTime(sl.startsAt)} →{" "}
                   {new Date(sl.endsAt).toLocaleTimeString("vi-VN", {
                     hour: "2-digit",
                     minute: "2-digit",
+                    timeZone: "Asia/Ho_Chi_Minh",
                   })}
                   )
                 </span>
@@ -610,7 +620,7 @@ export function WizardStep2Setup({
             Sàn phân phối & Hạn mức từng Sàn ({agencies.filter((a) => a.isActive).length})
           </h3>
           <p className="text-[11px] text-slate-500">
-            Để trống hạn mức = không giới hạn riêng cho Sàn đó (§25.5).
+            Để trống hạn mức = không giới hạn riêng cho Sàn đó.
           </p>
         </div>
 
@@ -825,7 +835,7 @@ export function WizardStep2Setup({
       <div className="border border-slate-200 rounded-xl p-4 space-y-3">
         <div>
           <h3 className="text-xs font-bold text-slate-900">
-            Trường biểu mẫu đăng ký (§6.1, §10.4)
+            Trường biểu mẫu đăng ký
           </h3>
           <p className="text-[11px] text-slate-500">
             Họ tên, Số điện thoại, Email, Ảnh đại diện và 3 ô đồng ý dữ liệu cá nhân là cố định.
@@ -933,7 +943,7 @@ export function WizardStep2Setup({
               Danh sách khách mời từ Excel ({inviteCount} người đã nhập)
             </h3>
             <p className="text-[11px] text-slate-500">
-              Bắt buộc khi chọn &ldquo;Theo danh sách mời&rdquo;, trừ khi tick xác nhận sẽ nhập sau (§10.3).
+              Bắt buộc khi chọn &ldquo;Theo danh sách mời&rdquo;, trừ khi tick xác nhận sẽ nhập sau.
             </p>
           </div>
           <a

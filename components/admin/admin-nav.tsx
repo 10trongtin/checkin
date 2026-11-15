@@ -9,6 +9,7 @@ const ADMIN_NAV_ITEMS = [
   { href: "/admin/events", label: "Sự kiện" },
   { href: "/admin/users", label: "Người dùng" },
   { href: "/admin/audit-logs", label: "Nhật ký hoạt động" },
+  { href: "/admin/settings/brand", label: "Thương hiệu" },
   { href: "/admin/settings/email", label: "Tích hợp Email" },
 ] as const;
 

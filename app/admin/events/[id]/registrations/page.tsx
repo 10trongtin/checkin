@@ -635,7 +635,7 @@ export default function EventRegistrationsPage() {
               <div className="border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
                 <div>
                   <h3 className="font-bold text-slate-900">
-                    Bằng chứng & Rút đồng ý dữ liệu cá nhân (§25.9)
+                    Bằng chứng & Rút đồng ý dữ liệu cá nhân
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     Ghi nhận rút đồng ý luôn thêm dòng mới (không sửa bản ghi cũ) và áp dụng ngay.
@@ -679,7 +679,7 @@ export default function EventRegistrationsPage() {
                               onClick={() => {
                                 const isErasure = purpose === "EVENT_PROCESSING";
                                 const msg = isErasure
-                                  ? "CẢNH BÁO: Rút đồng ý Xử lý dữ liệu bắt buộc sẽ XOÁ SẠCH dữ liệu cá nhân, ảnh và vé của khách theo §12.4/§25.9. Xác nhận tiếp tục?"
+                                  ? "CẢNH BÁO: Rút đồng ý Xử lý dữ liệu bắt buộc sẽ XOÁ SẠCH dữ liệu cá nhân, ảnh và vé của khách theo quy định bảo vệ dữ liệu cá nhân. Xác nhận tiếp tục?"
                                   : `Ghi nhận rút đồng ý "${PURPOSE_LABELS[purpose]}"?`;
                                 if (!confirm(msg)) return;
                                 runAction(

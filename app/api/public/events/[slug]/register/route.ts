@@ -59,6 +59,19 @@ export async function POST(
         pendingAvatarFile = avatarFile;
       }
 
+      let parsedCustomFields: Record<string, any> = {};
+      const customFieldsStr = formData.get("customFields");
+      if (typeof customFieldsStr === "string" && customFieldsStr.trim()) {
+        try {
+          const parsed = JSON.parse(customFieldsStr);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            parsedCustomFields = parsed;
+          }
+        } catch {
+          parsedCustomFields = {};
+        }
+      }
+
       body = {
         fullName: formData.get("fullName"),
         phone: formData.get("phone"),
@@ -70,6 +83,7 @@ export async function POST(
           ? Number(formData.get("plannedGuestCount"))
           : 0,
         avatarUrl: (formData.get("avatarUrl") as string) || null,
+        customFields: parsedCustomFields,
         consents: parsedConsents,
         honeypot: formData.get("honeypot") || formData.get("hp_company"),
         formStartedAt: formData.get("formStartedAt")
@@ -126,7 +140,10 @@ export async function POST(
     if (pendingAvatarFile) {
       const arrayBuffer = await pendingAvatarFile.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
-      avatarUrl = await uploadAvatarImage(buffer);
+      avatarUrl = await uploadAvatarImage(buffer, {
+        tenantId: ev.tenantId,
+        eventId: ev.id,
+      });
     }
 
     // IP and User-Agent capture (§6.4, §12)

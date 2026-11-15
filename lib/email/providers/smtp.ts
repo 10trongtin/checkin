@@ -26,9 +26,7 @@ export async function sendViaSmtp(
               pass: config.pass,
             }
           : undefined,
-      tls: {
-        rejectUnauthorized: false,
-      },
+      // Strict TLS verification enabled by default
     });
 
     const mailAttachments = (options.attachments || []).map((att) => ({

@@ -86,7 +86,7 @@ export default function AdminAuditLogsPage() {
             Nhật ký hoạt động (Audit Logs)
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Ghi nhận mọi thao tác quản trị quan trọng, thay đổi phân quyền và dữ liệu trong tổ chức (§9.1, §12.4).
+            Ghi nhận mọi thao tác quản trị quan trọng, thay đổi phân quyền và dữ liệu trong tổ chức.
           </p>
         </div>
 

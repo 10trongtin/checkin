@@ -97,7 +97,9 @@ export function SuperConsole() {
     saasEnabled: boolean;
     rootDomain: string | null;
     adminHosts: string[];
+    allowNewTenantCustomDomains?: boolean;
   } | null>(null);
+  const [savingDefaultCustomDomain, setSavingDefaultCustomDomain] = useState(false);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; message: string } | null>(null);
 
@@ -112,6 +114,8 @@ export function SuperConsole() {
   const [newPlan, setNewPlan] = useState<"INTERNAL" | "STANDARD" | "PREMIUM" | "CUSTOM">("STANDARD");
   const [newAdminName, setNewAdminName] = useState("");
   const [newAdminEmail, setNewAdminEmail] = useState("");
+  const [newAllowCustomDomains, setNewAllowCustomDomains] = useState(true);
+  const [newMaxCustomDomains, setNewMaxCustomDomains] = useState("");
   const [creating, setCreating] = useState(false);
 
   // Plan Modal
@@ -120,6 +124,7 @@ export function SuperConsole() {
   const [editMaxEvents, setEditMaxEvents] = useState("");
   const [editMaxRegs, setEditMaxRegs] = useState("");
   const [editMaxUsers, setEditMaxUsers] = useState("");
+  const [editMaxCustomDomains, setEditMaxCustomDomains] = useState("");
   const [savingPlan, setSavingPlan] = useState(false);
 
   // Overview Drawer
@@ -146,6 +151,9 @@ export function SuperConsole() {
       if (!res.ok) throw new Error(data.error?.message || "Không thể tải danh sách tổ chức");
       setTenants(data.tenants || []);
       setSaasConfig(data.config || null);
+      if (typeof data.config?.allowNewTenantCustomDomains === "boolean") {
+        setNewAllowCustomDomains(data.config.allowNewTenantCustomDomains);
+      }
     } catch (e: any) {
       setFeedback({ type: "err", message: e.message });
     } finally {
@@ -190,10 +198,42 @@ export function SuperConsole() {
     if (activeTab === "audit") loadAuditLogs();
   }, [auditTenantFilter]);
 
+  async function handleToggleDefaultCustomDomains() {
+    if (!saasConfig || savingDefaultCustomDomain) return;
+    const nextVal = !(saasConfig.allowNewTenantCustomDomains ?? true);
+    setSavingDefaultCustomDomain(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/super/tenants", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allowNewTenantCustomDomains: nextVal }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Không thể cập nhật cấu hình mặc định");
+      setSaasConfig(data.config);
+      setNewAllowCustomDomains(Boolean(data.config?.allowNewTenantCustomDomains));
+      setFeedback({
+        type: "ok",
+        message: nextVal
+          ? "Đã bật mặc định cho phép tổ chức mới tự thêm custom domain."
+          : "Đã tắt mặc định cho phép tổ chức mới tự thêm custom domain.",
+      });
+    } catch (e: any) {
+      setFeedback({ type: "err", message: e.message });
+    } finally {
+      setSavingDefaultCustomDomain(false);
+    }
+  }
+
   async function handleCreateTenant(e: React.FormEvent) {
     e.preventDefault();
     setCreating(true);
     setFeedback(null);
+    const planLimitsPayload: Record<string, number> = {};
+    if (newMaxCustomDomains.trim() !== "") {
+      planLimitsPayload.maxCustomDomainsPerEvent = Math.max(0, Number(newMaxCustomDomains));
+    }
     try {
       const res = await fetch("/api/super/tenants", {
         method: "POST",
@@ -202,6 +242,8 @@ export function SuperConsole() {
           name: newName,
           slug: newSlug || undefined,
           plan: newPlan,
+          allowCustomDomains: newAllowCustomDomains,
+          planLimits: Object.keys(planLimitsPayload).length > 0 ? planLimitsPayload : undefined,
           adminName: newAdminName,
           adminEmail: newAdminEmail,
         }),
@@ -213,6 +255,8 @@ export function SuperConsole() {
       setNewSlug("");
       setNewAdminName("");
       setNewAdminEmail("");
+      setNewMaxCustomDomains("");
+      setNewAllowCustomDomains(saasConfig?.allowNewTenantCustomDomains ?? true);
       setFeedback({
         type: "ok",
         message: `Đã tạo tổ chức "${data.tenant.name}". ${data.inviteStatus?.message || ""}`,
@@ -263,6 +307,11 @@ export function SuperConsole() {
     setEditMaxUsers(
       t.effectiveLimits.maxUsers !== null ? String(t.effectiveLimits.maxUsers) : ""
     );
+    setEditMaxCustomDomains(
+      t.effectiveLimits.maxCustomDomainsPerEvent !== null
+        ? String(t.effectiveLimits.maxCustomDomainsPerEvent)
+        : ""
+    );
   }
 
   async function handleSavePlan(e: React.FormEvent) {
@@ -272,9 +321,12 @@ export function SuperConsole() {
     setFeedback(null);
 
     const overrides: Record<string, number> = {};
-    if (editMaxEvents.trim()) overrides.maxOpenEvents = Number(editMaxEvents);
-    if (editMaxRegs.trim()) overrides.maxRegistrationsPerEvent = Number(editMaxRegs);
-    if (editMaxUsers.trim()) overrides.maxUsers = Number(editMaxUsers);
+    if (editMaxEvents.trim() !== "") overrides.maxOpenEvents = Number(editMaxEvents);
+    if (editMaxRegs.trim() !== "") overrides.maxRegistrationsPerEvent = Number(editMaxRegs);
+    if (editMaxUsers.trim() !== "") overrides.maxUsers = Number(editMaxUsers);
+    if (editMaxCustomDomains.trim() !== "") {
+      overrides.maxCustomDomainsPerEvent = Math.max(0, Number(editMaxCustomDomains));
+    }
 
     try {
       const res = await fetch(`/api/super/tenants/${planModalTenant.id}`, {
@@ -364,11 +416,32 @@ export function SuperConsole() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-xs">
-          <span className="font-semibold text-slate-500">Root Domain:</span>
-          <span className="font-mono font-bold text-slate-900">
-            {saasConfig?.rootDomain ? `*.${saasConfig.rootDomain}` : "Chưa cấu hình"}
-          </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-xs">
+            <span className="font-semibold text-slate-500">Root Domain:</span>
+            <span className="font-mono font-bold text-slate-900">
+              {saasConfig?.rootDomain ? `*.${saasConfig.rootDomain}` : "Chưa cấu hình"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl px-4 py-2 text-xs">
+            <span className="font-semibold text-slate-600">
+              Custom domain mặc định cho tổ chức mới:
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(saasConfig?.allowNewTenantCustomDomains ?? true)}
+              disabled={savingDefaultCustomDomain}
+              onClick={handleToggleDefaultCustomDomains}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                (saasConfig?.allowNewTenantCustomDomains ?? true)
+                  ? "bg-emerald-600 text-white"
+                  : "bg-slate-200 text-slate-700"
+              }`}
+            >
+              {(saasConfig?.allowNewTenantCustomDomains ?? true) ? "Đang bật" : "Đang tắt"}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -519,6 +592,12 @@ export function SuperConsole() {
                           Tài khoản:{" "}
                           <strong className="text-slate-900">{t.stats.usersActive}</strong> /{" "}
                           {formatLimit(t.effectiveLimits.maxUsers)}
+                        </div>
+                        <div>
+                          Custom domain/SK:{" "}
+                          <strong className="text-slate-900">
+                            {formatLimit(t.effectiveLimits.maxCustomDomainsPerEvent)}
+                          </strong>
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-right space-x-2 whitespace-nowrap">
@@ -828,6 +907,30 @@ export function SuperConsole() {
                 <option value="INTERNAL">INTERNAL (Không giới hạn)</option>
               </select>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={newAllowCustomDomains}
+                  onChange={(e) => setNewAllowCustomDomains(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>Cho phép thêm custom domain</span>
+              </label>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Override maxCustomDomainsPerEvent
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Theo công tắc / gói"
+                  value={newMaxCustomDomains}
+                  onChange={(e) => setNewMaxCustomDomains(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </div>
+            </div>
             <div>
               <label className="block font-bold text-slate-700 mb-1">Họ tên Admin đầu tiên *</label>
               <input
@@ -894,7 +997,7 @@ export function SuperConsole() {
                 <option value="CUSTOM">CUSTOM</option>
               </select>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Max SK mở</label>
                 <input
@@ -925,6 +1028,23 @@ export function SuperConsole() {
                   placeholder="Mặc định"
                   value={editMaxUsers}
                   onChange={(e) => setEditMaxUsers(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="override-max-custom-domains"
+                  className="block font-bold text-slate-700 mb-1"
+                >
+                  Max Custom Domain / SK
+                </label>
+                <input
+                  id="override-max-custom-domains"
+                  type="number"
+                  min={0}
+                  placeholder="Mặc định (0 = khoá)"
+                  value={editMaxCustomDomains}
+                  onChange={(e) => setEditMaxCustomDomains(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-xl border border-slate-200"
                 />
               </div>

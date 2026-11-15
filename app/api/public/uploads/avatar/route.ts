@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import * as schema from "@/db/schema";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { downloadAvatarImage, uploadAvatarImage, validateImageBuffer } from "@/lib/storage";
 
 const SAFE_AVATAR_PATH_RE = /^[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(jpg|png|webp)$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(request: NextRequest) {
   try {
@@ -57,6 +62,20 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`upload:avatar:${ip}`, 20, 60);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: "Bạn tải ảnh quá nhanh, vui lòng thử lại sau ít phút.",
+          },
+        },
+        { status: 429 }
+      );
+    }
+
     const formData = await request.formData();
     const file = (formData.get("file") || formData.get("avatar")) as File | null;
 
@@ -88,7 +107,36 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const avatarUrl = await uploadAvatarImage(buffer);
+    // Resolve tenantId folder safely from eventSlug (preferred) or validated tenantId param (#14)
+    let resolvedTenantId: string | undefined;
+    const rawSlug =
+      (formData.get("eventSlug") as string | null)?.trim() ||
+      request.nextUrl.searchParams.get("eventSlug")?.trim();
+
+    if (rawSlug) {
+      const [ev] = await db
+        .select({ tenantId: schema.events.tenantId })
+        .from(schema.events)
+        .where(eq(schema.events.slug, rawSlug))
+        .limit(1);
+      if (ev?.tenantId) {
+        resolvedTenantId = ev.tenantId;
+      }
+    }
+
+    if (!resolvedTenantId) {
+      const rawTenantId =
+        (formData.get("tenantId") as string | null)?.trim() ||
+        request.nextUrl.searchParams.get("tenantId")?.trim();
+      if (rawTenantId && UUID_RE.test(rawTenantId)) {
+        resolvedTenantId = rawTenantId;
+      }
+    }
+
+    const avatarUrl = await uploadAvatarImage(
+      buffer,
+      resolvedTenantId ? { tenantId: resolvedTenantId } : undefined
+    );
 
     return NextResponse.json(
       { avatarUrl },

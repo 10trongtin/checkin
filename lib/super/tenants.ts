@@ -17,7 +17,68 @@ import {
 export type TenantPlanType = "INTERNAL" | "STANDARD" | "PREMIUM" | "CUSTOM";
 export type TenantStatusType = "ACTIVE" | "SUSPENDED";
 
-const VALID_PLANS: TenantPlanType[] = ["INTERNAL", "STANDARD", "PREMIUM", "CUSTOM"];
+export const VALID_PLANS: TenantPlanType[] = ["INTERNAL", "STANDARD", "PREMIUM", "CUSTOM"];
+
+const CUSTOM_DOMAIN_DEFAULT_ACTION = "system.config.custom_domains";
+let cachedAllowNewTenantCustomDomains: boolean | null = null;
+
+/**
+ * Reads the system-wide default toggle controlling whether newly created tenants
+ * can add custom domains (§10.6, §17.8).
+ */
+export async function getAllowNewTenantCustomDomains(): Promise<boolean> {
+  if (cachedAllowNewTenantCustomDomains !== null) {
+    return cachedAllowNewTenantCustomDomains;
+  }
+
+  const [latest] = await db
+    .select({ detail: schema.auditLogs.detail })
+    .from(schema.auditLogs)
+    .where(
+      and(
+        eq(schema.auditLogs.action, CUSTOM_DOMAIN_DEFAULT_ACTION),
+        eq(schema.auditLogs.entityType, "system_config")
+      )
+    )
+    .orderBy(desc(schema.auditLogs.createdAt))
+    .limit(1);
+
+  const detail = (latest?.detail || {}) as Record<string, unknown>;
+  const resolved =
+    typeof detail.allowNewTenantCustomDomains === "boolean"
+      ? detail.allowNewTenantCustomDomains
+      : true;
+  cachedAllowNewTenantCustomDomains = resolved;
+  return resolved;
+}
+
+/**
+ * Updates the system-wide default toggle for new tenants' custom domains (§10.6).
+ */
+export async function setAllowNewTenantCustomDomains(
+  actorUserId: string,
+  allow: boolean,
+  ip?: string | null
+): Promise<boolean> {
+  const nextVal = Boolean(allow);
+  cachedAllowNewTenantCustomDomains = nextVal;
+
+  await logAudit({
+    tenantId: null,
+    actorUserId,
+    action: CUSTOM_DOMAIN_DEFAULT_ACTION,
+    entityType: "system_config",
+    entityId: null,
+    detail: { allowNewTenantCustomDomains: nextVal },
+    ip,
+  });
+
+  return nextVal;
+}
+
+export function clearSystemCustomDomainToggleCache(): void {
+  cachedAllowNewTenantCustomDomains = null;
+}
 
 function createSuperError(message: string, statusCode: number, code: string): Error {
   const error: any = new Error(message);
@@ -155,6 +216,7 @@ export interface CreateTenantInput {
   slug?: string;
   plan?: TenantPlanType;
   planLimits?: Partial<PlanLimits> | null;
+  allowCustomDomains?: boolean;
   adminName: string;
   adminEmail: string;
 }
@@ -322,6 +384,20 @@ export async function createTenantWithAdmin(
     throw createSuperError("Email Admin đã tồn tại trên hệ thống", 409, "EMAIL_EXISTS");
   }
 
+  let effectivePlanLimits: Partial<PlanLimits> | null = input.planLimits ? { ...input.planLimits } : null;
+  if (effectivePlanLimits?.maxCustomDomainsPerEvent === undefined) {
+    const allowCustomDomains =
+      input.allowCustomDomains !== undefined
+        ? Boolean(input.allowCustomDomains)
+        : await getAllowNewTenantCustomDomains();
+    const basePlanLimits = DEFAULT_PLAN_LIMITS[plan] || DEFAULT_PLAN_LIMITS.STANDARD;
+    if (!allowCustomDomains) {
+      effectivePlanLimits = { ...(effectivePlanLimits || {}), maxCustomDomainsPerEvent: 0 };
+    } else if (basePlanLimits.maxCustomDomainsPerEvent === 0) {
+      effectivePlanLimits = { ...(effectivePlanLimits || {}), maxCustomDomainsPerEvent: 1 };
+    }
+  }
+
   const created = await db.transaction(async (tx) => {
     const [tenant] = await tx
       .insert(schema.tenants)
@@ -330,7 +406,7 @@ export async function createTenantWithAdmin(
         slug,
         status: "ACTIVE",
         plan,
-        planLimits: input.planLimits || null,
+        planLimits: effectivePlanLimits,
         brandConfig: {
           primaryColor: "#0A2969",
           secondaryColor: "#00D2D3",

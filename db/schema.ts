@@ -129,19 +129,25 @@ export const consentSourceEnum = pgEnum("consent_source", [
 // -----------------------------------------------------------------------------
 
 // 1. tenants
-export const tenants = pgTable("tenants", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  name: text("name").notNull(),
-  slug: text("slug").notNull().unique(),
-  status: tenantStatusEnum("status").notNull().default("ACTIVE"),
-  plan: tenantPlanEnum("plan").notNull().default("INTERNAL"),
-  planLimits: jsonb("planLimits"),
-  primaryDomain: text("primaryDomain"),
-  brandConfig: jsonb("brandConfig").notNull().default({}),
-  createdBy: uuid("createdBy"),
-  createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
-  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
-});
+export const tenants = pgTable(
+  "tenants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    status: tenantStatusEnum("status").notNull().default("ACTIVE"),
+    plan: tenantPlanEnum("plan").notNull().default("INTERNAL"),
+    planLimits: jsonb("planLimits"),
+    primaryDomain: text("primaryDomain"),
+    brandConfig: jsonb("brandConfig").notNull().default({}),
+    createdBy: uuid("createdBy"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("tenants_created_by_idx").on(table.createdBy),
+  ]
+);
 
 // 2. users
 export const users = pgTable(
@@ -220,6 +226,7 @@ export const events = pgTable(
   },
   (table) => [
     index("events_tenant_id_idx").on(table.tenantId),
+    index("events_created_by_idx").on(table.createdBy),
   ]
 );
 
@@ -352,6 +359,7 @@ export const inviteImports = pgTable(
   (table) => [
     index("invite_imports_tenant_id_idx").on(table.tenantId),
     index("invite_imports_event_id_idx").on(table.eventId),
+    index("invite_imports_imported_by_idx").on(table.importedBy),
   ]
 );
 
@@ -378,6 +386,10 @@ export const inviteListEntries = pgTable(
     index("invite_list_entries_tenant_id_idx").on(table.tenantId),
     index("invite_list_entries_event_id_idx").on(table.eventId),
     index("invite_list_entries_import_id_idx").on(table.importId),
+    index("invite_list_entries_agency_id_idx").on(table.agencyId),
+    index("invite_list_entries_attendee_type_id_idx").on(table.attendeeTypeId),
+    index("invite_list_entries_time_slot_id_idx").on(table.timeSlotId),
+    index("invite_list_entries_registration_id_idx").on(table.registrationId),
   ]
 );
 
@@ -424,6 +436,8 @@ export const registrations = pgTable(
     index("registrations_attendee_type_id_idx").on(table.attendeeTypeId),
     index("registrations_time_slot_id_idx").on(table.timeSlotId),
     index("registrations_invite_entry_id_idx").on(table.inviteEntryId),
+    index("registrations_checked_in_by_idx").on(table.checkedInBy),
+    index("registrations_approved_by_idx").on(table.approvedBy),
   ]
 );
 
@@ -484,6 +498,7 @@ export const emailSettings = pgTable(
   },
   (table) => [
     index("email_settings_tenant_id_idx").on(table.tenantId),
+    index("email_settings_updated_by_idx").on(table.updatedBy),
   ]
 );
 
@@ -548,6 +563,7 @@ export const eventIntegrations = pgTable(
   },
   (table) => [
     index("event_integrations_tenant_id_idx").on(table.tenantId),
+    index("event_integrations_updated_by_idx").on(table.updatedBy),
   ]
 );
 

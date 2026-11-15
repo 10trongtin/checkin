@@ -139,7 +139,7 @@ export function translateDomainStatusForBuyer(params: {
       return {
         label: "Sắp sẵn sàng",
         tone: "info" as const,
-        summary: `Đã xác minh xong quyền sở hữu và đang hoàn tất chứng chỉ bảo mật. Bạn chưa cần làm gì thêm — link mặc định (${effectiveRegistrationUrl}) vẫn đang chạy bình thường.`,
+        summary: `Đã xác minh xong quyền sở hữu và đang hoàn tất kết nối an toàn. Bạn chưa cần làm gì thêm — link mặc định (${effectiveRegistrationUrl}) vẫn đang chạy bình thường.`,
         actionRequired: false,
         canServeTraffic: false,
       };
@@ -165,7 +165,7 @@ export function translateDomainStatusForBuyer(params: {
       return {
         label: "Đang chờ tên miền cập nhật",
         tone: "pending" as const,
-        summary: `Thường mất 15 phút tới 24 giờ sau khi IT cấu hình DNS; hệ thống đang tự kiểm tra. Trong lúc chờ, link mặc định (${effectiveRegistrationUrl}) vẫn chạy bình thường.`,
+        summary: `Thường mất 15 phút tới 24 giờ sau khi IT cập nhật tên miền; hệ thống đang tự kiểm tra. Trong lúc chờ, link mặc định (${effectiveRegistrationUrl}) vẫn chạy bình thường.`,
         actionRequired: false,
         canServeTraffic: false,
       };

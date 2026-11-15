@@ -1,8 +1,9 @@
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq, and, sql, desc, or, ilike, inArray } from "drizzle-orm";
+import { eq, and, sql, desc, asc, or, ilike, inArray } from "drizzle-orm";
 import { EVENT_PRESETS, DEFAULT_ATTENDEE_TYPES } from "@/lib/presets";
 import { resolveBranding } from "@/lib/registration/service";
+import { validateAndNormalizeBrandConfig } from "@/lib/admin/brand-settings";
 import { checkOpenEventsLimit } from "@/lib/saas/limits";
 import { invalidateHostCache } from "@/lib/saas/host";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
@@ -192,17 +193,17 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     }
   }
 
-  // Agencies
+  // Agencies (lấy toàn bộ cả ẩn và hiện để sửa trong Wizard không mất Sàn tạm ẩn)
   const agencyList = await db
     .select()
     .from(schema.agencies)
     .where(
       and(
         eq(schema.agencies.tenantId, tenantId),
-        eq(schema.agencies.eventId, eventId),
-        eq(schema.agencies.isActive, true)
+        eq(schema.agencies.eventId, eventId)
       )
-    );
+    )
+    .orderBy(asc(schema.agencies.sortOrder), asc(schema.agencies.createdAt));
 
   // Attendee Types
   const attendeeTypeList = await db
@@ -394,6 +395,11 @@ export async function createAdminEvent(
     }
   }
 
+  const normalizedBrandOverride =
+    input.brandOverride && typeof input.brandOverride === "object"
+      ? validateAndNormalizeBrandConfig(input.brandOverride)
+      : null;
+
   // Transaction to create event + default attendee types + agencies
   const createdEvent = await db.transaction(async (tx) => {
     const [eventRow] = await tx
@@ -428,7 +434,7 @@ export async function createAdminEvent(
           aboutHtml: input.description || `Chào mừng Quý khách tham dự ${input.name}`,
           mapEmbedUrl: "",
         },
-        brandOverride: input.brandOverride ?? null,
+        brandOverride: normalizedBrandOverride,
         lcdConfig: {
           token: generateLcdToken(),
           welcomeDurationSeconds: 10,
@@ -892,7 +898,16 @@ export async function updateAdminEvent(
   if (input.capacity !== undefined) updateData.capacity = input.capacity;
   if (input.ticketPrefix !== undefined) updateData.ticketPrefix = input.ticketPrefix;
   if (input.coverImageUrl !== undefined) updateData.coverImageUrl = input.coverImageUrl;
-  if (input.brandOverride !== undefined) updateData.brandOverride = input.brandOverride;
+  if (input.brandOverride !== undefined) {
+    if (input.brandOverride === null) {
+      updateData.brandOverride = null;
+    } else if (typeof input.brandOverride === "object") {
+      updateData.brandOverride = validateAndNormalizeBrandConfig(
+        input.brandOverride,
+        (existing.brandOverride as Record<string, any> | null) || null
+      );
+    }
+  }
   if (input.landingConfig !== undefined) updateData.landingConfig = input.landingConfig;
   if (input.formConfig !== undefined) updateData.formConfig = input.formConfig;
   if (input.invitationConfig !== undefined) updateData.invitationConfig = input.invitationConfig;
@@ -1329,6 +1344,170 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
     bounced: Number(emailLogStats[0]?.bounced) || 0,
   };
 
+  // 6. Recent check-ins list (#12, §10.4)
+  const recentCheckinRows = await db
+    .select({
+      id: schema.registrations.id,
+      ticketCode: schema.registrations.ticketCode,
+      fullName: schema.registrations.fullName,
+      phone: schema.registrations.phone,
+      checkedInAt: schema.registrations.checkedInAt,
+      checkinMethod: schema.registrations.checkinMethod,
+      checkedInPartySize: schema.registrations.checkedInPartySize,
+      agencyName: schema.agencies.name,
+      attendeeTypeName: schema.attendeeTypes.name,
+      attendeeColor: schema.attendeeTypes.colorHex,
+    })
+    .from(schema.registrations)
+    .leftJoin(schema.agencies, eq(schema.registrations.agencyId, schema.agencies.id))
+    .leftJoin(
+      schema.attendeeTypes,
+      eq(schema.registrations.attendeeTypeId, schema.attendeeTypes.id)
+    )
+    .where(
+      and(
+        eq(schema.registrations.tenantId, tenantId),
+        eq(schema.registrations.eventId, eventId),
+        eq(schema.registrations.status, "CHECKED_IN")
+      )
+    )
+    .orderBy(desc(schema.registrations.checkedInAt))
+    .limit(15);
+
+  const recentCheckins = recentCheckinRows.map((row) => {
+    const cleanPhone = String(row.phone || "");
+    const phoneMasked =
+      cleanPhone.length >= 7
+        ? `${cleanPhone.slice(0, 3)}***${cleanPhone.slice(-3)}`
+        : cleanPhone;
+    return {
+      id: row.id,
+      ticketCode: row.ticketCode || "—",
+      fullName: row.fullName,
+      phoneMasked,
+      agencyName: row.agencyName || "Khách tự do",
+      attendeeTypeName: row.attendeeTypeName || "Khách",
+      attendeeColor: row.attendeeColor || "#0A2969",
+      checkedInAt: row.checkedInAt,
+      checkinMethod: row.checkinMethod || "MANUAL",
+      checkedInPartySize: row.checkedInPartySize ?? 1,
+    };
+  });
+
+  // 7. Check-in timeline by hour in Asia/Ho_Chi_Minh (#12 charts)
+  const timelineRows = await db
+    .select({
+      checkedInAt: schema.registrations.checkedInAt,
+      checkedInPartySize: schema.registrations.checkedInPartySize,
+    })
+    .from(schema.registrations)
+    .where(
+      and(
+        eq(schema.registrations.tenantId, tenantId),
+        eq(schema.registrations.eventId, eventId),
+        eq(schema.registrations.status, "CHECKED_IN")
+      )
+    );
+
+  const hourFmt = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hour12: false,
+  });
+
+  const timelineMap = new Map<
+    string,
+    { bucketKey: string; label: string; count: number; people: number }
+  >();
+
+  for (const r of timelineRows) {
+    if (!r.checkedInAt) continue;
+    const d = new Date(r.checkedInAt);
+    if (isNaN(d.getTime())) continue;
+    const parts = Object.fromEntries(hourFmt.formatToParts(d).map((p) => [p.type, p.value]));
+    const bucketKey = `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:00`;
+    const label = `${parts.hour}:00 (${parts.day}/${parts.month})`;
+    const prev = timelineMap.get(bucketKey) || { bucketKey, label, count: 0, people: 0 };
+    prev.count += 1;
+    prev.people += Number(r.checkedInPartySize) || 1;
+    timelineMap.set(bucketKey, prev);
+  }
+
+  const checkinTimeline = Array.from(timelineMap.values()).sort((a, b) =>
+    a.bucketKey.localeCompare(b.bucketKey)
+  );
+
+  // 8. Integration deliveries status summary (#12, §25.8)
+  const [integrationRow] = await db
+    .select({
+      enabled: schema.eventIntegrations.enabled,
+      destinationUrl: schema.eventIntegrations.destinationUrl,
+    })
+    .from(schema.eventIntegrations)
+    .where(
+      and(
+        eq(schema.eventIntegrations.tenantId, tenantId),
+        eq(schema.eventIntegrations.eventId, eventId)
+      )
+    )
+    .limit(1);
+
+  const [deliveryAgg] = await db
+    .select({
+      total: sql<number>`count(*)::int`,
+      sent: sql<number>`count(*) filter (where ${schema.integrationDeliveries.status} = 'SENT')::int`,
+      queued: sql<number>`count(*) filter (where ${schema.integrationDeliveries.status} = 'QUEUED')::int`,
+      failed: sql<number>`count(*) filter (where ${schema.integrationDeliveries.status} = 'FAILED')::int`,
+    })
+    .from(schema.integrationDeliveries)
+    .where(
+      and(
+        eq(schema.integrationDeliveries.tenantId, tenantId),
+        eq(schema.integrationDeliveries.eventId, eventId)
+      )
+    );
+
+  const deliveryItems = await db
+    .select({
+      id: schema.integrationDeliveries.id,
+      eventKind: schema.integrationDeliveries.eventKind,
+      status: schema.integrationDeliveries.status,
+      attempts: schema.integrationDeliveries.attempts,
+      lastError: schema.integrationDeliveries.lastError,
+      sentAt: schema.integrationDeliveries.sentAt,
+      createdAt: schema.integrationDeliveries.createdAt,
+      registrationId: schema.integrationDeliveries.registrationId,
+      fullName: schema.registrations.fullName,
+      ticketCode: schema.registrations.ticketCode,
+    })
+    .from(schema.integrationDeliveries)
+    .leftJoin(
+      schema.registrations,
+      eq(schema.integrationDeliveries.registrationId, schema.registrations.id)
+    )
+    .where(
+      and(
+        eq(schema.integrationDeliveries.tenantId, tenantId),
+        eq(schema.integrationDeliveries.eventId, eventId)
+      )
+    )
+    .orderBy(desc(schema.integrationDeliveries.createdAt))
+    .limit(15);
+
+  const integrationDeliveries = {
+    enabled: Boolean(integrationRow?.enabled),
+    destinationUrl: integrationRow?.destinationUrl || "",
+    total: Number(deliveryAgg?.total) || 0,
+    sent: Number(deliveryAgg?.sent) || 0,
+    queued: Number(deliveryAgg?.queued) || 0,
+    failed: Number(deliveryAgg?.failed) || 0,
+    lastError: deliveryItems.find((i) => i.status === "FAILED")?.lastError || null,
+    items: deliveryItems,
+  };
+
   return {
     registered,
     checkedIn,
@@ -1341,6 +1520,9 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
     byAttendeeType,
     byTimeSlot,
     emailStats,
+    recentCheckins,
+    checkinTimeline,
+    integrationDeliveries,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -1380,6 +1562,7 @@ export async function exportEventExcelBuffer(tenantId: string, eventId: string):
       checkedInAt: schema.registrations.checkedInAt,
       approvedAt: schema.registrations.approvedAt,
       createdAt: schema.registrations.createdAt,
+      customFields: schema.registrations.customFields,
       agencyName: schema.agencies.name,
       attendeeTypeName: schema.attendeeTypes.name,
       timeSlotLabel: schema.eventTimeSlots.label,
@@ -1412,26 +1595,131 @@ export async function exportEventExcelBuffer(tenantId: string, eventId: string):
     ADMIN_IMPORT: "Danh sách mời",
   };
 
+  // Collect enabled custom fields from formConfig (#18)
+  const formCfg = (event.formConfig as Record<string, any>) || {};
+  const configuredCustomFields: Array<{ key: string; label: string; enabled?: boolean }> =
+    Array.isArray(formCfg.customFields)
+      ? formCfg.customFields.filter((f: any) => f && f.key && f.enabled !== false)
+      : [];
+
+  const customFieldKeysSeen = new Set(configuredCustomFields.map((f) => String(f.key)));
+  const extraCustomKeys: Array<{ key: string; label: string }> = [];
+  for (const r of rows) {
+    const cf = r.customFields as Record<string, any> | null;
+    if (cf && typeof cf === "object") {
+      for (const k of Object.keys(cf)) {
+        if (!customFieldKeysSeen.has(k)) {
+          customFieldKeysSeen.add(k);
+          extraCustomKeys.push({ key: k, label: k });
+        }
+      }
+    }
+  }
+  const allCustomFields = [
+    ...configuredCustomFields.map((f) => ({ key: String(f.key), label: String(f.label || f.key) })),
+    ...extraCustomKeys,
+  ];
+
+  // Fetch latest consent states per registrationId from registration_consents (#18, §25.9)
+  const regIds = rows.map((r) => r.id);
+  const consentMap = new Map<
+    string,
+    { EVENT_PROCESSING?: boolean; LCD_DISPLAY?: boolean; MARKETING?: boolean }
+  >();
+  if (regIds.length > 0) {
+    const consentRows = await db
+      .select({
+        registrationId: schema.registrationConsents.registrationId,
+        purposeKey: schema.registrationConsents.purposeKey,
+        granted: schema.registrationConsents.granted,
+        createdAt: schema.registrationConsents.createdAt,
+      })
+      .from(schema.registrationConsents)
+      .where(
+        and(
+          eq(schema.registrationConsents.tenantId, tenantId),
+          inArray(schema.registrationConsents.registrationId, regIds)
+        )
+      )
+      .orderBy(asc(schema.registrationConsents.createdAt));
+
+    for (const c of consentRows) {
+      if (!c.registrationId) continue;
+      const entry = consentMap.get(c.registrationId) || {};
+      entry[c.purposeKey] = Boolean(c.granted);
+      consentMap.set(c.registrationId, entry);
+    }
+  }
+
+  const formatConsentStatus = (val: boolean | undefined) => {
+    if (val === true) return "Đã đồng ý";
+    if (val === false) return "Không / Rút lại";
+    return "—";
+  };
+
+  const baseHeaders = new Set([
+    "STT",
+    "Mã vé",
+    "Họ tên",
+    "Số điện thoại",
+    "Email",
+    "Sàn",
+    "Loại người tham dự",
+    "Khung giờ",
+    "Người đi cùng dự kiến",
+    "Người đi cùng thực vào",
+    "Tổng số người thực vào",
+    "Trạng thái",
+    "Nguồn đăng ký",
+    "Giờ đăng ký",
+    "Giờ duyệt",
+    "Giờ check-in",
+    "Kênh check-in",
+  ]);
+
   // Sheet 1: "Đăng ký"
-  const sheet1Data = rows.map((r, idx) => ({
-    STT: idx + 1,
-    "Mã vé": r.ticketCode || "—",
-    "Họ tên": r.fullName,
-    "Số điện thoại": r.phone,
-    Email: r.email || "—",
-    Sàn: r.agencyName || "Khách tự do",
-    "Loại người tham dự": r.attendeeTypeName || "Khách",
-    "Khung giờ": r.timeSlotLabel || "—",
-    "Người đi cùng dự kiến": r.plannedGuestCount ?? 0,
-    "Người đi cùng thực vào": r.actualGuestCount ?? "—",
-    "Tổng số người thực vào": r.checkedInPartySize ?? "—",
-    "Trạng thái": statusLabels[r.status] || r.status,
-    "Nguồn đăng ký": sourceLabels[r.registrationSource] || r.registrationSource,
-    "Giờ đăng ký": r.createdAt ? formatVietnamTimestamp(r.createdAt) : "—",
-    "Giờ duyệt": r.approvedAt ? formatVietnamTimestamp(r.approvedAt) : "—",
-    "Giờ check-in": r.checkedInAt ? formatVietnamTimestamp(r.checkedInAt) : "—",
-    "Kênh check-in": r.checkinMethod ? (r.checkinMethod === "QR" ? "Quét mã QR" : "Thủ công") : "—",
-  }));
+  const sheet1Data = rows.map((r, idx) => {
+    const rowObj: Record<string, any> = {
+      STT: idx + 1,
+      "Mã vé": r.ticketCode || "—",
+      "Họ tên": r.fullName,
+      "Số điện thoại": r.phone,
+      Email: r.email || "—",
+      Sàn: r.agencyName || "Khách tự do",
+      "Loại người tham dự": r.attendeeTypeName || "Khách",
+      "Khung giờ": r.timeSlotLabel || "—",
+      "Người đi cùng dự kiến": r.plannedGuestCount ?? 0,
+      "Người đi cùng thực vào": r.actualGuestCount ?? "—",
+      "Tổng số người thực vào": r.checkedInPartySize ?? "—",
+      "Trạng thái": statusLabels[r.status] || r.status,
+      "Nguồn đăng ký": sourceLabels[r.registrationSource] || r.registrationSource,
+      "Giờ đăng ký": r.createdAt ? formatVietnamTimestamp(r.createdAt) : "—",
+      "Giờ duyệt": r.approvedAt ? formatVietnamTimestamp(r.approvedAt) : "—",
+      "Giờ check-in": r.checkedInAt ? formatVietnamTimestamp(r.checkedInAt) : "—",
+      "Kênh check-in": r.checkinMethod
+        ? r.checkinMethod === "QR"
+          ? "Quét mã QR"
+          : "Thủ công"
+        : "—",
+    };
+
+    const regCustom = (r.customFields as Record<string, any>) || {};
+    for (const cf of allCustomFields) {
+      const colName = baseHeaders.has(cf.label) ? `${cf.label} (${cf.key})` : cf.label;
+      const val = regCustom[cf.key];
+      rowObj[colName] =
+        val !== undefined && val !== null && String(val).trim() !== "" ? String(val) : "—";
+    }
+
+    const consents = consentMap.get(r.id) || {};
+    rowObj["Đồng ý xử lý dữ liệu (EVENT_PROCESSING)"] = formatConsentStatus(
+      consents.EVENT_PROCESSING
+    );
+    rowObj["Đồng ý hiển thị LCD (LCD_DISPLAY)"] = formatConsentStatus(consents.LCD_DISPLAY);
+    rowObj["Đồng ý nhận tin (MARKETING)"] = formatConsentStatus(consents.MARKETING);
+
+    return rowObj;
+  });
 
   // Sheet 2: "Báo cáo theo Sàn" (§10.4, §15)
   // Sàn | Đã đăng ký | Đã đến | Tỉ lệ đến (%)

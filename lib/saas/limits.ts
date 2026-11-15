@@ -231,6 +231,9 @@ export async function getTenantPlanUsageSummary(tenantId: string) {
       maxRegistrationsPerEvent: Number.isFinite(limits.maxRegistrationsPerEvent)
         ? limits.maxRegistrationsPerEvent
         : null,
+      maxCustomDomainsPerEvent: Number.isFinite(limits.maxCustomDomainsPerEvent)
+        ? limits.maxCustomDomainsPerEvent
+        : null,
       maxUsers: Number.isFinite(limits.maxUsers) ? limits.maxUsers : null,
     },
     usage: {

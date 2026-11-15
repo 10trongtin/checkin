@@ -344,6 +344,7 @@ export interface EventRegistrationContext {
   registrationMode: "OPEN" | "APPROVAL" | "INVITE_ONLY";
   slotsEnabled: boolean;
   companionsEnabled: boolean;
+  formConfig?: Record<string, any> | null;
   consentConfig: unknown;
   tenantStatus: "ACTIVE" | "SUSPENDED";
   tenantPlan: string;
@@ -370,6 +371,7 @@ export async function getEventRegistrationContextBySlug(
       registrationMode: schema.events.registrationMode,
       slotsEnabled: schema.events.slotsEnabled,
       companionsEnabled: schema.events.companionsEnabled,
+      formConfig: schema.events.formConfig,
       consentConfig: schema.events.consentConfig,
       tenantStatus: schema.tenants.status,
       tenantPlan: schema.tenants.plan,
@@ -394,6 +396,7 @@ export async function getEventRegistrationContextBySlug(
     registrationMode: r.registrationMode,
     slotsEnabled: r.slotsEnabled,
     companionsEnabled: r.companionsEnabled,
+    formConfig: (r.formConfig as Record<string, any> | null) || {},
     consentConfig: r.consentConfig,
     tenantStatus: (r.tenantStatus as "ACTIVE" | "SUSPENDED") || "ACTIVE",
     tenantPlan: r.tenantPlan || "INTERNAL",
@@ -524,7 +527,11 @@ export async function registerAttendee(
 
   let plannedGuestCount = 0;
   if (initialEvent.companionsEnabled) {
-    const parsed = Number(input.plannedGuestCount);
+    const rawGuest =
+      input.plannedGuestCount === undefined || input.plannedGuestCount === null
+        ? 0
+        : input.plannedGuestCount;
+    const parsed = Number(rawGuest);
     if (isNaN(parsed) || parsed < 0 || parsed > 10) {
       fieldErrors.plannedGuestCount = "Số người đi cùng từ 0 đến 10";
     } else {
@@ -552,6 +559,84 @@ export async function registerAttendee(
       message: "Thông tin đăng ký chưa hợp lệ",
       fields: fieldErrors,
     };
+  }
+
+  // Validate and sanitize enabled customFields from formConfig (#18)
+  const rawFormConfig = ((initialEvent as any).formConfig || {}) as Record<string, any>;
+  const configuredCustomFields: Array<{
+    key: string;
+    label?: string;
+    type?: "text" | "number" | "select";
+    required?: boolean;
+    enabled?: boolean;
+    options?: string[];
+  }> = Array.isArray(rawFormConfig.customFields)
+    ? rawFormConfig.customFields.filter((f: any) => f && f.key && f.enabled !== false)
+    : [];
+
+  const sanitizedCustomFields: Record<string, string | number> = {};
+  const inputCustom =
+    input.customFields && typeof input.customFields === "object" && !Array.isArray(input.customFields)
+      ? input.customFields
+      : {};
+
+  for (const cf of configuredCustomFields) {
+    const rawVal = inputCustom[cf.key];
+    const cleanVal =
+      rawVal !== undefined && rawVal !== null ? stripHtml(String(rawVal)).trim() : "";
+
+    if (!options?.isWalkIn && cf.required && !cleanVal) {
+      return {
+        success: false,
+        statusCode: 422,
+        code: "MISSING_CUSTOM_FIELD",
+        message: `Vui lòng điền thông tin: ${cf.label || cf.key}`,
+        fields: {
+          [`customFields.${cf.key}`]: `Vui lòng nhập ${cf.label || cf.key}`,
+        },
+      };
+    }
+
+    if (cleanVal !== "") {
+      if (cf.type === "number") {
+        const numVal = Number(cleanVal);
+        if (!Number.isFinite(numVal)) {
+          return {
+            success: false,
+            statusCode: 422,
+            code: "INVALID_CUSTOM_FIELD",
+            message: `Trường "${cf.label || cf.key}" phải là số hợp lệ`,
+            fields: {
+              [`customFields.${cf.key}`]: "Vui lòng nhập giá trị số hợp lệ",
+            },
+          };
+        }
+        sanitizedCustomFields[cf.key] = numVal;
+      } else if (cf.type === "select" && Array.isArray(cf.options) && cf.options.length > 0) {
+        const allowedOptions = cf.options.map((o) => String(o));
+        if (!allowedOptions.includes(cleanVal)) {
+          return {
+            success: false,
+            statusCode: 422,
+            code: "INVALID_CUSTOM_FIELD",
+            message: `Giá trị lựa chọn không hợp lệ cho trường "${cf.label || cf.key}"`,
+            fields: {
+              [`customFields.${cf.key}`]: "Giá trị không thuộc danh sách cho phép",
+            },
+          };
+        }
+        sanitizedCustomFields[cf.key] = cleanVal;
+      } else {
+        sanitizedCustomFields[cf.key] = cleanVal;
+      }
+    }
+  }
+
+  for (const [k, v] of Object.entries(inputCustom)) {
+    if (sanitizedCustomFields[k] === undefined && v !== undefined && v !== null) {
+      const cleaned = stripHtml(String(v)).trim();
+      if (cleaned !== "") sanitizedCustomFields[k] = cleaned;
+    }
   }
 
   const normalizedPhone = phoneValidation.normalized;
@@ -914,7 +999,7 @@ export async function registerAttendee(
     const consentSource = options?.isWalkIn ? "WALK_IN" : "PUBLIC";
     const slotIdToSave = event.slotsEnabled ? slotUuid : null;
     const avatarUrlVal = input.avatarUrl || null;
-    const customFieldsJson = JSON.stringify(input.customFields || {});
+    const customFieldsJson = JSON.stringify(sanitizedCustomFields);
     const sourceIpVal = input.sourceIp || null;
     const userAgentVal = input.userAgent || null;
     const shouldEnqueueEmailAndJobs = registrationStatus === "REGISTERED" && Boolean(ticketCode);

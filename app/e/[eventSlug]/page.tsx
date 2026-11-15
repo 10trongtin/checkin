@@ -6,6 +6,7 @@ import { getPublicEventData } from "@/lib/registration/service";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
 import { SuspendedView } from "@/components/suspended-view";
 import { RegistrationForm } from "@/components/registration-form";
+import { EventCountdown } from "@/components/event-countdown";
 import { formatVietnamLongDate, formatVietnamTime } from "@/lib/format/datetime";
 
 interface PageProps {
@@ -99,15 +100,71 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
   const formattedTime = formatVietnamTime(event.startsAt);
 
   const heroImage = landingConfig.heroImageUrl || event.coverImageUrl;
+  const heroSubtitle = landingConfig.subtitle || landingConfig.heroSubtitle;
   const showIntro = landingConfig.hideIntro !== true;
   const agendaList: Array<{ time: string; title: string; description?: string }> =
     Array.isArray(landingConfig.agenda) ? landingConfig.agenda : [];
+
+  const fontStackMap: Record<string, string> = {
+    "be-vietnam-pro": "'Be Vietnam Pro', system-ui, -apple-system, sans-serif",
+    inter: "'Inter', system-ui, -apple-system, sans-serif",
+    montserrat: "'Montserrat', system-ui, -apple-system, sans-serif",
+    "playfair-display": "'Playfair Display', Georgia, serif",
+  };
+  const resolvedFontFamily =
+    fontStackMap[branding.fontKey || "be-vietnam-pro"] || fontStackMap["be-vietnam-pro"];
+
+  // Condensed landing view for DRAFT events (§19.4.1, #14)
+  if (event.status === "DRAFT") {
+    return (
+      <div
+        className="min-h-screen flex flex-col items-center justify-center px-4 text-center text-white"
+        style={{
+          backgroundColor: primaryColor,
+          fontFamily: resolvedFontFamily,
+        }}
+      >
+        <div className="max-w-xl mx-auto space-y-6 py-16">
+          {branding.logoUrl && (
+            <div className="flex justify-center">
+              <img
+                src={branding.logoUrl}
+                alt="Logo thương hiệu"
+                width={120}
+                height={48}
+                className="h-12 w-auto object-contain"
+              />
+            </div>
+          )}
+          <span
+            className="inline-block px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider"
+            style={{
+              backgroundColor: "rgba(0, 210, 211, 0.2)",
+              color: secondaryColor,
+            }}
+          >
+            Sắp mở đăng ký
+          </span>
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
+            {event.name}
+          </h1>
+          <div className="inline-flex items-center space-x-2 bg-white/10 px-4 py-2 rounded-xl text-sm text-slate-100">
+            <span>📅</span>
+            <span className="font-medium">{formattedDate}</span>
+          </div>
+          <p className="text-xs text-slate-200/80">
+            Trang đăng ký tham dự sự kiện sẽ sớm được kích hoạt. Quý khách vui lòng quay lại sau.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
       className="min-h-screen bg-slate-50 text-slate-900"
       style={{
-        fontFamily: "'Be Vietnam Pro', system-ui, -apple-system, sans-serif",
+        fontFamily: resolvedFontFamily,
       }}
     >
       {/* 1. HERO SECTION (§19.4.2) */}
@@ -146,9 +203,9 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
           <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight mb-4 leading-tight">
             {event.name}
           </h1>
-          {landingConfig.subtitle && (
+          {heroSubtitle && (
             <p className="text-lg md:text-xl text-slate-200 mb-6 max-w-2xl mx-auto font-normal">
-              {landingConfig.subtitle}
+              {heroSubtitle}
             </p>
           )}
 
@@ -177,15 +234,17 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
         </div>
       </header>
 
-      {/* 2. COUNTDOWN SECTION (§19.4.2) */}
-      <section className="py-6 bg-slate-900 text-white border-y border-slate-800">
-        <div className="max-w-4xl mx-auto px-4 text-center">
-          <p className="text-xs uppercase tracking-widest text-slate-400 mb-2">
-            Thời gian bắt đầu sự kiện
+      {/* 2. COUNTDOWN SECTION (§19.4.2, #14) */}
+      <section className="py-8 bg-white border-y border-slate-200">
+        <div className="max-w-4xl mx-auto px-4 text-center space-y-4">
+          <p className="text-xs uppercase tracking-widest font-bold text-slate-500">
+            Đếm ngược tới giờ khai mạc • {formattedTime}, {formattedDate}
           </p>
-          <div className="text-xl sm:text-2xl font-bold tracking-wide text-cyan-400">
-            {formattedTime} • {formattedDate}
-          </div>
+          <EventCountdown
+            startsAt={event.startsAt}
+            primaryColor={primaryColor}
+            secondaryColor={secondaryColor}
+          />
         </div>
       </section>
 

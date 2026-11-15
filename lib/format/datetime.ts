@@ -119,3 +119,29 @@ export function formatVietnamTimestamp(
   const time = includeSeconds ? `${p.hour}:${p.minute}:${p.second}` : `${p.hour}:${p.minute}`;
   return `${time} ${p.day}/${p.month}/${p.year}`;
 }
+
+/**
+ * Formats an ISO string or Date into "YYYY-MM-DDTHH:mm" in Asia/Ho_Chi_Minh
+ * for <input type="datetime-local" /> without the -7h UTC shift.
+ */
+export function toVietnamDatetimeLocalInput(input: string | Date): string {
+  const p = extractVietnamParts(input);
+  if (!p) return "";
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+
+/**
+ * Converts a "YYYY-MM-DDTHH:mm" string typed in Asia/Ho_Chi_Minh (+07:00)
+ * into a standard UTC ISO string.
+ */
+export function fromVietnamDatetimeLocalInput(localValue: string): string {
+  const trimmed = (localValue || "").trim();
+  if (!trimmed) return "";
+  if (/[zZ]|[+-]\d{2}:\d{2}$/.test(trimmed)) {
+    const d = new Date(trimmed);
+    return isNaN(d.getTime()) ? "" : d.toISOString();
+  }
+  const normalized = trimmed.length === 16 ? `${trimmed}:00` : trimmed;
+  const parsed = new Date(`${normalized}+07:00`);
+  return isNaN(parsed.getTime()) ? "" : parsed.toISOString();
+}

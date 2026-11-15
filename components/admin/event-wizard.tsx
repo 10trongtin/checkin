@@ -11,6 +11,23 @@ import {
   WizardFormConfig,
 } from "./wizard-step2-setup";
 import { WizardStep3Templates } from "./wizard-step3-templates";
+import {
+  toVietnamDatetimeLocalInput,
+  fromVietnamDatetimeLocalInput,
+} from "@/lib/format/datetime";
+
+interface AgendaItem {
+  time: string;
+  title: string;
+  description?: string;
+}
+
+const WIZARD_BRAND_FONTS = [
+  { key: "be-vietnam-pro", label: "Be Vietnam Pro (Mặc định)" },
+  { key: "inter", label: "Inter" },
+  { key: "montserrat", label: "Montserrat" },
+  { key: "playfair-display", label: "Playfair Display" },
+];
 
 interface EventWizardProps {
   initialEventId?: string;
@@ -21,8 +38,10 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [eventId, setEventId] = useState<string | null>(initialEventId || null);
   const [userRole, setUserRole] = useState<string>("EVENT_MANAGER");
+  const [eventStatus, setEventStatus] = useState<"DRAFT" | "OPEN" | "CLOSED" | "ARCHIVED">("DRAFT");
 
   // Form State
   const [presetKey, setPresetKey] = useState<"LE_MO_BAN" | "THAM_QUAN_NHA_MAU" | "SU_KIEN_MO">(
@@ -33,9 +52,27 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   const [location, setLocation] = useState("Trung tâm Hội nghị Picity");
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
+  const [registrationDeadline, setRegistrationDeadline] = useState("");
   const [capacity, setCapacity] = useState<number | "">("");
   const [ticketPrefix, setTicketPrefix] = useState("PCT");
   const [description, setDescription] = useState("");
+  const [coverImageUrl, setCoverImageUrl] = useState("");
+
+  // Brand Override State (#10)
+  const [brandOverrideEnabled, setBrandOverrideEnabled] = useState(false);
+  const [brandLogoUrl, setBrandLogoUrl] = useState("");
+  const [brandPrimaryColor, setBrandPrimaryColor] = useState("#0A2969");
+  const [brandSecondaryColor, setBrandSecondaryColor] = useState("#00D2D3");
+  const [brandFontKey, setBrandFontKey] = useState("be-vietnam-pro");
+
+  // Landing Config State (#11)
+  const [landingSubtitle, setLandingSubtitle] = useState("");
+  const [landingHeroImageUrl, setLandingHeroImageUrl] = useState("");
+  const [landingHideIntro, setLandingHideIntro] = useState(false);
+  const [landingAboutHtml, setLandingAboutHtml] = useState("");
+  const [landingMapEmbedUrl, setLandingMapEmbedUrl] = useState("");
+  const [landingFooterContact, setLandingFooterContact] = useState("");
+  const [landingAgenda, setLandingAgenda] = useState<AgendaItem[]>([]);
 
   // Step 2 State
   const [registrationMode, setRegistrationMode] = useState<"OPEN" | "APPROVAL" | "INVITE_ONLY">(
@@ -97,17 +134,19 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       .catch(() => {});
   }, []);
 
-  // Initialize dates
+  // Initialize dates in Asia/Ho_Chi_Minh (#11)
   useEffect(() => {
-    if (!startsAt) {
-      const now = new Date();
-      const start = new Date(now.getTime() + 24 * 3600 * 1000);
-      start.setHours(9, 0, 0, 0);
-      const end = new Date(start.getTime() + 3 * 3600 * 1000);
-      setStartsAt(start.toISOString().slice(0, 16));
-      setEndsAt(end.toISOString().slice(0, 16));
+    if (!startsAt && !initialEventId) {
+      const tomorrowVn = toVietnamDatetimeLocalInput(
+        new Date(Date.now() + 24 * 3600 * 1000)
+      ).slice(0, 10);
+      if (tomorrowVn) {
+        setStartsAt(`${tomorrowVn}T09:00`);
+        setEndsAt(`${tomorrowVn}T12:00`);
+        setRegistrationDeadline(`${tomorrowVn}T09:00`);
+      }
     }
-  }, []);
+  }, [startsAt, initialEventId]);
 
   // Preset selection effect (§25.1)
   function applyPreset(key: "LE_MO_BAN" | "THAM_QUAN_NHA_MAU" | "SU_KIEN_MO") {
@@ -140,18 +179,51 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
 
     const ev = data.event;
     setEventId(ev.id);
+    setEventStatus(ev.status || "DRAFT");
     setName(ev.name);
     setSlug(ev.slug);
     setLocation(ev.location);
-    if (ev.startsAt) setStartsAt(new Date(ev.startsAt).toISOString().slice(0, 16));
-    if (ev.endsAt) setEndsAt(new Date(ev.endsAt).toISOString().slice(0, 16));
+    if (ev.startsAt) setStartsAt(toVietnamDatetimeLocalInput(ev.startsAt));
+    if (ev.endsAt) setEndsAt(toVietnamDatetimeLocalInput(ev.endsAt));
+    if (ev.registrationDeadline) {
+      setRegistrationDeadline(toVietnamDatetimeLocalInput(ev.registrationDeadline));
+    } else if (ev.startsAt) {
+      setRegistrationDeadline(toVietnamDatetimeLocalInput(ev.startsAt));
+    }
     setCapacity(ev.capacity ?? "");
     setTicketPrefix(ev.ticketPrefix || "PCT");
     setDescription(ev.description || "");
+    setCoverImageUrl(ev.coverImageUrl || "");
     setPresetKey(ev.presetKey || "SU_KIEN_MO");
     setRegistrationMode(ev.registrationMode);
     setSlotsEnabled(ev.slotsEnabled);
     setCompanionsEnabled(ev.companionsEnabled);
+
+    const bo =
+      typeof ev.brandOverride === "object" && ev.brandOverride ? (ev.brandOverride as any) : null;
+    if (bo && (bo.logoUrl || bo.primaryColor || bo.secondaryColor || bo.fontKey)) {
+      setBrandOverrideEnabled(true);
+      setBrandLogoUrl(bo.logoUrl || "");
+      setBrandPrimaryColor(bo.primaryColor || data.branding?.primaryColor || "#0A2969");
+      setBrandSecondaryColor(bo.secondaryColor || data.branding?.secondaryColor || "#00D2D3");
+      setBrandFontKey(bo.fontKey || data.branding?.fontKey || "be-vietnam-pro");
+    } else {
+      setBrandOverrideEnabled(false);
+      setBrandLogoUrl("");
+      setBrandPrimaryColor(data.branding?.primaryColor || "#0A2969");
+      setBrandSecondaryColor(data.branding?.secondaryColor || "#00D2D3");
+      setBrandFontKey(data.branding?.fontKey || "be-vietnam-pro");
+    }
+
+    const lc =
+      typeof ev.landingConfig === "object" && ev.landingConfig ? (ev.landingConfig as any) : {};
+    setLandingSubtitle(lc.heroSubtitle || lc.subtitle || "");
+    setLandingHeroImageUrl(lc.heroImageUrl || "");
+    setLandingHideIntro(Boolean(lc.hideIntro));
+    setLandingAboutHtml(lc.aboutHtml || "");
+    setLandingMapEmbedUrl(lc.mapEmbedUrl || "");
+    setLandingFooterContact(lc.footerContact || "");
+    setLandingAgenda(Array.isArray(lc.agenda) ? lc.agenda : []);
 
     const fc = typeof ev.formConfig === "object" && ev.formConfig ? (ev.formConfig as any) : {};
     setFormConfig({
@@ -195,6 +267,8 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       const host = window.location.host;
       const proto = window.location.protocol;
       setPublicUrl(`${proto}//${host}/e/${ev.slug}`);
+    } else {
+      setIsPublished(false);
     }
   }, []);
 
@@ -220,6 +294,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     try {
       setLoading(true);
       setError(null);
+      setNotice(null);
 
       const reminderOffsets: number[] = [];
       if (reminder24h) reminderOffsets.push(24);
@@ -229,11 +304,15 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         name,
         slug: slug.trim() || undefined,
         location,
-        startsAt: new Date(startsAt).toISOString(),
-        endsAt: new Date(endsAt).toISOString(),
+        startsAt: fromVietnamDatetimeLocalInput(startsAt),
+        endsAt: fromVietnamDatetimeLocalInput(endsAt),
+        registrationDeadline: registrationDeadline
+          ? fromVietnamDatetimeLocalInput(registrationDeadline)
+          : fromVietnamDatetimeLocalInput(startsAt),
         capacity: capacity !== "" ? Number(capacity) : null,
         ticketPrefix,
         description,
+        coverImageUrl: coverImageUrl.trim() || null,
         presetKey,
         registrationMode,
         slotsEnabled,
@@ -241,6 +320,25 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         reminderConfig: {
           autoEnabled: reminderOffsets.length > 0,
           offsetsHours: reminderOffsets,
+        },
+        brandOverride: brandOverrideEnabled
+          ? {
+              logoUrl: brandLogoUrl.trim() || null,
+              primaryColor: brandPrimaryColor.trim() || null,
+              secondaryColor: brandSecondaryColor.trim() || null,
+              fontKey: brandFontKey || null,
+            }
+          : null,
+        landingConfig: {
+          heroTitle: name,
+          heroSubtitle: landingSubtitle.trim() || `Diễn ra tại ${location}`,
+          heroImageUrl: landingHeroImageUrl.trim() || null,
+          hideIntro: landingHideIntro,
+          enableCountdown: true,
+          aboutHtml: landingAboutHtml.trim() || description || `Chào mừng Quý khách tham dự ${name}`,
+          agenda: landingAgenda.filter((a) => a.time.trim() || a.title.trim()),
+          mapEmbedUrl: landingMapEmbedUrl.trim(),
+          footerContact: landingFooterContact.trim(),
         },
       };
 
@@ -268,6 +366,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         await hydrateEvent(eventId);
       }
 
+      setNotice("Đã lưu Bước 1 đồng bộ lên hệ thống");
       setStep(2);
     } catch (err: any) {
       setError(err.message || "Lỗi lưu thông tin");
@@ -282,6 +381,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     try {
       setLoading(true);
       setError(null);
+      setNotice(null);
       const res = await fetch(`/api/admin/events/${eventId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -295,6 +395,8 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error?.message || "Lỗi cập nhật cấu hình đăng ký");
 
+      await hydrateEvent(eventId);
+      setNotice("Đã lưu Bước 2 đồng bộ");
       setStep(3);
     } catch (err: any) {
       setError(err.message);
@@ -309,6 +411,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     try {
       setLoading(true);
       setError(null);
+      setNotice(null);
 
       const reminderOffsets: number[] = [];
       if (reminder24h) reminderOffsets.push(24);
@@ -356,6 +459,8 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         }
       }
 
+      await hydrateEvent(eventId);
+      setNotice("Đã lưu Bước 3 đồng bộ");
       setStep(4);
     } catch (err: any) {
       setError(err.message);
@@ -370,7 +475,8 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     try {
       setLoading(true);
       setError(null);
-      await fetch(`/api/admin/events/${eventId}`, {
+      setNotice(null);
+      const res = await fetch(`/api/admin/events/${eventId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -380,9 +486,53 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           },
         }),
       });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi lưu cấu hình màn chào LCD");
+
+      await hydrateEvent(eventId);
+      setNotice("Đã lưu Bước 4 đồng bộ");
       setStep(5);
     } catch (err: any) {
       setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Close or reopen event status (§10.3, #11)
+  async function handleToggleEventStatus() {
+    if (!eventId) return;
+    const nextStatus = eventStatus === "OPEN" ? "CLOSED" : "OPEN";
+    if (
+      nextStatus === "CLOSED" &&
+      !window.confirm(
+        "Bạn có chắc chắn muốn đóng cổng đăng ký sự kiện này? Khách truy cập sẽ thấy thông báo đã đóng đăng ký."
+      )
+    ) {
+      return;
+    }
+    try {
+      setLoading(true);
+      setError(null);
+      setNotice(null);
+      const res = await fetch(`/api/admin/events/${eventId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(nextStatus === "OPEN" ? { confirmImportLater } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Không thể cập nhật trạng thái sự kiện");
+      await hydrateEvent(eventId);
+      setNotice(
+        nextStatus === "CLOSED"
+          ? "Đã đóng đăng ký sự kiện"
+          : "Đã mở lại đăng ký sự kiện thành công"
+      );
+    } catch (err: any) {
+      setError(err.message || "Lỗi thay đổi trạng thái sự kiện");
     } finally {
       setLoading(false);
     }
@@ -453,6 +603,51 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
 
   return (
     <div className="max-w-4xl mx-auto">
+      {eventId && (
+        <div className="bg-white rounded-2xl border border-slate-200 px-5 py-3 mb-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs">
+            <span
+              className={`px-2 py-0.5 rounded-md font-bold text-[11px] ${
+                eventStatus === "OPEN"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : eventStatus === "CLOSED"
+                  ? "bg-rose-100 text-rose-800"
+                  : "bg-amber-100 text-amber-800"
+              }`}
+            >
+              {eventStatus === "OPEN"
+                ? "Đang mở đăng ký"
+                : eventStatus === "CLOSED"
+                ? "Đã đóng đăng ký"
+                : "Bản nháp (DRAFT)"}
+            </span>
+            <span className="font-bold text-slate-800 truncate max-w-xs">{name || "Sự kiện"}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {(eventStatus === "OPEN" || eventStatus === "CLOSED") && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleToggleEventStatus}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                  eventStatus === "OPEN"
+                    ? "bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
+                    : "bg-emerald-600 text-white hover:bg-emerald-700"
+                }`}
+              >
+                {eventStatus === "OPEN" ? "🔒 Đóng sự kiện" : "🔓 Mở lại đăng ký"}
+              </button>
+            )}
+            <Link
+              href={`/admin/events/${eventId}/dashboard`}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200"
+            >
+              📊 Dashboard
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* Wizard Step Navigation */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-8 shadow-xs">
         <div className="flex items-center justify-between">
@@ -499,6 +694,12 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         </div>
       )}
 
+      {notice && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-2xl px-4 py-3 text-xs font-medium mb-6">
+          {notice}
+        </div>
+      )}
+
       {/* STEP 1: Thông tin sự kiện + Chọn loại sự kiện */}
       {step === 1 && (
         <form
@@ -508,7 +709,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           <div>
             <h2 className="text-lg font-bold text-slate-900">Bước 1: Thông tin sự kiện & loại hình</h2>
             <p className="text-xs text-slate-500 mt-1">
-              Chọn mẫu cấu hình chuẩn phù hợp với loại hình tổ chức của bạn (§25.1)
+              Chọn mẫu cấu hình chuẩn phù hợp với loại hình tổ chức của bạn
             </p>
           </div>
 
@@ -641,6 +842,284 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                 className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800 font-mono font-bold"
               />
             </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Hạn chót đóng đăng ký (giờ Việt Nam)
+              </label>
+              <input
+                type="datetime-local"
+                value={registrationDeadline}
+                onChange={(e) => setRegistrationDeadline(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Ảnh bìa sự kiện (URL HTTPS)
+              </label>
+              <input
+                type="url"
+                placeholder="https://..."
+                value={coverImageUrl}
+                onChange={(e) => setCoverImageUrl(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Mô tả ngắn sự kiện
+              </label>
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Thông tin giới thiệu chung về sự kiện..."
+                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
+              />
+            </div>
+          </div>
+
+          {/* Brand Override (#10) */}
+          <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-slate-50/60">
+            <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <div>
+                <div className="text-xs font-bold text-slate-900">
+                  Tuỳ chỉnh giao diện riêng cho sự kiện (brandOverride)
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Mặc định kế thừa màu sắc, logo, font chữ từ cài đặt Thương hiệu toàn hệ thống.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={brandOverrideEnabled}
+                onChange={(e) => setBrandOverrideEnabled(e.target.checked)}
+              />
+            </label>
+
+            {brandOverrideEnabled && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Logo riêng sự kiện (URL)
+                  </label>
+                  <input
+                    type="url"
+                    value={brandLogoUrl}
+                    onChange={(e) => setBrandLogoUrl(e.target.value)}
+                    placeholder="https://.../logo-event.png (để trống = dùng logo mặc định)"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Màu chính (#RRGGBB)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={/^#[0-9A-Fa-f]{6}$/.test(brandPrimaryColor) ? brandPrimaryColor : "#0A2969"}
+                      onChange={(e) => setBrandPrimaryColor(e.target.value.toUpperCase())}
+                      className="h-9 w-11 rounded border border-slate-200 bg-white cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={brandPrimaryColor}
+                      onChange={(e) => setBrandPrimaryColor(e.target.value)}
+                      className="flex-1 px-3 py-2 text-xs font-mono rounded-xl border border-slate-200 bg-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Màu phụ (#RRGGBB)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={/^#[0-9A-Fa-f]{6}$/.test(brandSecondaryColor) ? brandSecondaryColor : "#00D2D3"}
+                      onChange={(e) => setBrandSecondaryColor(e.target.value.toUpperCase())}
+                      className="h-9 w-11 rounded border border-slate-200 bg-white cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={brandSecondaryColor}
+                      onChange={(e) => setBrandSecondaryColor(e.target.value)}
+                      className="flex-1 px-3 py-2 text-xs font-mono rounded-xl border border-slate-200 bg-white"
+                    />
+                  </div>
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Font chữ trang sự kiện
+                  </label>
+                  <select
+                    value={brandFontKey}
+                    onChange={(e) => setBrandFontKey(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+                  >
+                    {WIZARD_BRAND_FONTS.map((f) => (
+                      <option key={f.key} value={f.key}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Landing Config (#11) */}
+          <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-xs font-bold text-slate-900">
+                  Nội dung trang đăng ký công khai (landingConfig)
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Hiển thị trên trang /e/[slug]: tiêu đề phụ, ảnh banner, lịch trình (Agenda), bản đồ.
+                </div>
+              </div>
+              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={landingHideIntro}
+                  onChange={(e) => setLandingHideIntro(e.target.checked)}
+                />
+                <span>Ẩn phần giới thiệu</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Tiêu đề phụ (Hero subtitle)
+                </label>
+                <input
+                  type="text"
+                  value={landingSubtitle}
+                  onChange={(e) => setLandingSubtitle(e.target.value)}
+                  placeholder="Ví dụ: Khám phá không gian sống chuẩn resort"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Ảnh Hero trang đăng ký (URL)
+                </label>
+                <input
+                  type="url"
+                  value={landingHeroImageUrl}
+                  onChange={(e) => setLandingHeroImageUrl(e.target.value)}
+                  placeholder="https://... (để trống = dùng ảnh bìa)"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Nội dung giới thiệu trên trang sự kiện
+                </label>
+                <textarea
+                  rows={2}
+                  value={landingAboutHtml}
+                  onChange={(e) => setLandingAboutHtml(e.target.value)}
+                  placeholder="Mô tả điểm nhấn, quyền lợi khách tham dự..."
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Link nhúng Google Maps (mapEmbedUrl)
+                </label>
+                <input
+                  type="url"
+                  value={landingMapEmbedUrl}
+                  onChange={(e) => setLandingMapEmbedUrl(e.target.value)}
+                  placeholder="https://www.google.com/maps/embed?..."
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Thông tin liên hệ chân trang
+                </label>
+                <input
+                  type="text"
+                  value={landingFooterContact}
+                  onChange={(e) => setLandingFooterContact(e.target.value)}
+                  placeholder="Hotline BTC: 1900 xxxx"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
+                />
+              </div>
+            </div>
+
+            {/* Agenda Builder */}
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-slate-700">
+                  Lịch trình sự kiện (Agenda)
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLandingAgenda((prev) => [...prev, { time: "", title: "", description: "" }])
+                  }
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                >
+                  + Thêm mốc lịch trình
+                </button>
+              </div>
+              {landingAgenda.map((item, idx) => (
+                <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                  <input
+                    type="text"
+                    placeholder="08:30 - 09:00"
+                    value={item.time}
+                    onChange={(e) => {
+                      const next = [...landingAgenda];
+                      next[idx] = { ...next[idx], time: e.target.value };
+                      setLandingAgenda(next);
+                    }}
+                    className="md:col-span-3 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Tên hoạt động (vd: Đón khách)"
+                    value={item.title}
+                    onChange={(e) => {
+                      const next = [...landingAgenda];
+                      next[idx] = { ...next[idx], title: e.target.value };
+                      setLandingAgenda(next);
+                    }}
+                    className="md:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Mô tả ngắn (tuỳ chọn)"
+                    value={item.description || ""}
+                    onChange={(e) => {
+                      const next = [...landingAgenda];
+                      next[idx] = { ...next[idx], description: e.target.value };
+                      setLandingAgenda(next);
+                    }}
+                    className="md:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLandingAgenda((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))
+                    }
+                    className="md:col-span-1 px-2 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                    title="Xoá mốc này"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="flex justify-end pt-4 border-t border-slate-100">
@@ -724,7 +1203,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
               Bước 4: Màn hình chào đón, Lễ tân & dự phòng ngày sự kiện
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              Chuẩn bị hiển thị màn hình LCD đón khách và các phương án dự phòng mất mạng (§25.10)
+              Chuẩn bị hiển thị màn hình LCD đón khách và các phương án dự phòng mất mạng
             </p>
           </div>
 
@@ -760,14 +1239,14 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           {/* Backup Offline Guidance (§25.10) */}
           <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/50 space-y-2">
             <span className="block text-xs font-bold text-amber-900">
-              Khu vực dự phòng ngày sự kiện (§25.10)
+              Khu vực dự phòng ngày sự kiện
             </span>
             <p className="text-[11px] text-amber-800 leading-relaxed">
               Trước giờ đón khách, Ban tổ chức nên tải bản danh sách in theo từng Sàn và chuẩn bị sẵn một
               đường truyền 4G độc lập tại bàn lễ tân để tránh gián đoạn khi mạng wifi đông người.
             </p>
             {eventId && (
-              <div className="pt-2">
+              <div className="pt-2 flex flex-wrap gap-2">
                 <a
                   href={`/api/admin/events/${eventId}/fallback-list?groupBy=agency&format=print`}
                   target="_blank"
@@ -775,6 +1254,13 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                   className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-800 border border-slate-200 shadow-xs hover:bg-slate-50"
                 >
                   📄 Xem bản in danh sách dự phòng theo Sàn
+                </a>
+                <a
+                  href={`/api/admin/events/${eventId}/fallback-list?groupBy=agency&format=xlsx`}
+                  download
+                  className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-800 border border-slate-200 shadow-xs hover:bg-slate-50"
+                >
+                  📊 Tải Excel dự phòng (.xlsx)
                 </a>
               </div>
             )}
@@ -807,8 +1293,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           <div>
             <h2 className="text-lg font-bold text-slate-900">Bước 5: Chạy thử 1 lượt & Mở đăng ký</h2>
             <p className="text-xs text-slate-500 mt-1">
-              Kiểm tra toàn bộ luồng đăng ký, gửi vé, quét mã và hiển thị màn chào trước khi kích hoạt
-              chính thức (§10.3, §18.8)
+              Kiểm tra toàn bộ luồng đăng ký, gửi vé, quét mã và hiển thị màn chào trước khi kích hoạt chính thức
             </p>
           </div>
 

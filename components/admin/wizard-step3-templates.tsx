@@ -149,6 +149,85 @@ export function WizardStep3Templates({
     reRenderedCount: number;
     queuedEmailCount: number;
   } | null>(null);
+  const [testingIntegration, setTestingIntegration] = useState(false);
+  const [testIntegrationStatus, setTestIntegrationStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [showAppsScriptGuide, setShowAppsScriptGuide] = useState(false);
+  const [copiedScript, setCopiedScript] = useState(false);
+
+  const APPS_SCRIPT_SNIPPET = `var SIGNING_SECRET = "DIEN_KHOA_BI_MAT_TAI_DAY";
+var SHEET_NAME = "Sheet1";
+
+function doPost(e) {
+  var rawBody = e && e.postData ? e.postData.contents : "{}";
+  var payload = JSON.parse(rawBody);
+  var dedupeKey = payload.dedupeKey || "";
+  var reg = payload.registration || {};
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(SHEET_NAME) || ss.getActiveSheet();
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(["Thời gian đẩy","Loại sự kiện","dedupeKey","ID","Mã vé","Họ tên","SĐT","Email","Sàn","Loại khách","Khung giờ","Đi cùng dự kiến","Đi cùng thực","Trạng thái","Nguồn","Giờ ĐK","Giờ duyệt","Giờ check-in"]);
+  }
+  if (dedupeKey && sheet.getLastRow() > 1) {
+    var keys = sheet.getRange(2, 3, sheet.getLastRow() - 1, 1).getValues();
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i][0] === dedupeKey) return ContentService.createTextOutput(JSON.stringify({ success: true, duplicateIgnored: true })).setMimeType(ContentService.MimeType.JSON);
+    }
+  }
+  sheet.appendRow([payload.timestamp || "", payload.eventKind || "", dedupeKey, reg.id || "", reg.ticketCode || "", reg.fullName || "", reg.phone ? "'" + reg.phone : "", reg.email || "", reg.agencyName || "", reg.attendeeTypeName || "", reg.timeSlotLabel || "", reg.plannedGuestCount ?? "", reg.actualGuestCount ?? "", reg.status || "", reg.registrationSource || "", reg.createdAt || "", reg.approvedAt || "", reg.checkedInAt || ""]);
+  return ContentService.createTextOutput(JSON.stringify({ success: true, dedupeKey: dedupeKey })).setMimeType(ContentService.MimeType.JSON);
+}`;
+
+  async function handleTestIntegration() {
+    if (!destinationUrl.trim()) {
+      setTestIntegrationStatus({
+        ok: false,
+        message: "Vui lòng nhập URL Web App / Webhook HTTPS trước khi gửi thử.",
+      });
+      return;
+    }
+    try {
+      setTestingIntegration(true);
+      setTestIntegrationStatus(null);
+      const saveRes = await fetch(`/api/admin/events/${eventId}/integration`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: true,
+          destinationUrl: destinationUrl.trim(),
+          events: ["REGISTRATION_CREATED", "REGISTRATION_APPROVED", "CHECKED_IN"],
+        }),
+      });
+      const saveData = await saveRes.json();
+      if (!saveRes.ok) {
+        throw new Error(saveData.error?.message || "Không lưu được URL tích hợp");
+      }
+
+      const testRes = await fetch(`/api/admin/events/${eventId}/integration/test`, {
+        method: "POST",
+      });
+      const testData = await testRes.json();
+      if (!testRes.ok || testData.success === false) {
+        throw new Error(
+          testData.error?.message || testData.error || "Webhook không phản hồi thành công"
+        );
+      }
+
+      setTestIntegrationStatus({
+        ok: true,
+        message: `Đã gửi gói tin TEST thành công (deliveryId: ${testData.deliveryId || "OK"}).`,
+      });
+    } catch (err: any) {
+      setTestIntegrationStatus({
+        ok: false,
+        message: err.message || "Lỗi gửi thử Webhook",
+      });
+    } finally {
+      setTestingIntegration(false);
+    }
+  }
 
   useEffect(() => {
     async function loadTemplates() {
@@ -273,7 +352,7 @@ export function WizardStep3Templates({
       <div>
         <h2 className="text-lg font-bold text-slate-900">Bước 3: Mẫu thiệp & Nhắc lịch & Thông báo</h2>
         <p className="text-xs text-slate-500 mt-1">
-          Chọn mẫu thiệp PNG gửi kèm QR & lịch nhắc tự động (§19.2, §25.7, §25.8)
+          Chọn mẫu thiệp PNG gửi kèm QR & lịch nhắc tự động
         </p>
       </div>
 
@@ -288,7 +367,7 @@ export function WizardStep3Templates({
               Để đảm bảo khách cầm đúng mẫu vé, hệ thống chặn đổi mẫu trực tiếp.{" "}
               {userRole === "ADMIN"
                 ? "Admin có thể dùng luồng đổi mẫu 4 bước (tạo lại toàn bộ thiệp + gửi lại email)."
-                : "Chỉ Admin mới có quyền đổi mẫu sau khi mở đăng ký (§11)."}
+                : "Chỉ Admin mới có quyền đổi mẫu sau khi mở đăng ký."}
             </p>
           </div>
 
@@ -368,7 +447,7 @@ export function WizardStep3Templates({
 
       {/* Reminders (§25.7) */}
       <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
-        <div className="text-xs font-bold text-slate-900">Email nhắc lịch tự động (§25.7)</div>
+        <div className="text-xs font-bold text-slate-900">Email nhắc lịch tự động</div>
         <div className="flex flex-wrap gap-4 text-xs">
           <label className="flex items-center gap-2 cursor-pointer">
             <input
@@ -397,21 +476,102 @@ export function WizardStep3Templates({
             checked={integrationEnabled}
             onChange={(e) => setIntegrationEnabled(e.target.checked)}
           />
-          <span>Đẩy dữ liệu khách đăng ký / check-in ra hệ thống ngoài (§25.8)</span>
+          <span>Đẩy dữ liệu khách đăng ký / check-in ra hệ thống ngoài</span>
         </label>
 
         {integrationEnabled && (
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-              Địa chỉ nhận dữ liệu (Webhook HTTPS URL)
-            </label>
-            <input
-              type="url"
-              value={destinationUrl}
-              onChange={(e) => setDestinationUrl(e.target.value)}
-              placeholder="https://crm.doitac.vn/hooks/checkin"
-              className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
-            />
+          <div className="space-y-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Địa chỉ nhận dữ liệu (Webhook HTTPS URL)
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={destinationUrl}
+                  onChange={(e) => setDestinationUrl(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec hoặc https://crm.doitac.vn/hooks"
+                  className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+                />
+                <button
+                  type="button"
+                  disabled={testingIntegration}
+                  onClick={handleTestIntegration}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50 shrink-0"
+                  style={{ backgroundColor: "#0A2969" }}
+                >
+                  {testingIntegration ? "Đang gửi thử..." : "📤 Gửi thử (Test)"}
+                </button>
+              </div>
+              {testIntegrationStatus && (
+                <div
+                  className={`mt-2 rounded-lg px-3 py-2 text-[11px] font-medium ${
+                    testIntegrationStatus.ok
+                      ? "bg-emerald-50 border border-emerald-200 text-emerald-900"
+                      : "bg-rose-50 border border-rose-200 text-rose-800"
+                  }`}
+                >
+                  {testIntegrationStatus.message}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-800">
+                  📖 Hướng dẫn nối Google Sheets qua Apps Script (không cần công cụ ngoài)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAppsScriptGuide((prev) => !prev)}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  {showAppsScriptGuide ? "Thu gọn" : "Xem hướng dẫn & mã mẫu"}
+                </button>
+              </div>
+
+              {showAppsScriptGuide && (
+                <div className="space-y-2 pt-2 border-t border-slate-200 text-[11px] text-slate-700">
+                  <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+                    <li>
+                      Mở Google Sheets muốn nhận dữ liệu, chọn{" "}
+                      <strong>Tiện ích mở rộng &gt; Apps Script</strong>.
+                    </li>
+                    <li>
+                      Dán mã nhận <code>doPost(e)</code> bên dưới (hoặc dùng bản đầy đủ{" "}
+                      <code>integration-templates/google-sheets-webhook.gs</code> trong repo).
+                    </li>
+                    <li>
+                      Chọn <strong>Triển khai (Deploy) &gt; Triển khai mới &gt; Ứng dụng web</strong>,
+                      đặt <em>Execute as: Me</em> và <em>Who has access: Anyone</em>.
+                    </li>
+                    <li>
+                      Sao chép <strong>Web App URL</strong> dán vào ô phía trên và bấm{" "}
+                      <strong>Gửi thử (Test)</strong>.
+                    </li>
+                  </ol>
+
+                  <div className="relative">
+                    <div className="flex justify-end mb-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(APPS_SCRIPT_SNIPPET);
+                          setCopiedScript(true);
+                          setTimeout(() => setCopiedScript(false), 2000);
+                        }}
+                        className="px-2.5 py-1 rounded text-[10px] font-bold bg-slate-800 text-white cursor-pointer"
+                      >
+                        {copiedScript ? "✓ Đã sao chép mã" : "Sao chép Apps Script"}
+                      </button>
+                    </div>
+                    <pre className="p-2.5 rounded-lg bg-slate-900 text-slate-100 text-[10px] overflow-x-auto leading-relaxed">
+                      {APPS_SCRIPT_SNIPPET}
+                    </pre>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -442,7 +602,7 @@ export function WizardStep3Templates({
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Luồng đổi mẫu thiệp 4 bước (Bước {modalStep}/4 — §19.2)
+                  Luồng đổi mẫu thiệp 4 bước (Bước {modalStep}/4)
                 </h3>
                 <p className="text-[11px] text-slate-500">
                   Áp dụng đồng bộ cho {activeRegistrationCount} vé đang hiệu lực
@@ -546,8 +706,8 @@ export function WizardStep3Templates({
                     ✓ Đã cập nhật mẫu mới & tạo lại {changeResult?.reRenderedCount || 0} thiệp
                   </div>
                   <p className="text-[11px]">
-                    Theo §19.2, việc đổi mẫu chỉ coi là hoàn tất sau khi xác nhận gửi lại email thiệp
-                    (loại INVITATION) cho các đăng ký có email để khách cầm bản mới nhất.
+                    Việc đổi mẫu chỉ coi là hoàn tất sau khi xác nhận gửi lại email thiệp mời mới nhất
+                    cho các đăng ký có email để khách cầm bản mới nhất.
                   </p>
                 </div>
 

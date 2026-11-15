@@ -1,0 +1,11 @@
+# Supabase configuration for picity-checkin
+project_id = "checkin"
+
+[auth]
+enabled = true
+# Enforced password strength baseline (Supabase CLI / local Auth)
+minimum_password_length = 10
+password_requirements = "lower_upper_letters_digits"
+# Note: Hosted Supabase Leaked Password Protection (password_hibp_enabled = true)
+# requires Supabase Pro+ plan. App-level HIBP k-anonymity protection is
+# enforced via lib/auth/password-policy.ts.

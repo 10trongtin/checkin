@@ -391,9 +391,9 @@ export default function EventDomainsPage() {
           data.domains.map((dom) => {
             const techOpen = Boolean(techOpenIds[dom.id]);
             const itBundle = [
-              `Nhờ anh/chị IT thêm giúp 2 dòng DNS dưới đây cho tên miền ${dom.hostname}:`,
-              `1) Loại: CNAME | Tên/Host: ${dom.dnsInstructions.cnameName} | Giá trị: ${dom.dnsInstructions.cnameTarget}`,
-              `2) Loại: TXT | Tên/Host: ${dom.dnsInstructions.txtName} | Giá trị: ${dom.dnsInstructions.txtValue}`,
+              `Nhờ anh/chị IT thêm giúp 2 dòng cấu hình tên miền dưới đây cho ${dom.hostname}:`,
+              `1) Dòng 1 (Trỏ địa chỉ): Tên/Host: ${dom.dnsInstructions.cnameName} | Giá trị đích: ${dom.dnsInstructions.cnameTarget}`,
+              `2) Dòng 2 (Mã xác minh): Tên/Host: ${dom.dnsInstructions.txtName} | Giá trị: ${dom.dnsInstructions.txtValue}`,
             ].join("\n");
 
             return (
@@ -422,6 +422,13 @@ export default function EventDomainsPage() {
                     </div>
                     <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
                       {dom.buyerStatus.summary}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      {dom.lastCheckedAt
+                        ? `Vừa kiểm tra lúc ${new Date(dom.lastCheckedAt).toLocaleString("vi-VN", {
+                            timeZone: "Asia/Ho_Chi_Minh",
+                          })}`
+                        : "Chưa kiểm tra lần đầu"}
                     </p>
                   </div>
 
@@ -484,10 +491,10 @@ export default function EventDomainsPage() {
                     <div className="space-y-2 text-xs">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white rounded-xl border border-slate-200 p-3">
                         <div className="space-y-0.5 min-w-0">
-                          <div className="font-bold text-slate-800">Dòng 1 — CNAME</div>
+                          <div className="font-bold text-slate-800">Dòng 1 — Trỏ địa chỉ về hệ thống</div>
                           <div className="font-mono text-[11px] text-slate-700 break-all">
                             Tên/Host: <strong>{dom.dnsInstructions.cnameName}</strong> → Giá
-                            trị: <strong>{dom.dnsInstructions.cnameTarget}</strong>
+                            trị đích: <strong>{dom.dnsInstructions.cnameTarget}</strong>
                           </div>
                         </div>
                         <button
@@ -506,7 +513,7 @@ export default function EventDomainsPage() {
 
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white rounded-xl border border-slate-200 p-3">
                         <div className="space-y-0.5 min-w-0">
-                          <div className="font-bold text-slate-800">Dòng 2 — TXT (Xác minh sở hữu)</div>
+                          <div className="font-bold text-slate-800">Dòng 2 — Mã xác minh quyền sở hữu</div>
                           <div className="font-mono text-[11px] text-slate-700 break-all">
                             Tên/Host: <strong>{dom.dnsInstructions.txtName}</strong> → Giá
                             trị: <strong>{dom.dnsInstructions.txtValue}</strong>
@@ -535,20 +542,24 @@ export default function EventDomainsPage() {
                     }
                     className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
                   >
-                    {techOpen ? "Ẩn chi tiết kỹ thuật ▲" : "Chi tiết kỹ thuật ▼"}
+                    {techOpen
+                      ? "Ẩn phần dành cho người phụ trách kỹ thuật ▲"
+                      : "Chỉ dành cho người phụ trách kỹ thuật ▼"}
                   </button>
 
                   {techOpen && (
                     <div className="mt-2 rounded-xl bg-slate-900 text-slate-100 p-3.5 font-mono text-[11px] space-y-1">
-                      <div>status: {dom.status}</div>
-                      <div>sslStatus: {dom.sslStatus || "unknown"}</div>
+                      <div>Trạng thái xử lý: {dom.buyerStatus.label}</div>
+                      <div>Kết nối an toàn: {dom.sslStatus === "ISSUED" ? "Đã kích hoạt" : "Đang cấp phát"}</div>
                       <div>
-                        lastCheckedAt:{" "}
+                        Kiểm tra gần nhất:{" "}
                         {dom.lastCheckedAt
-                          ? new Date(dom.lastCheckedAt).toLocaleString("vi-VN")
+                          ? new Date(dom.lastCheckedAt).toLocaleString("vi-VN", {
+                              timeZone: "Asia/Ho_Chi_Minh",
+                            })
                           : "chưa kiểm tra"}
                       </div>
-                      {dom.lastError && <div>lastError: {dom.lastError}</div>}
+                      {dom.lastError && <div>Ghi chú kỹ thuật gần nhất: {dom.lastError}</div>}
                     </div>
                   )}
                 </div>

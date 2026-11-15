@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import * as XLSX from "xlsx";
 import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { getOfflineFallbackList } from "@/lib/checkin/service";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
@@ -46,6 +47,19 @@ export async function GET(
       return new NextResponse(html, {
         status: 200,
         headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    }
+
+    if (formatParam === "xlsx") {
+      const buffer = generateFallbackXlsx(data);
+      const safeName = data.eventId.slice(0, 8);
+      return new NextResponse(buffer as any, {
+        status: 200,
+        headers: {
+          "Content-Type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "Content-Disposition": `attachment; filename="fallback-list-${safeName}.xlsx"`,
+        },
       });
     }
 
@@ -167,4 +181,52 @@ function escapeXml(unsafe?: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+function generateFallbackXlsx(data: any): Buffer {
+  const statusLabels: Record<string, string> = {
+    REGISTERED: "Đã có vé",
+    CHECKED_IN: "Đã check-in",
+    PENDING_APPROVAL: "Chờ duyệt",
+  };
+
+  const rows: Array<Array<string | number>> = [
+    [
+      "STT",
+      "Nhóm",
+      "Mã vé",
+      "Họ và tên",
+      "Số điện thoại",
+      "Sàn / Đại lý",
+      "Loại khách",
+      "Khung giờ",
+      "Đi cùng dự kiến",
+      "Trạng thái",
+      "Ký tên / Xác nhận",
+    ],
+  ];
+
+  let stt = 1;
+  for (const g of data.groups || []) {
+    for (const att of g.attendees || []) {
+      rows.push([
+        stt++,
+        g.groupKey || "",
+        att.ticketCode || "",
+        att.fullName || "",
+        att.phoneMasked || "",
+        att.agencyName || "",
+        att.attendeeTypeName || "",
+        att.slotLabel || "—",
+        att.plannedGuestCount ?? 0,
+        statusLabels[att.status] || att.status || "",
+        "",
+      ]);
+    }
+  }
+
+  const workbook = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  XLSX.utils.book_append_sheet(workbook, ws, "Danh sách dự phòng");
+  return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }

@@ -100,7 +100,7 @@ export default function ApprovalsPage() {
             Hàng chờ duyệt đăng ký
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Xét duyệt danh sách đăng ký tham dự trước khi chính thức phát hành vé QR và thiệp mời (§25.4)
+            Xét duyệt danh sách đăng ký tham dự trước khi chính thức phát hành vé QR và thiệp mời
           </p>
         </div>
 

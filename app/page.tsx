@@ -9,13 +9,51 @@ export default async function HomePage() {
   const host = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
   const resolved = await resolveHostTarget(host);
 
-  if (resolved.kind === "EVENT_SUBDOMAIN" && resolved.eventSlug) {
+  if (
+    (resolved.kind === "EVENT_SUBDOMAIN" || resolved.kind === "EVENT_CUSTOM_DOMAIN") &&
+    resolved.eventSlug
+  ) {
     if (resolved.tenantStatus === "SUSPENDED") {
       return <SuspendedView />;
     }
     return PublicEventLandingPage({
       params: Promise.resolve({ eventSlug: resolved.eventSlug }),
     });
+  }
+
+  if (resolved.kind === "DOMAIN_CONFIGURING") {
+    return (
+      <main
+        className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-slate-900"
+        style={{ fontFamily: "'Be Vietnam Pro', system-ui, -apple-system, sans-serif" }}
+      >
+        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 p-8 shadow-sm text-center space-y-2">
+          <h1 className="text-lg font-bold text-slate-900">Tên miền đang được cấu hình</h1>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            Tên miền này đang chờ hoàn tất thiết lập kết nối và bảo mật. Vui lòng quay lại sau ít phút.
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (resolved.kind === "UNKNOWN_HOST") {
+    return (
+      <main
+        className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-slate-900"
+        style={{ fontFamily: "'Be Vietnam Pro', system-ui, -apple-system, sans-serif" }}
+      >
+        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 p-8 shadow-sm text-center space-y-2">
+          <div className="inline-block px-3 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-bold">
+            404 • DOMAIN_NOT_FOUND
+          </div>
+          <h1 className="text-lg font-bold text-slate-900">Không tìm thấy trang sự kiện</h1>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            Tên miền truy cập chưa được gán cho sự kiện nào trên hệ thống.
+          </p>
+        </div>
+      </main>
+    );
   }
 
   return (

@@ -96,7 +96,7 @@ export function buildEmailDnsInstructions(
   return [
     {
       key: "SPF",
-      label: "Bản ghi SPF (cho phép hệ thống thay mặt gửi thư)",
+      label: "Dòng 1 — Cho phép hệ thống gửi thư thay mặt tên miền",
       type: "TXT",
       host: cleanDomain,
       recommendedValue: "v=spf1 include:spf.brevo.com include:_spf.resend.com ~all",
@@ -104,15 +104,15 @@ export function buildEmailDnsInstructions(
     },
     {
       key: "DKIM",
-      label: "Bản ghi DKIM (chữ ký xác thực chống giả mạo)",
+      label: "Dòng 2 — Chữ ký xác thực chống giả mạo người gửi",
       type: "TXT",
       host: `mail._domainkey.${cleanDomain}`,
-      recommendedValue: "(Lấy giá trị khóa DKIM từ nhà cung cấp email hoặc mục tích hợp SMTP/Brevo)",
+      recommendedValue: "(Lấy giá trị khóa xác thực từ nhà cung cấp email hoặc cấu hình gửi thư)",
       verified: Boolean(check?.dkimOk),
     },
     {
       key: "DMARC",
-      label: "Bản ghi DMARC (bảo vệ tên miền không bị đánh dấu spam)",
+      label: "Dòng 3 — Bảo vệ tên miền không bị đánh dấu thư rác",
       type: "TXT",
       host: `_dmarc.${cleanDomain}`,
       recommendedValue: `v=DMARC1; p=none; rua=mailto:dmarc@${cleanDomain}`,

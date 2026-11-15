@@ -216,7 +216,7 @@ export default function AdminUsersPage() {
             Quản lý thành viên & Phân quyền
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Quản lý danh sách tài khoản nội bộ và phân quyền phụ trách sự kiện trong tổ chức (§11).
+            Quản lý danh sách tài khoản nội bộ và phân quyền phụ trách sự kiện trong tổ chức.
           </p>
         </div>
 
@@ -402,7 +402,7 @@ export default function AdminUsersPage() {
 
               <div>
                 <label htmlFor="user-modal-role" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Vai trò phân quyền (§11) <span className="text-rose-500">*</span>
+                  Vai trò phân quyền <span className="text-rose-500">*</span>
                 </label>
                 <select
                   id="user-modal-role"

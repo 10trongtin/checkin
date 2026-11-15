@@ -711,7 +711,7 @@ export default function ReceptionCheckinPage() {
     }
 
     if (!walkInForm.consentEvent) {
-      setWalkInError("Khách cần tích đồng ý xử lý dữ liệu sự kiện (mục bắt buộc theo §25.9).");
+      setWalkInError("Khách cần tích đồng ý xử lý dữ liệu sự kiện để hoàn tất đăng ký.");
       return;
     }
 
@@ -1222,7 +1222,7 @@ export default function ReceptionCheckinPage() {
           }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
               <h2 style={{ fontSize: "18px", fontWeight: "bold", margin: 0 }}>
-                Tra cứu tay 2 bước (§10.1)
+                Tra cứu tay 2 bước
               </h2>
               <button
                 type="button"
@@ -1386,7 +1386,7 @@ export default function ReceptionCheckinPage() {
           }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
               <h2 style={{ fontSize: "18px", fontWeight: "bold", margin: 0, color: "#10B981" }}>
-                Đăng ký tại quầy (§25.6)
+                Đăng ký tại quầy
               </h2>
               <button
                 type="button"
@@ -1648,7 +1648,7 @@ export default function ReceptionCheckinPage() {
           }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
               <h2 style={{ fontSize: "18px", fontWeight: "bold", margin: 0, color: "#EF4444" }}>
-                Quy trình dự phòng mất mạng (§25.10)
+                Quy trình dự phòng mất mạng
               </h2>
               <button
                 type="button"
