@@ -206,6 +206,19 @@ Mọi điểm dùng giá trị mặc định khoá cứng ở mục **F.3 / §16
 | Điều khiển Custom Domain tại `/super` & xử lý `/` (#16) | Bổ sung ô override `maxCustomDomainsPerEvent` trên modal tạo/sửa giới hạn gói tenant và công tắc mặc định `allowNewTenantCustomDomains` (lưu `audit_logs` `system.config.custom_domains` + `GET/POST/PATCH /api/super/tenants` + `lib/saas/limits.ts`). Cập nhật `app/page.tsx` xử lý `EVENT_CUSTOM_DOMAIN`, `DOMAIN_CONFIGURING` và `UNKNOWN_HOST` song song với `middleware.ts` | §10.6, §17.4–§17.9 |
 | Dọn ngôn ngữ người mua theo §18 (#16) | Ẩn toàn bộ mã tham chiếu spec `§...`, `(API #17)` và thuật ngữ/biến kỹ thuật (`spfOk`, `dkimOk`, `dmarcOk`, `CNAME`, `TXT`, `DNS`, `SSL`, `status:`, `sslStatus:`, `senderDomain:`) khỏi màn hình người mua (`app/admin/**`, `app/checkin/**`, `components/admin/**`, `lib/saas/domains.ts`, `lib/admin/email-settings.ts`); phần chi tiết DNS chuyển vào khung thu gọn dành cho người phụ trách kỹ thuật | §18.2, §18.5–§18.7 |
 | Chỉ mục FK, Bảo vệ mật khẩu & Dọn Dev DB (#17) | Thêm migration `supabase/migrations/0006_add_missing_fk_indexes.sql` và đồng bộ `db/schema.ts` bổ sung 11 chỉ mục FK còn thiếu (đã áp dụng Dev DB `mcokmxfcpbfdlqapwsov`, `get_advisors(performance)` hết 11 `unindexed_foreign_keys`). Thêm `supabase/config.toml` (`minimum_password_length = 10`, `password_requirements = "lower_upper_letters_digits"`) và `lib/auth/password-policy.ts` (`validatePasswordStrengthAndLeak` qua HIBP k-anonymity). Lưu ý: Supabase Hosted Auth cho `auth_leaked_password_protection` vẫn giữ `WARN` trên `mcokmxfcpbfdlqapwsov` vì org hiện dùng gói `tier_free` (tính năng Dashboard yêu cầu Pro+). Đã xoá sạch bản ghi test `PCT-MAU-9U2T3U` (`0909888777`) và `7` bản ghi con (`3` consents, `1` email log, `3` jobs) khỏi Dev DB | AGENTS.md, §12, §13, §15 |
+| Cron nhắc lịch tương thích Vercel Hobby (`0 1 * * *`) & `cron-job.org` 15 phút | Giữ `vercel.json` ở `"0 1 * * *"` (tối đa 1 cron/ngày trên Vercel Hobby) làm fallback. `scanAndScheduleReminders` (`lib/jobs/reminder.ts`) phân tách cửa sổ `(lowerBoundHours, offsetNum]` xử lý chính xác cả mốc `24h` (`3 < h <= 24`) và `3h` (`0 < h <= 3`), chống trùng qua `dedupeKey`; `/api/cron/jobs` bảo vệ bằng `Authorization: Bearer <CRON_SECRET>` và chạy ngay lượt worker kế tiếp nếu có `SEND_REMINDER` thành công | §13, §25.7 |
+
+### Hướng dẫn chạy nhắc lịch 3h miễn phí bằng `cron-job.org` (không cần nâng cấp Vercel Pro)
+
+1. Đăng nhập [cron-job.org](https://cron-job.org) (gói miễn phí) → chọn **Create cronjob**.
+2. **Title:** `Picity Check-in Reminder & Jobs (15m)`.
+3. **URL:** `https://checkin-one-beta.vercel.app/api/cron/jobs` *(hoặc domain Production chính thức khi lên Production)*.
+4. **Execution schedule:** Chọn **Every 15 minutes** (hoặc custom cron `*/15 * * * *`).
+5. **Request method:** `GET` *(hoặc `POST`, endpoint `/api/cron/jobs` hỗ trợ cả hai)*.
+6. **Headers (Advanced → Custom headers):** Thêm 1 dòng header:
+   - **Key:** `Authorization`
+   - **Value:** `Bearer <CRON_SECRET>` *(thay `<CRON_SECRET>` bằng đúng giá trị biến môi trường `CRON_SECRET` đã khai báo trên Vercel Project Settings; tuyệt đối không dùng token giả hay commit secret vào repo)*.
+7. Lưu và **Save / Enable**: mỗi 15 phút `cron-job.org` sẽ gọi `/api/cron/jobs`, kích hoạt đúng mốc nhắc `24h` và `3h` (§25.7) đồng thời xử lý hàng đợi email/webhook mà vẫn giữ `vercel.json` tương thích Vercel Hobby (`0 1 * * *`).
 
 ### Biên bản nghiệm thu Task T10 (SaaS Tier 2 + Sửa lỗi sau rà soát Đoạn 5)
 

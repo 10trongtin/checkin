@@ -24,6 +24,7 @@ import { POST as postIntegrationTestApi } from "@/app/api/admin/events/[id]/inte
 import { GET as getDeliveriesApi } from "@/app/api/admin/events/[id]/integration/deliveries/route";
 import { POST as postRetryDeliveryApi } from "@/app/api/admin/integration-deliveries/[id]/retry/route";
 import { POST as postSendRemindersApi } from "@/app/api/admin/events/[id]/send-reminders/route";
+import { GET as getCronJobsApi } from "@/app/api/cron/jobs/route";
 import { POST as postUploadAvatarApi } from "@/app/api/public/uploads/avatar/route";
 import { POST as postPublicRegisterApi } from "@/app/api/public/events/[slug]/register/route";
 import { registerAttendee } from "@/lib/registration/service";
@@ -534,7 +535,100 @@ describe("Segment 4 Fixes (#10, #11, #12, #13, #14, #18)", () => {
     const vercelConfig = JSON.parse(
       fs.readFileSync(path.join(process.cwd(), "vercel.json"), "utf-8")
     );
-    expect(vercelConfig.crons?.[0]?.schedule).toBe("*/15 * * * *");
+    expect(vercelConfig.crons?.[0]?.schedule).toBe("0 1 * * *");
+
+    // Verify /api/cron/jobs auth (Bearer CRON_SECRET) + 24h & 3h reminder windows when polled every 15m
+    const prevCronSecret = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = "test-cron-secret-15m";
+    const cronEv = await createAdminEvent(tenantId, adminUserId, {
+      name: "Sự kiện Cron 24h và 3h",
+      slug: `seg4-cron-${suffix}`,
+      location: "Picity",
+      startsAt: new Date(Date.now() + 23.5 * 60 * 60 * 1000).toISOString(),
+      endsAt: new Date(Date.now() + 26 * 60 * 60 * 1000).toISOString(),
+      registrationDeadline: new Date(Date.now() + 23 * 60 * 60 * 1000).toISOString(),
+      status: "OPEN",
+      reminderConfig: { autoEnabled: true, offsetsHours: [24, 3] },
+      agencies: ["Sàn Cron"],
+    });
+
+    try {
+      const unauthRes = await getCronJobsApi(new NextRequest("http://localhost/api/cron/jobs"));
+      expect(unauthRes.status).toBe(401);
+
+      const wrongAuthRes = await getCronJobsApi(
+        new NextRequest("http://localhost/api/cron/jobs", {
+          headers: { authorization: "Bearer wrong-secret" },
+        })
+      );
+      expect(wrongAuthRes.status).toBe(401);
+
+      // 23.5h before start -> triggers 24h offset only (not 3h)
+      const res24 = await getCronJobsApi(
+        new NextRequest("http://localhost/api/cron/jobs", {
+          headers: { authorization: "Bearer test-cron-secret-15m" },
+        })
+      );
+      expect(res24.status).toBe(200);
+      const json24 = await res24.json();
+      expect(json24.success).toBe(true);
+      const details24 = (json24.reminders?.details || []).filter(
+        (d: any) => d.eventId === cronEv.id
+      );
+      expect(details24).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ eventId: cronEv.id, offsetHours: 24, isDuplicate: false }),
+        ])
+      );
+      expect(details24.some((d: any) => d.offsetHours === 3)).toBe(false);
+
+      // Simulate event moving into 3h window (2.5h before start) -> triggers 3h offset
+      await db
+        .update(schema.events)
+        .set({ startsAt: new Date(Date.now() + 2.5 * 60 * 60 * 1000).toISOString() })
+        .where(eq(schema.events.id, cronEv.id));
+
+      const res3 = await getCronJobsApi(
+        new NextRequest("http://localhost/api/cron/jobs", {
+          headers: { authorization: "Bearer test-cron-secret-15m" },
+        })
+      );
+      expect(res3.status).toBe(200);
+      const json3 = await res3.json();
+      const details3 = (json3.reminders?.details || []).filter(
+        (d: any) => d.eventId === cronEv.id
+      );
+      expect(details3).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ eventId: cronEv.id, offsetHours: 3, isDuplicate: false }),
+        ])
+      );
+
+      // Calling again 15m later must deduplicate (isDuplicate: true)
+      const resRepeat = await getCronJobsApi(
+        new NextRequest("http://localhost/api/cron/jobs", {
+          headers: { authorization: "Bearer test-cron-secret-15m" },
+        })
+      );
+      expect(resRepeat.status).toBe(200);
+      const jsonRepeat = await resRepeat.json();
+      const detailsRepeat = (jsonRepeat.reminders?.details || []).filter(
+        (d: any) => d.eventId === cronEv.id
+      );
+      expect(detailsRepeat).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ eventId: cronEv.id, offsetHours: 3, isDuplicate: true }),
+        ])
+      );
+    } finally {
+      if (prevCronSecret === undefined) {
+        delete process.env.CRON_SECRET;
+      } else {
+        process.env.CRON_SECRET = prevCronSecret;
+      }
+      await db.delete(schema.jobs).where(eq(schema.jobs.tenantId, tenantId));
+      await db.delete(schema.events).where(eq(schema.events.id, cronEv.id));
+    }
 
     const gsTemplate = fs.readFileSync(
       path.join(process.cwd(), "integration-templates", "google-sheets-webhook.gs"),

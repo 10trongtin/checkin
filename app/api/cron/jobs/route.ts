@@ -15,10 +15,10 @@ async function handleCron(request: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = request.headers.get("authorization");
   const providedSecret =
-    authHeader?.replace(/^Bearer\s+/i, "") ||
+    authHeader?.replace(/^Bearer\s+/i, "").trim() ||
     request.nextUrl.searchParams.get("key");
 
-  // In production, require CRON_SECRET if configured
+  // Require CRON_SECRET (Bearer token or ?key=) whenever configured
   if (cronSecret && providedSecret !== cronSecret) {
     return NextResponse.json(
       { error: { code: "UNAUTHORIZED", message: "Invalid or missing CRON_SECRET" } },
@@ -30,8 +30,19 @@ async function handleCron(request: NextRequest) {
     // 1. Scan and schedule reminders (§25.7)
     const reminderResult = await scanAndScheduleReminders();
 
-    // 2. Process queued jobs batch
+    // 2. Process queued jobs batch; if SEND_REMINDER fanned out SEND_EMAIL jobs, flush them immediately
     const workerResult = await processNextJobs(20);
+    if (
+      workerResult.results.some(
+        (r) => r.type === "SEND_REMINDER" && r.status === "SUCCEEDED"
+      )
+    ) {
+      const followUp = await processNextJobs(50);
+      workerResult.processed += followUp.processed;
+      workerResult.succeeded += followUp.succeeded;
+      workerResult.failed += followUp.failed;
+      workerResult.results.push(...followUp.results);
+    }
 
     // 3. Background DNS/SSL checks for custom domains (§17.6, §17.8)
     let domainChecks: any = null;

@@ -15,13 +15,11 @@ export interface ReminderScanResult {
 }
 
 /**
- * Periodic scanner (runs every 15m via Vercel Cron or Worker trigger) (§25.7).
- * Identifies events starting soon and schedules SEND_REMINDER jobs.
+ * Periodic scanner (called every 15m by external cron or once/day fallback on Vercel Hobby) (§25.7).
+ * Identifies events starting within configured offset windows (e.g. 24h and 3h) and schedules SEND_REMINDER jobs.
  */
-export async function scanAndScheduleReminders(): Promise<ReminderScanResult> {
-  const now = new Date();
-
-  // Find all OPEN events that haven't ended yet
+export async function scanAndScheduleReminders(now: Date = new Date()): Promise<ReminderScanResult> {
+  // Find all OPEN events that haven't started yet
   const openEvents = await db
     .select()
     .from(schema.events)
@@ -41,17 +39,29 @@ export async function scanAndScheduleReminders(): Promise<ReminderScanResult> {
       continue;
     }
 
+    const sortedOffsets: number[] = Array.from(
+      new Set<number>(
+        reminderConfig.offsetsHours
+          .map((o: unknown) => Number(o))
+          .filter((n: number) => Number.isFinite(n) && n > 0)
+      )
+    ).sort((a, b) => a - b);
+
+    if (sortedOffsets.length === 0) {
+      continue;
+    }
+
     const eventStartTime = new Date(event.startsAt).getTime();
     const nowTime = now.getTime();
     const hoursUntilStart = (eventStartTime - nowTime) / (1000 * 60 * 60);
 
-    for (const offset of reminderConfig.offsetsHours) {
-      const offsetNum = Number(offset);
-      if (isNaN(offsetNum) || offsetNum <= 0) continue;
+    for (let i = 0; i < sortedOffsets.length; i++) {
+      const offsetNum = sortedOffsets[i];
+      const lowerBoundHours = i > 0 ? sortedOffsets[i - 1] : 0;
 
-      // If hours until start is <= offset, it is due for reminder
-      // We check if it is within window (e.g. <= offset and event hasn't started)
-      if (hoursUntilStart <= offsetNum && hoursUntilStart > 0) {
+      // Trigger each offset only within its own window: (lowerBoundHours, offsetNum]
+      // e.g. for [24, 3]: (3, 24] triggers 24h reminder; (0, 3] triggers 3h reminder.
+      if (hoursUntilStart <= offsetNum && hoursUntilStart > lowerBoundHours) {
         const dedupeKey = `reminder_job:${event.id}:${offsetNum}`;
 
         const enq = await enqueueJob({
