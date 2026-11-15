@@ -29,6 +29,34 @@ interface LcdWelcomeItem {
   timestamp: number;
 }
 
+/**
+ * Ensures avatar is loaded exclusively via the app's avatar proxy endpoint,
+ * never exposing direct storage URLs.
+ */
+function resolveProxyAvatarUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith("/api/public/uploads/avatar") || trimmed.startsWith("/api/uploads/avatar")) {
+    return trimmed;
+  }
+  return null;
+}
+
+function formatLiveClockVietnam(nowMs: number): string {
+  try {
+    return new Intl.DateTimeFormat("vi-VN", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).format(new Date(nowMs));
+  } catch {
+    const d = new Date(nowMs);
+    return d.toTimeString().slice(0, 8);
+  }
+}
+
 export default function LcdDisplayPage() {
   const params = useParams();
   const searchParams = useSearchParams();
@@ -39,6 +67,7 @@ export default function LcdDisplayPage() {
   const [loading, setLoading] = useState(true);
 
   const [eventInfo, setEventInfo] = useState<LcdEventInfo | null>(null);
+  const [clockText, setClockText] = useState<string>(() => formatLiveClockVietnam(Date.now()));
 
   // Welcome queue & Realtime config
   const [welcomeQueue, setWelcomeQueue] = useState<LcdWelcomeItem[]>([]);
@@ -53,23 +82,52 @@ export default function LcdDisplayPage() {
   const preemptTimerRef = useRef<NodeJS.Timeout | null>(null);
   const welcomeShownAtRef = useRef<number>(0);
   const seenWelcomeKeysRef = useRef<Set<string>>(new Set());
-  const preloadedAvatarsRef = useRef<Set<string>>(new Set());
-  const [avatarSrcState, setAvatarSrcState] = useState<{
-    welcomeId: string;
-    useFallback: boolean;
-    failed: boolean;
-  }>({ welcomeId: "", useFallback: false, failed: false });
+  const preloadedAvatarsRef = useRef<Map<string, Promise<void>>>(new Map());
+  const [avatarFailedId, setAvatarFailedId] = useState<string>("");
 
-  const preloadAvatar = useCallback((url?: string | null) => {
-    if (!url || typeof window === "undefined") return;
-    if (preloadedAvatarsRef.current.has(url)) return;
-    preloadedAvatarsRef.current.add(url);
+  // Live clock for idle screen
+  useEffect(() => {
+    setClockText(formatLiveClockVietnam(Date.now()));
+    const timer = setInterval(() => {
+      setClockText(formatLiveClockVietnam(Date.now()));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Preload high-res proxy avatar immediately upon broadcast so photo & text appear simultaneously
+  const preloadAvatar = useCallback((rawUrl?: string | null): Promise<void> => {
+    const url = resolveProxyAvatarUrl(rawUrl);
+    if (!url || typeof window === "undefined") return Promise.resolve();
+
+    const existing = preloadedAvatarsRef.current.get(url);
+    if (existing) return existing;
+
     if (preloadedAvatarsRef.current.size > 60) {
-      const first = preloadedAvatarsRef.current.values().next().value;
-      if (first) preloadedAvatarsRef.current.delete(first);
+      const oldestKey = preloadedAvatarsRef.current.keys().next().value;
+      if (oldestKey) preloadedAvatarsRef.current.delete(oldestKey);
     }
-    const img = new window.Image();
-    img.src = url;
+
+    const promise = new Promise<void>((resolve) => {
+      const timeout = window.setTimeout(() => resolve(), 380);
+      const done = () => {
+        window.clearTimeout(timeout);
+        resolve();
+      };
+      const img = new window.Image();
+      img.decoding = "sync";
+      img.onload = () => {
+        if (typeof img.decode === "function") {
+          img.decode().then(done).catch(done);
+        } else {
+          done();
+        }
+      };
+      img.onerror = done;
+      img.src = url;
+    });
+
+    preloadedAvatarsRef.current.set(url, promise);
+    return promise;
   }, []);
 
   const enqueueWelcome = useCallback(
@@ -79,7 +137,8 @@ export default function LcdDisplayPage() {
       if (seenWelcomeKeysRef.current.has(key)) return;
       seenWelcomeKeysRef.current.add(key);
 
-      preloadAvatar(item.avatarSignedUrl || item.avatarUrl);
+      // Start preloading proxy avatar immediately upon receiving check-in event
+      void preloadAvatar(item.avatarUrl);
 
       setWelcomeQueue((prev) => {
         const next = [...prev, item];
@@ -126,6 +185,12 @@ export default function LcdDisplayPage() {
           );
         }
 
+        if (Array.isArray(data.recentCheckins)) {
+          for (const rc of data.recentCheckins) {
+            if (rc?.avatarUrl) void preloadAvatar(rc.avatarUrl);
+          }
+        }
+
         if (data.activeWelcome) {
           enqueueWelcome(data.activeWelcome);
         }
@@ -135,7 +200,7 @@ export default function LcdDisplayPage() {
         setLoading(false);
       }
     },
-    [eventId, enqueueWelcome]
+    [eventId, enqueueWelcome, preloadAvatar]
   );
 
   // 3. Setup SSE Stream & Fallback Polling (<= 2s latency)
@@ -187,7 +252,7 @@ export default function LcdDisplayPage() {
 
     const pollInterval = setInterval(() => {
       fetchState(token);
-    }, 1500);
+    }, 1200);
 
     return () => {
       if (eventSource) eventSource.close();
@@ -215,20 +280,25 @@ export default function LcdDisplayPage() {
     };
   }, [realtimeConfig, tokenError, enqueueWelcome]);
 
-  // 4. Welcome Queue Processor
+  // 4. Welcome Queue Processor — awaits preloaded avatar before displaying so photo never lags behind text
   useEffect(() => {
+    let cancelled = false;
+
     if (!currentWelcome && welcomeQueue.length > 0) {
       const next = welcomeQueue[0];
-      welcomeShownAtRef.current = Date.now();
-      setAvatarSrcState({ welcomeId: next.id, useFallback: false, failed: false });
-      setCurrentWelcome(next);
-      setWelcomeQueue((prev) => prev.slice(1));
+      void preloadAvatar(next.avatarUrl).then(() => {
+        if (cancelled) return;
+        welcomeShownAtRef.current = Date.now();
+        setAvatarFailedId("");
+        setCurrentWelcome(next);
+        setWelcomeQueue((prev) => prev.slice(1));
 
-      const duration = (eventInfo?.welcomeDurationSeconds || 10) * 1000;
-      if (welcomeTimerRef.current) clearTimeout(welcomeTimerRef.current);
-      welcomeTimerRef.current = setTimeout(() => {
-        setCurrentWelcome(null);
-      }, duration);
+        const duration = (eventInfo?.welcomeDurationSeconds || 10) * 1000;
+        if (welcomeTimerRef.current) clearTimeout(welcomeTimerRef.current);
+        welcomeTimerRef.current = setTimeout(() => {
+          setCurrentWelcome(null);
+        }, duration);
+      });
     } else if (currentWelcome && welcomeQueue.length > 0) {
       const MIN_QUEUED_DISPLAY_MS = 1200;
       const elapsed = Date.now() - welcomeShownAtRef.current;
@@ -242,12 +312,13 @@ export default function LcdDisplayPage() {
     }
 
     return () => {
+      cancelled = true;
       if (preemptTimerRef.current) {
         clearTimeout(preemptTimerRef.current);
         preemptTimerRef.current = null;
       }
     };
-  }, [currentWelcome, welcomeQueue, eventInfo]);
+  }, [currentWelcome, welcomeQueue, eventInfo, preloadAvatar]);
 
   // Helper for initials when photo consent is not granted
   const getInitials = (name: string) => {
@@ -317,6 +388,10 @@ export default function LcdDisplayPage() {
     );
   }
 
+  const proxyAvatarSrc = currentWelcome ? resolveProxyAvatarUrl(currentWelcome.avatarUrl) : null;
+  const showRealAvatar =
+    Boolean(currentWelcome && proxyAvatarSrc) && avatarFailedId !== currentWelcome?.id;
+
   return (
     <div
       style={{
@@ -332,106 +407,143 @@ export default function LcdDisplayPage() {
         alignItems: "center",
       }}
     >
-      {/* Subtle radial navy-cyan backdrop */}
+      <style>{`
+        .lcd-avatar-centerpiece {
+          --lcd-avatar-size: clamp(45vh, 50vh, 60vh);
+          width: var(--lcd-avatar-size);
+          height: var(--lcd-avatar-size);
+          position: relative;
+          display: flex;
+          justify-content: center;
+          align-items: center;
+          flex-shrink: 0;
+        }
+        @media (orientation: portrait) {
+          .lcd-avatar-centerpiece {
+            --lcd-avatar-size: 50vw;
+          }
+        }
+      `}</style>
+
+      {/* Deep navy radial ambient lighting */}
       <div
         style={{
           position: "absolute",
           inset: 0,
           background:
-            "radial-gradient(circle at 50% 35%, rgba(10, 41, 105, 0.75) 0%, rgba(6, 19, 45, 1) 75%)",
+            "radial-gradient(circle at 50% 42%, rgba(10, 41, 105, 0.82) 0%, rgba(6, 19, 45, 0.98) 68%, #030917 100%)",
           pointerEvents: "none",
         }}
       />
+
+      {/* Small discreet corner logo */}
+      <div
+        style={{
+          position: "fixed",
+          top: "18px",
+          left: "22px",
+          zIndex: 20,
+          fontSize: "12px",
+          fontWeight: 800,
+          letterSpacing: "2px",
+          color: "rgba(0, 210, 211, 0.8)",
+          padding: "4px 10px",
+          border: "1px solid rgba(0, 210, 211, 0.3)",
+          borderRadius: "6px",
+          backgroundColor: "rgba(6, 19, 45, 0.65)",
+          pointerEvents: "none",
+        }}
+      >
+        PICITY
+      </div>
 
       <main
         style={{
           position: "relative",
           zIndex: 10,
           width: "100%",
-          maxWidth: "880px",
-          padding: "24px",
+          height: "100%",
+          padding: "2vh 24px",
           display: "flex",
           flexDirection: "column",
+          justifyContent: "center",
           alignItems: "center",
           textAlign: "center",
         }}
       >
         {currentWelcome ? (
-          /* MÀN CHÀO KHÁCH CHECK-IN: Chỉ giữ đúng 7 phần tử theo thiết kế tối giản */
+          /* MÀN CHÀO KHÁCH CHECK-IN: Ảnh đại diện là tâm điểm lớn (50vh ngang / 50vw dọc) */
           <div
             style={{
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
+              justifyContent: "center",
               textAlign: "center",
               width: "100%",
+              maxWidth: "1200px",
             }}
           >
-            {/* 1. Ảnh đại diện lớn ở giữa (196px thuộc khoảng 168–216px, viền trắng 6px + vòng cyan #00D2D3) */}
+            {/* 1. TÂM ĐIỆN ẢNH ĐẠI DIỆN (50vh trên màn ngang [45vh..60vh], 50vw trên màn dọc) */}
             <div
-              style={{
-                width: "196px",
-                height: "196px",
-                borderRadius: "50%",
-                border: "6px solid #FFFFFF",
-                boxShadow: "0 0 0 4px #00D2D3, 0 12px 44px rgba(0, 210, 211, 0.45)",
-                overflow: "hidden",
-                backgroundColor: "#0A2969",
-                display: "flex",
-                justifyContent: "center",
-                alignItems: "center",
-                marginBottom: "24px",
-                flexShrink: 0,
-              }}
+              data-testid="lcd-avatar-centerpiece"
+              className="lcd-avatar-centerpiece"
+              style={{ marginBottom: "2.8vh", zIndex: 2 }}
             >
-              {(() => {
-                const isSameWelcome = avatarSrcState.welcomeId === currentWelcome.id;
-                const useFallback = isSameWelcome && avatarSrcState.useFallback;
-                const failed = isSameWelcome && avatarSrcState.failed;
-                const activeSrc = useFallback
-                  ? currentWelcome.avatarUrl
-                  : currentWelcome.avatarSignedUrl || currentWelcome.avatarUrl;
+              {/* Nền sau ảnh làm mờ/tối nhẹ để tách nổi bật ảnh khỏi nền */}
+              <div
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: "-10%",
+                  borderRadius: "50%",
+                  background:
+                    "radial-gradient(circle, rgba(2, 6, 23, 0.9) 0%, rgba(4, 12, 32, 0.72) 58%, rgba(6, 19, 45, 0) 76%)",
+                  filter: "blur(12px)",
+                  pointerEvents: "none",
+                  zIndex: 0,
+                }}
+              />
 
-                if (activeSrc && !failed) {
-                  return (
-                    <img
-                      key={`${currentWelcome.id}:${useFallback ? "proxy" : "signed"}`}
-                      src={activeSrc}
-                      alt={currentWelcome.fullName}
-                      width={184}
-                      height={184}
-                      onError={() => {
-                        if (
-                          !useFallback &&
-                          currentWelcome.avatarSignedUrl &&
-                          currentWelcome.avatarUrl &&
-                          currentWelcome.avatarSignedUrl !== currentWelcome.avatarUrl
-                        ) {
-                          setAvatarSrcState({
-                            welcomeId: currentWelcome.id,
-                            useFallback: true,
-                            failed: false,
-                          });
-                        } else {
-                          setAvatarSrcState({
-                            welcomeId: currentWelcome.id,
-                            useFallback,
-                            failed: true,
-                          });
-                        }
-                      }}
-                      style={{
-                        width: "100%",
-                        height: "100%",
-                        objectFit: "cover",
-                        backgroundColor: "#0A2969",
-                      }}
-                    />
-                  );
-                }
-
-                return (
+              {/* Khung tròn viền trắng dày 8px + vòng cyan #00D2D3 ngoài cùng + bóng đổ mạnh */}
+              <div
+                data-testid="lcd-avatar-frame"
+                style={{
+                  position: "relative",
+                  zIndex: 1,
+                  width: "100%",
+                  height: "100%",
+                  borderRadius: "50%",
+                  border: "8px solid #FFFFFF",
+                  boxShadow:
+                    "0 0 0 6px #00D2D3, 0 28px 80px rgba(0, 0, 0, 0.88), 0 0 72px rgba(0, 210, 211, 0.58)",
+                  overflow: "hidden",
+                  backgroundColor: "#0A2969",
+                  display: "flex",
+                  justifyContent: "center",
+                  alignItems: "center",
+                }}
+              >
+                {showRealAvatar && proxyAvatarSrc ? (
+                  <img
+                    key={currentWelcome.id}
+                    src={proxyAvatarSrc}
+                    alt={currentWelcome.fullName}
+                    decoding="sync"
+                    fetchPriority="high"
+                    onError={() => setAvatarFailedId(currentWelcome.id)}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      objectPosition: "center",
+                      display: "block",
+                      backgroundColor: "#0A2969",
+                    }}
+                  />
+                ) : (
                   <div
+                    data-testid="lcd-avatar-initials"
                     style={{
                       width: "100%",
                       height: "100%",
@@ -439,153 +551,174 @@ export default function LcdDisplayPage() {
                       display: "flex",
                       justifyContent: "center",
                       alignItems: "center",
-                      fontSize: "64px",
+                      fontSize: "calc(var(--lcd-avatar-size) * 0.34)",
                       fontWeight: 900,
                       color: "#00D2D3",
                       letterSpacing: "2px",
+                      lineHeight: 1,
                     }}
                   >
                     {getInitials(currentWelcome.fullName)}
                   </div>
-                );
-              })()}
+                )}
+              </div>
+
+              {/* Huy hiệu ✓ xác nhận check-in ở góc dưới phải của ảnh */}
+              <div
+                data-testid="lcd-checkin-badge"
+                aria-label="Đã xác nhận check-in"
+                style={{
+                  position: "absolute",
+                  bottom: "3%",
+                  right: "3%",
+                  zIndex: 3,
+                  width: "calc(var(--lcd-avatar-size) * 0.17)",
+                  height: "calc(var(--lcd-avatar-size) * 0.17)",
+                  minWidth: "38px",
+                  minHeight: "38px",
+                  maxWidth: "96px",
+                  maxHeight: "96px",
+                  borderRadius: "50%",
+                  backgroundColor: "#00D2D3",
+                  color: "#06132D",
+                  border: "4px solid #FFFFFF",
+                  boxShadow: "0 10px 28px rgba(0, 0, 0, 0.65)",
+                  display: "flex",
+                  justifyContent: "center",
+                  alignItems: "center",
+                  fontSize: "calc(var(--lcd-avatar-size) * 0.095)",
+                  fontWeight: 900,
+                  lineHeight: 1,
+                }}
+              >
+                ✓
+              </div>
             </div>
 
-            {/* 2. Tiêu đề "Trân trọng chào mừng" */}
+            {/* 2. "Trân trọng chào mừng" (nhỏ hơn tên) */}
             <div
               style={{
-                fontSize: "clamp(16px, 2.2vw, 22px)",
+                position: "relative",
+                zIndex: 5,
+                fontSize: "clamp(14px, 1.9vh, 21px)",
                 color: "#00D2D3",
                 fontWeight: 800,
                 textTransform: "uppercase",
-                letterSpacing: "3px",
-                marginBottom: "8px",
+                letterSpacing: "3.5px",
+                marginBottom: "0.6vh",
+                textShadow: "0 2px 12px rgba(0, 0, 0, 0.8)",
               }}
             >
               Trân trọng chào mừng
             </div>
 
-            {/* 3. Tên lớn */}
+            {/* 3. Tên khách chữ rất lớn */}
             <h2
               style={{
-                fontSize: "clamp(32px, 5.2vw, 56px)",
+                fontSize: "clamp(28px, 5.5vh, 62px)",
                 fontWeight: 900,
-                margin: "0 0 10px 0",
+                margin: "0 0 1.2vh 0",
                 color: "#FFFFFF",
-                lineHeight: 1.15,
-                textShadow: "0 4px 20px rgba(0,0,0,0.45)",
+                lineHeight: 1.12,
+                textShadow: "0 6px 24px rgba(0,0,0,0.65)",
               }}
             >
               {currentWelcome.fullName}
             </h2>
 
-            {/* 4. Sàn */}
+            {/* 4. Sàn + Loại khách (nhãn + màu) */}
             <div
               style={{
-                fontSize: "clamp(18px, 2.5vw, 26px)",
-                fontWeight: 600,
-                color: "#E2E8F0",
-                marginBottom: "18px",
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "center",
+                alignItems: "center",
+                gap: "12px",
+                marginBottom: "1.2vh",
               }}
             >
-              {currentWelcome.agencyName}
-            </div>
+              <span
+                style={{
+                  fontSize: "clamp(16px, 2.3vh, 25px)",
+                  fontWeight: 700,
+                  color: "#F1F5F9",
+                }}
+              >
+                {currentWelcome.agencyName}
+              </span>
 
-            {/* 5. Loại khách (nhãn + màu) */}
-            <div style={{ marginBottom: "22px" }}>
               <span
                 style={{
                   display: "inline-block",
-                  padding: "8px 26px",
+                  padding: "6px 20px",
                   borderRadius: "999px",
-                  fontSize: "clamp(15px, 1.8vw, 19px)",
+                  fontSize: "clamp(13px, 1.8vh, 18px)",
                   fontWeight: 800,
                   backgroundColor: currentWelcome.attendeeTypeColorHex || "#00D2D3",
                   color: "#FFFFFF",
                   letterSpacing: "1px",
                   textTransform: "uppercase",
-                  boxShadow: "0 6px 18px rgba(0,0,0,0.35)",
+                  boxShadow: "0 4px 14px rgba(0,0,0,0.4)",
                 }}
               >
                 {currentWelcome.attendeeTypeName}
               </span>
             </div>
 
-            {/* 6 & 7. Giờ check-in + Mã vé */}
+            {/* 5. Giờ check-in + Mã vé (nhỏ) */}
             <div
               style={{
                 display: "inline-flex",
-                flexWrap: "wrap",
-                justifyContent: "center",
                 alignItems: "center",
-                gap: "16px",
-                padding: "8px 20px",
-                borderRadius: "999px",
-                backgroundColor: "rgba(255, 255, 255, 0.08)",
-                border: "1px solid rgba(255, 255, 255, 0.14)",
-                fontSize: "15px",
+                gap: "12px",
+                fontSize: "clamp(12px, 1.45vh, 15px)",
                 fontWeight: 600,
-                color: "#CBD5E1",
+                color: "#94A3B8",
                 fontVariantNumeric: "tabular-nums",
               }}
             >
               <span>Giờ check-in: {formatVietnamTime(currentWelcome.checkedInAt)}</span>
-              <span style={{ opacity: 0.4 }}>•</span>
+              <span style={{ opacity: 0.45 }}>•</span>
               <span>Mã vé: {formatShortTicketCode(currentWelcome)}</span>
             </div>
           </div>
         ) : (
-          /* MÀN CHỜ TỐI GIẢN (khi chưa có khách quét) */
+          /* MÀN HÌNH CHỜ (chưa có khách): Chỉ hiện tên sự kiện + đồng hồ, KHÔNG hiện khung ảnh trống */
           <div
+            data-testid="lcd-idle-screen"
             style={{
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
+              justifyContent: "center",
               textAlign: "center",
+              maxWidth: "960px",
+              padding: "0 20px",
             }}
           >
             <div
+              data-testid="lcd-idle-clock"
               style={{
-                width: "184px",
-                height: "184px",
-                borderRadius: "50%",
-                border: "6px solid #FFFFFF",
-                boxShadow: "0 0 0 4px #00D2D3, 0 12px 40px rgba(0, 210, 211, 0.3)",
-                backgroundColor: "#0A2969",
-                display: "flex",
-                justifyContent: "center",
-                alignItems: "center",
-                fontSize: "52px",
+                fontSize: "clamp(44px, 9vh, 96px)",
                 fontWeight: 900,
                 color: "#00D2D3",
-                letterSpacing: "2px",
-                marginBottom: "28px",
+                letterSpacing: "4px",
+                fontVariantNumeric: "tabular-nums",
+                lineHeight: 1.05,
+                marginBottom: "2.4vh",
+                textShadow: "0 8px 32px rgba(0, 210, 211, 0.3)",
               }}
             >
-              P
-            </div>
-
-            <div
-              style={{
-                fontSize: "clamp(16px, 2.2vw, 22px)",
-                color: "#00D2D3",
-                fontWeight: 800,
-                textTransform: "uppercase",
-                letterSpacing: "3px",
-                marginBottom: "10px",
-              }}
-            >
-              Trân trọng chào mừng
+              {clockText}
             </div>
 
             <h1
               style={{
-                fontSize: "clamp(26px, 4.2vw, 44px)",
+                fontSize: "clamp(24px, 4.2vh, 46px)",
                 fontWeight: 900,
                 margin: 0,
                 color: "#FFFFFF",
-                lineHeight: 1.2,
-                maxWidth: "760px",
+                lineHeight: 1.22,
               }}
             >
               {eventInfo?.name}
