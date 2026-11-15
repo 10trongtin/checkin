@@ -25,7 +25,6 @@ function resolveEmbedTargetOrigin(allowedOrigins: string[]): string | null {
 
   if (!parentOrigin) return null;
 
-  // §26.6: Send ONLY to parentOrigin if listed in allowedOrigins (or same-origin Admin preview), never '*'
   const normalizedAllowed = allowedOrigins.map((o) => o.trim().toLowerCase());
   if (normalizedAllowed.includes(parentOrigin)) {
     return parentOrigin;
@@ -51,6 +50,13 @@ function emitEmbedMessage(
 export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFormProps) {
   const { event, branding, agencies, attendeeTypes, timeSlots, consentPurposes } = eventData;
 
+  // Self-selectable attendee types only (Sale / Khách / Đối tác; hide VIP / Nhân sự)
+  const selectableAttendeeTypes = attendeeTypes.filter(
+    (t) => !["VIP", "NHAN_SU"].includes((t.code || "").toUpperCase())
+  );
+  const displayAttendeeTypes =
+    selectableAttendeeTypes.length > 0 ? selectableAttendeeTypes : attendeeTypes;
+
   const customFieldsConfig: Array<{
     key: string;
     label: string;
@@ -62,22 +68,33 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     ? eventData.formConfig.customFields.filter((f: any) => f && f.key && f.enabled !== false)
     : [];
 
-  // Form states
+  // Core 5 form fields
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [agencyId, setAgencyId] = useState(agencies[0]?.id || "");
-  const [attendeeTypeId, setAttendeeTypeId] = useState(
-    attendeeTypes.find((t) => t.code === "KHACH")?.id || attendeeTypes[0]?.id || ""
+  const [timeSlotId, setTimeSlotId] = useState(
+    timeSlots.find((s) => s.capacityLeft === null || s.capacityLeft > 0)?.id ||
+      timeSlots[0]?.id ||
+      ""
   );
-  const [timeSlotId, setTimeSlotId] = useState(timeSlots[0]?.id || "");
+
+  // Advanced / optional fields collapsed inside "Thêm thông tin" (default closed)
+  const [showMoreInfo, setShowMoreInfo] = useState(false);
+  const [attendeeTypeId, setAttendeeTypeId] = useState(
+    displayAttendeeTypes.find((t) => t.code === "KHACH")?.id ||
+      displayAttendeeTypes[0]?.id ||
+      ""
+  );
   const [plannedGuestCount, setPlannedGuestCount] = useState(0);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+
+  // Consents (NONE pre-checked) & anti-spam
   const [consents, setConsents] = useState<Record<string, boolean>>({});
   const [honeypot, setHoneypot] = useState("");
-  const [formStartedAt, setFormStartedAt] = useState<number>(Date.now());
+  const [formStartedAt] = useState<number>(Date.now());
 
   // Submit states
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -100,16 +117,26 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   // Email sending states
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [emailSentStatus, setEmailSentStatus] = useState<string | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // PostMessage height & ready reporting in embed mode (§26.6)
+  useEffect(() => {
+    if (isEmbed || typeof window === "undefined") return;
+    const onScroll = () => {
+      setIsScrolled(window.scrollY > 120);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [isEmbed]);
+
+  // PostMessage height & ready reporting in embed mode
   useEffect(() => {
     if (!isEmbed || typeof window === "undefined" || window.parent === window) return;
 
     const allowedOrigins = eventData.embedConfig.allowedOrigins || [];
 
-    // Report ready
     emitEmbedMessage(true, allowedOrigins, {
       type: "picity:embed:ready",
       eventSlug: event.slug,
@@ -121,7 +148,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
         emitEmbedMessage(true, allowedOrigins, {
           type: "picity:embed:height",
           eventSlug: event.slug,
-          height: height + 24, // safety margin
+          height: height + 24,
         });
       }
     };
@@ -130,13 +157,14 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     const interval = setInterval(reportHeight, 500);
 
     return () => clearInterval(interval);
-  }, [isEmbed, event.slug, resultState, errors, eventData.embedConfig.allowedOrigins]);
+  }, [isEmbed, event.slug, resultState, errors, showMoreInfo, eventData.embedConfig.allowedOrigins]);
 
   // Handle avatar selection
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 5 * 1024 * 1024) {
+        setShowMoreInfo(true);
         setErrors((prev) => ({
           ...prev,
           avatar: "Dung lượng ảnh vượt quá 5MB. Vui lòng chọn ảnh nhỏ hơn.",
@@ -153,7 +181,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     }
   };
 
-  // Handle consent checkbox toggle (§25.9)
+  // Handle consent checkbox toggle
   const handleConsentToggle = (purposeKey: string) => {
     setConsents((prev) => ({
       ...prev,
@@ -173,10 +201,9 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     setGlobalError(null);
     setErrors({});
 
-    // Client-side pre-validation
     const clientErrors: Record<string, string> = {};
     if (!fullName.trim() || fullName.trim().length < 2) {
-      clientErrors.fullName = "Họ và tên phải có ít nhất 2 ký tự";
+      clientErrors.fullName = "Vui lòng nhập họ và tên (tối thiểu 2 ký tự)";
     }
 
     const cleanPhone = phone.replace(/[\s\-\.\(\)]/g, "");
@@ -187,11 +214,11 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       : cleanPhone;
 
     if (!/^0[0-9]{9}$/.test(normalizedPhoneCandidate)) {
-      clientErrors.phone = "Số điện thoại chưa đúng định dạng (ví dụ: 0901234567)";
+      clientErrors.phone = "Số điện thoại chưa đúng định dạng 10 số (ví dụ: 0901234567)";
     }
 
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      clientErrors.email = "Email chưa đúng định dạng";
+      clientErrors.email = "Vui lòng nhập địa chỉ email hợp lệ để nhận thiệp mời";
     }
 
     if (!agencyId) {
@@ -202,31 +229,34 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       clientErrors.attendeeTypeId = "Vui lòng chọn loại người tham dự";
     }
 
-    if (eventData.slotsEnabled && !timeSlotId) {
+    if (eventData.slotsEnabled && timeSlots.length > 0 && !timeSlotId) {
       clientErrors.timeSlotId = "Vui lòng chọn khung giờ tham dự";
     }
 
-    // Check required custom fields (#18)
     for (const cf of customFieldsConfig) {
       if (cf.required && !(customFieldValues[cf.key] || "").trim()) {
         clientErrors[`customFields.${cf.key}`] = `Vui lòng nhập ${cf.label || cf.key}`;
       }
     }
 
-    // Check mandatory consent (§25.9)
     if (!consents["EVENT_PROCESSING"]) {
-      clientErrors.consents = "Vui lòng đồng ý mục đích xử lý dữ liệu để tham dự sự kiện";
+      clientErrors.consents = "Vui lòng tích đồng ý xử lý dữ liệu để tham dự sự kiện";
     }
 
     if (Object.keys(clientErrors).length > 0) {
       setErrors(clientErrors);
+      const hasAdvancedError = Object.keys(clientErrors).some(
+        (k) => k === "attendeeTypeId" || k === "avatar" || k.startsWith("customFields.")
+      );
+      if (hasAdvancedError) {
+        setShowMoreInfo(true);
+      }
       return;
     }
 
     setIsSubmitting(true);
 
     try {
-      // Build FormData for multipart upload
       const formData = new FormData();
       formData.append("fullName", fullName.trim());
       formData.append("phone", phone.trim());
@@ -265,22 +295,20 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       const data = await response.json();
 
       if (response.status === 201) {
-        // Successful registration with instant ticket
         setResultState({
           type: "REGISTERED",
           ticketCode: data.ticketCode,
           ticketUrl: data.ticketUrl || `/t/${data.ticketCode}`,
-          invitationImageUrl: data.invitationImageUrl || `/api/public/tickets/${data.ticketCode}/image`,
+          invitationImageUrl:
+            data.invitationImageUrl || `/api/public/tickets/${data.ticketCode}/image`,
         });
 
-        // Send postMessage outcome (§26.6): strictly zero PII
         emitEmbedMessage(isEmbed, eventData.embedConfig.allowedOrigins || [], {
           type: "picity:registration:submitted",
           eventSlug: event.slug,
           outcome: "REGISTERED",
         });
       } else if (response.status === 202) {
-        // Successful registration awaiting approval
         setResultState({
           type: "PENDING_APPROVAL",
           message:
@@ -293,29 +321,34 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
           outcome: "PENDING_APPROVAL",
         });
       } else if (response.status === 409 && data.error?.code === "DUPLICATE_PHONE") {
-        // Duplicate phone (§6.5) - DO NOT emit picity:registration:submitted
         setResultState({
           type: "DUPLICATE",
           maskedFullName: data.existing?.maskedFullName || "Khách mời",
           ticketCode: data.existing?.ticketCode || null,
-          existingTicketUrl: data.existing?.existingTicketUrl || data.existingTicketUrl || null,
+          existingTicketUrl:
+            data.existing?.existingTicketUrl || data.existingTicketUrl || null,
         });
       } else {
-        // Validation or business rules error
         if (data.error?.fields) {
           setErrors(data.error.fields);
+          const hasAdv = Object.keys(data.error.fields).some(
+            (k) => k === "attendeeTypeId" || k === "avatar" || k.startsWith("customFields.")
+          );
+          if (hasAdv) setShowMoreInfo(true);
         } else {
-          setGlobalError(data.error?.message || "Đã xảy ra lỗi khi đăng ký, vui lòng thử lại.");
+          setGlobalError(
+            data.error?.message || "Chưa thể hoàn tất đăng ký, vui lòng kiểm tra lại thông tin."
+          );
         }
       }
-    } catch (err: any) {
-      setGlobalError(err.message || "Lỗi kết nối mạng, vui lòng kiểm tra đường truyền.");
+    } catch {
+      setGlobalError("Không thể kết nối mạng, vui lòng kiểm tra đường truyền và thử lại.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Send Email Resend Handler (§8.3)
+  // Send Email Handler
   const handleSendEmail = async (ticketCode: string) => {
     setIsSendingEmail(true);
     setEmailSentStatus(null);
@@ -329,7 +362,9 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       if (res.ok) {
         setEmailSentStatus("Đã gửi thiệp mời vào email của bạn!");
       } else {
-        setEmailSentStatus(data.error?.message || "Gửi email thất bại, vui lòng thử lại sau.");
+        setEmailSentStatus(
+          data.error?.message || "Chưa gửi được email, vui lòng thử lại sau ít phút."
+        );
       }
     } catch {
       setEmailSentStatus("Không thể kết nối máy chủ để gửi email.");
@@ -341,164 +376,180 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   const primaryColor = branding.primaryColor || "#0A2969";
   const secondaryColor = branding.secondaryColor || "#00D2D3";
 
-  // Check event status
-  const isClosed = event.status !== "OPEN" || new Date() > new Date(event.registrationDeadline);
+  const isFullCapacity = event.capacityLeft !== null && event.capacityLeft <= 0;
+  const isDeadlinePassed = new Date() > new Date(event.registrationDeadline);
+  const isClosed = event.status !== "OPEN" || isDeadlinePassed || isFullCapacity;
 
   return (
     <div
       ref={containerRef}
       className={`w-full max-w-xl mx-auto ${
-        isEmbed ? "p-4 bg-transparent" : "p-6 md:p-8 bg-white rounded-2xl shadow-xl border border-slate-100"
+        isEmbed
+          ? "p-4 bg-transparent"
+          : "p-5 sm:p-7 bg-white rounded-2xl shadow-lg border border-slate-100"
       }`}
       style={{
         fontFamily: "'Be Vietnam Pro', system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Closed State (§6.2) */}
+      {/* Closed or Full Capacity State */}
       {isClosed && !resultState && (
-        <div className="text-center py-10 px-4 bg-amber-50 border border-amber-200 rounded-xl text-amber-900">
-          <div className="w-12 h-12 mx-auto mb-3 rounded-full bg-amber-100 flex items-center justify-center text-amber-600 font-bold text-xl">
+        <div className="text-center py-10 px-5 bg-amber-50 border border-amber-200 rounded-2xl text-amber-950">
+          <div className="w-12 h-12 mx-auto mb-3 rounded-full bg-amber-100 flex items-center justify-center text-amber-700 font-bold text-xl">
             !
           </div>
-          <h3 className="text-xl font-bold mb-2">Đăng ký đã đóng</h3>
-          <p className="text-sm text-amber-700">
-            Sự kiện đã hết hạn đăng ký trực tuyến hoặc đã đủ số lượng người tham dự.
+          <h3 className="text-xl font-bold mb-2">
+            {isFullCapacity ? "Sự kiện đã hết chỗ" : "Đăng ký đã đóng"}
+          </h3>
+          <p className="text-sm text-amber-800 leading-relaxed">
+            {isFullCapacity
+              ? "Sự kiện đã nhận đủ số lượng khách tham dự. Cảm ơn bạn đã quan tâm."
+              : "Sự kiện hiện đã kết thúc thời gian nhận đăng ký trực tuyến."}
           </p>
         </div>
       )}
 
-      {/* Result State: REGISTERED (§8.1) */}
+      {/* Post-Registration Screen: 1 single screen = Invitation card + 2 buttons */}
       {resultState?.type === "REGISTERED" && (
-        <div className="text-center py-6">
+        <div className="text-center py-4">
           <div
-            className="w-16 h-16 mx-auto mb-4 rounded-full flex items-center justify-center text-white text-2xl font-bold"
+            className="w-12 h-12 mx-auto mb-3 rounded-full flex items-center justify-center text-white text-xl font-bold"
             style={{ backgroundColor: secondaryColor }}
           >
             ✓
           </div>
           <h2 className="text-2xl font-bold text-slate-900 mb-1">Đăng ký thành công!</h2>
-          <p className="text-slate-600 text-sm mb-6">
+          <p className="text-slate-600 text-sm mb-5">
             Mã vé tham dự của bạn:{" "}
-            <span className="font-mono font-bold text-base text-slate-900">
+            <span className="font-mono font-bold text-base text-slate-900 tabular-nums">
               {resultState.ticketCode}
             </span>
           </p>
 
-          {/* Ticket preview card */}
-          <div className="mb-6 rounded-xl overflow-hidden border border-slate-200 shadow-md bg-slate-900">
+          {/* Invitation card image */}
+          <div className="mb-6 rounded-2xl overflow-hidden border border-slate-200 shadow-md bg-slate-900">
             <img
               src={resultState.invitationImageUrl}
               alt="Thiệp mời tham dự"
               width={1080}
               height={1350}
-              className="w-full h-auto object-cover max-h-96 mx-auto"
+              className="w-full h-auto object-contain max-h-[440px] mx-auto"
             />
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+          {/* 2 action buttons: "Tải thiệp về" & "Gửi qua Email" */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <a
               href={resultState.ticketUrl}
               target={isEmbed ? "_blank" : "_self"}
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center px-6 py-3 rounded-xl text-white font-medium shadow-md transition-opacity hover:opacity-95"
+              className="inline-flex items-center justify-center h-12 px-6 rounded-xl text-white font-bold text-sm shadow-md transition-opacity hover:opacity-95"
               style={{ backgroundColor: primaryColor }}
             >
-              Xem & Tải thiệp về
+              Tải thiệp về
             </a>
             <button
               type="button"
               disabled={isSendingEmail}
               onClick={() => handleSendEmail(resultState.ticketCode)}
-              className="inline-flex items-center justify-center px-6 py-3 rounded-xl border border-slate-300 text-slate-700 font-medium hover:bg-slate-50 transition-colors disabled:opacity-50"
+              className="inline-flex items-center justify-center h-12 px-6 rounded-xl border border-slate-300 bg-white text-slate-800 font-semibold text-sm hover:bg-slate-50 transition-colors disabled:opacity-50"
             >
               {isSendingEmail ? "Đang gửi…" : "Gửi qua Email"}
             </button>
           </div>
 
           {emailSentStatus && (
-            <p aria-live="polite" className="mt-3 text-sm font-medium text-emerald-600">{emailSentStatus}</p>
+            <p aria-live="polite" className="mt-3 text-sm font-medium text-emerald-700">
+              {emailSentStatus}
+            </p>
           )}
         </div>
       )}
 
-      {/* Result State: PENDING_APPROVAL (§25.4) */}
+      {/* Result State: PENDING_APPROVAL */}
       {resultState?.type === "PENDING_APPROVAL" && (
         <div className="text-center py-8 px-4 bg-sky-50 border border-sky-100 rounded-2xl">
           <div
-            className="w-16 h-16 mx-auto mb-4 rounded-full flex items-center justify-center text-white text-2xl font-bold"
+            className="w-14 h-14 mx-auto mb-3 rounded-full flex items-center justify-center text-white text-xl font-bold"
             style={{ backgroundColor: primaryColor }}
           >
             ⏳
           </div>
-          <h2 className="text-2xl font-bold text-slate-900 mb-2">Đăng ký đang chờ duyệt</h2>
+          <h2 className="text-xl font-bold text-slate-900 mb-2">Đăng ký đang chờ duyệt</h2>
           <p className="text-slate-700 text-sm max-w-md mx-auto leading-relaxed">
             {resultState.message}
           </p>
-          <div className="mt-6 p-4 bg-white rounded-xl border border-sky-200 text-xs text-slate-500">
-            Ban tổ chức sẽ liên hệ và gửi thiệp mời điện tử có mã QR tới email{" "}
-            <span className="font-semibold text-slate-700">{email}</span> sau khi hồ sơ được xác nhận.
+          <div className="mt-5 p-3.5 bg-white rounded-xl border border-sky-200 text-xs text-slate-600">
+            Thiệp mời có mã QR sẽ được gửi tới{" "}
+            <span className="font-semibold text-slate-900">{email}</span> ngay sau khi Ban tổ chức xác nhận.
           </div>
         </div>
       )}
 
-      {/* Result State: DUPLICATE (§6.5) */}
+      {/* Result State: DUPLICATE */}
       {resultState?.type === "DUPLICATE" && (
-        <div className="text-center py-8 px-4 bg-amber-50 border border-amber-200 rounded-2xl">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-amber-100 flex items-center justify-center text-amber-700 text-2xl font-bold">
-            ℹ️
+        <div className="text-center py-7 px-4 bg-amber-50 border border-amber-200 rounded-2xl">
+          <div className="w-12 h-12 mx-auto mb-3 rounded-full bg-amber-100 flex items-center justify-center text-amber-800 text-xl font-bold">
+            !
           </div>
-          <h2 className="text-xl font-bold text-amber-950 mb-1">
+          <h2 className="text-lg font-bold text-amber-950 mb-1">
             Số điện thoại này đã đăng ký cho sự kiện
           </h2>
-          <p className="text-sm text-amber-800 mb-4">
+          <p className="text-sm text-amber-900 mb-4">
             Khách mời đã đăng ký:{" "}
-            <span className="font-semibold text-amber-950">{resultState.maskedFullName}</span>
+            <span className="font-bold text-amber-950">{resultState.maskedFullName}</span>
           </p>
 
           {resultState.existingTicketUrl ? (
-            <div className="flex flex-col sm:flex-row gap-3 justify-center mt-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5">
               <a
                 href={resultState.existingTicketUrl}
                 target={isEmbed ? "_blank" : "_self"}
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center px-6 py-3 rounded-xl text-white font-medium shadow-md hover:opacity-95"
+                className="inline-flex items-center justify-center h-12 px-5 rounded-xl text-white font-bold text-sm shadow-md hover:opacity-95"
                 style={{ backgroundColor: primaryColor }}
               >
-                Xem thiệp của tôi
+                Tải thiệp về
               </a>
               {resultState.ticketCode && (
                 <button
                   type="button"
                   disabled={isSendingEmail}
                   onClick={() => handleSendEmail(resultState.ticketCode!)}
-                  className="inline-flex items-center justify-center px-6 py-3 rounded-xl border border-amber-300 text-amber-900 font-medium hover:bg-amber-100 transition-colors disabled:opacity-50"
+                  className="inline-flex items-center justify-center h-12 px-5 rounded-xl border border-amber-300 bg-white text-amber-950 font-semibold text-sm hover:bg-amber-100 transition-colors disabled:opacity-50"
                 >
-                  {isSendingEmail ? "Đang gửi…" : "Gửi lại thiệp qua Email"}
+                  {isSendingEmail ? "Đang gửi…" : "Gửi qua Email"}
                 </button>
               )}
             </div>
           ) : (
-            <p className="text-xs text-amber-700 mt-2">
-              Đăng ký trước đó của số điện thoại này hiện đang trong hàng chờ ban tổ chức duyệt.
+            <p className="text-xs text-amber-800 mt-2">
+              Đăng ký của số điện thoại này hiện đang chờ Ban tổ chức phê duyệt.
             </p>
           )}
 
           {emailSentStatus && (
-            <p className="mt-3 text-sm font-medium text-emerald-600">{emailSentStatus}</p>
+            <p aria-live="polite" className="mt-3 text-sm font-medium text-emerald-700">
+              {emailSentStatus}
+            </p>
           )}
         </div>
       )}
 
       {/* Main Registration Form */}
       {!isClosed && !resultState && (
-        <form onSubmit={handleSubmit} noValidate className="space-x-0 space-y-5">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           {globalError && (
-            <div role="alert" aria-live="polite" className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-medium">
+            <div
+              role="alert"
+              aria-live="polite"
+              className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-medium"
+            >
               {globalError}
             </div>
           )}
 
-          {/* Honeypot field (§6.4) */}
+          {/* Honeypot field */}
           <div style={{ display: "none" }} aria-hidden="true">
             <input
               type="text"
@@ -510,9 +561,9 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             />
           </div>
 
-          {/* Full Name */}
+          {/* 1. Họ tên * */}
           <div>
-            <label htmlFor="reg-fullName" className="block text-sm font-semibold text-slate-800 mb-1.5">
+            <label htmlFor="reg-fullName" className="block text-sm font-semibold text-slate-800 mb-1">
               Họ và tên <span className="text-rose-500">*</span>
             </label>
             <input
@@ -536,9 +587,9 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             )}
           </div>
 
-          {/* Phone */}
+          {/* 2. Số điện thoại * */}
           <div>
-            <label htmlFor="reg-phone" className="block text-sm font-semibold text-slate-800 mb-1.5">
+            <label htmlFor="reg-phone" className="block text-sm font-semibold text-slate-800 mb-1">
               Số điện thoại <span className="text-rose-500">*</span>
             </label>
             <input
@@ -561,9 +612,9 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             {errors.phone && <p className="mt-1 text-xs text-rose-600">{errors.phone}</p>}
           </div>
 
-          {/* Email */}
+          {/* 3. Email * */}
           <div>
-            <label htmlFor="reg-email" className="block text-sm font-semibold text-slate-800 mb-1.5">
+            <label htmlFor="reg-email" className="block text-sm font-semibold text-slate-800 mb-1">
               Email nhận thiệp mời <span className="text-rose-500">*</span>
             </label>
             <input
@@ -586,9 +637,9 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             {errors.email && <p className="mt-1 text-xs text-rose-600">{errors.email}</p>}
           </div>
 
-          {/* Agency */}
+          {/* 4. Sàn (chọn từ danh sách) * */}
           <div>
-            <label htmlFor="reg-agencyId" className="block text-sm font-semibold text-slate-800 mb-1.5">
+            <label htmlFor="reg-agencyId" className="block text-sm font-semibold text-slate-800 mb-1">
               Sàn / Đại lý phân phối <span className="text-rose-500">*</span>
             </label>
             <select
@@ -613,247 +664,256 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             )}
           </div>
 
-          {/* Attendee Type (§25.2) */}
-          <div>
-            <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-              Loại người tham dự <span className="text-rose-500">*</span>
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {attendeeTypes.map((type) => {
-                const isSelected = attendeeTypeId === type.id;
-                return (
-                  <button
-                    type="button"
-                    key={type.id}
-                    onClick={() => setAttendeeTypeId(type.id)}
-                    className={`flex items-center px-4 py-3 rounded-xl border text-sm font-medium transition-all ${
-                      isSelected
-                        ? "border-slate-900 bg-slate-50 text-slate-900 shadow-sm"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                    }`}
-                  >
-                    <span
-                      className="w-3 h-3 rounded-full mr-2.5 flex-shrink-0"
-                      style={{ backgroundColor: type.colorHex }}
-                    />
-                    {type.name}
-                  </button>
-                );
-              })}
-            </div>
-            {errors.attendeeTypeId && (
-              <p className="mt-1 text-xs text-rose-600">{errors.attendeeTypeId}</p>
-            )}
-          </div>
-
-          {/* Time Slot (§25.3) */}
+          {/* 5. Khung giờ (chỉ hiện khi sự kiện bật khung giờ) * */}
           {eventData.slotsEnabled && timeSlots.length > 0 && (
             <div>
-              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                Khung giờ tham quan <span className="text-rose-500">*</span>
+              <label htmlFor="reg-timeSlotId" className="block text-sm font-semibold text-slate-800 mb-1">
+                Khung giờ tham dự <span className="text-rose-500">*</span>
               </label>
-              <div className="space-y-2">
+              <select
+                id="reg-timeSlotId"
+                name="timeSlotId"
+                value={timeSlotId}
+                onChange={(e) => setTimeSlotId(e.target.value)}
+                className={`w-full h-12 px-4 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
+                  errors.timeSlotId
+                    ? "border-rose-400 focus:ring-rose-200"
+                    : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
+                }`}
+              >
                 {timeSlots.map((slot) => {
-                  const isSelected = timeSlotId === slot.id;
                   const isFull = slot.capacityLeft !== null && slot.capacityLeft <= 0;
+                  const statusLabel = isFull
+                    ? "Đã hết chỗ"
+                    : slot.capacityLeft !== null
+                    ? `Còn ${slot.capacityLeft} chỗ`
+                    : "Còn chỗ";
                   return (
-                    <button
-                      type="button"
-                      key={slot.id}
-                      disabled={isFull}
-                      onClick={() => !isFull && setTimeSlotId(slot.id)}
-                      className={`w-full flex items-center justify-between px-4 py-3 rounded-xl border text-sm transition-all ${
-                        isFull
-                          ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
-                          : isSelected
-                          ? "border-slate-900 bg-slate-50 text-slate-900 font-semibold shadow-sm"
-                          : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
-                      }`}
-                    >
-                      <span>{slot.label}</span>
-                      <span className="text-xs font-normal">
-                        {isFull
-                          ? "Đã đủ chỗ"
-                          : slot.capacityLeft !== null
-                          ? `Còn ${slot.capacityLeft} chỗ`
-                          : "Còn chỗ"}
-                      </span>
-                    </button>
+                    <option key={slot.id} value={slot.id} disabled={isFull}>
+                      {slot.label} ({statusLabel})
+                    </option>
                   );
                 })}
-              </div>
+              </select>
               {errors.timeSlotId && (
                 <p className="mt-1 text-xs text-rose-600">{errors.timeSlotId}</p>
               )}
             </div>
           )}
 
-          {/* Avatar Upload (§6.3) */}
-          <div>
-            <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-              Ảnh đại diện (không bắt buộc)
-            </label>
-            <div className="flex items-center space-x-4">
-              <div className="w-14 h-14 rounded-full bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center flex-shrink-0">
-                {avatarPreview ? (
-                  <img
-                    src={avatarPreview}
-                    alt="Xem trước ảnh"
-                    width={56}
-                    height={56}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span className="text-slate-400 text-xl font-bold">👤</span>
-                )}
-              </div>
-              <label className="cursor-pointer inline-flex items-center px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 transition-colors">
-                Chọn ảnh tải lên
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={handleAvatarChange}
-                />
-              </label>
-              {avatarPreview && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAvatarFile(null);
-                    setAvatarPreview(null);
-                  }}
-                  className="text-xs text-rose-600 hover:underline"
-                >
-                  Xoá ảnh
-                </button>
-              )}
-            </div>
-            {errors.avatar && <p className="mt-1 text-xs text-rose-600">{errors.avatar}</p>}
-          </div>
+          {/* Mục thu gọn "Thêm thông tin" (mặc định đóng) */}
+          <details
+            open={showMoreInfo}
+            onToggle={(e) => setShowMoreInfo((e.currentTarget as HTMLDetailsElement).open)}
+            className="group rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden"
+          >
+            <summary className="flex items-center justify-between px-4 py-3 cursor-pointer select-none text-sm font-semibold text-slate-700 hover:text-slate-900 list-none">
+              <span>Thêm thông tin (loại khách, người đi cùng, ảnh đại diện…)</span>
+              <span
+                aria-hidden="true"
+                className="text-xs text-slate-500 transition-transform duration-200 group-open:rotate-180"
+              >
+                ▼
+              </span>
+            </summary>
 
-          {/* Planned Guest Count (§25.6) */}
-          {eventData.companionsEnabled && (
-            <div>
-              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                Số người đi cùng dự kiến
-              </label>
-              <div className="flex items-center space-x-3">
-                <button
-                  type="button"
-                  aria-label="Giảm số người đi cùng dự kiến"
-                  onClick={() => setPlannedGuestCount((prev) => Math.max(0, prev - 1))}
-                  className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center"
-                >
-                  -
-                </button>
-                <span className="w-12 text-center text-lg font-bold text-slate-900 tabular-nums">
-                  {plannedGuestCount}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Tăng số người đi cùng dự kiến"
-                  onClick={() => setPlannedGuestCount((prev) => Math.min(10, prev + 1))}
-                  className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center"
-                >
-                  +
-                </button>
-                <span className="text-xs text-slate-500">(Tối đa 10 người)</span>
-              </div>
-            </div>
-          )}
-
-          {/* Custom Fields from formConfig (#18) */}
-          {customFieldsConfig.length > 0 && (
-            <div className="space-y-4">
-              {customFieldsConfig.map((cf) => {
-                const fieldError = errors[`customFields.${cf.key}`];
-                const fieldVal = customFieldValues[cf.key] || "";
-                const fieldId = `reg-cf-${cf.key}`;
-
-                return (
-                  <div key={cf.key}>
-                    <label
-                      htmlFor={fieldId}
-                      className="block text-sm font-semibold text-slate-800 mb-1.5"
-                    >
-                      {cf.label || cf.key}{" "}
-                      {cf.required && <span className="text-rose-500">*</span>}
-                    </label>
-                    {cf.type === "select" ? (
-                      <select
-                        id={fieldId}
-                        required={Boolean(cf.required)}
-                        value={fieldVal}
-                        onChange={(e) =>
-                          setCustomFieldValues((prev) => ({
-                            ...prev,
-                            [cf.key]: e.target.value,
-                          }))
-                        }
-                        className={`w-full h-12 px-4 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
-                          fieldError
-                            ? "border-rose-400 focus:ring-rose-200"
-                            : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
+            <div className="px-4 pb-4 pt-2 border-t border-slate-200/80 space-y-4 bg-white">
+              {/* Loại người tham dự (chỉ hiện Sale / Khách / Đối tác tự chọn) */}
+              <div>
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  Loại người tham dự
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {displayAttendeeTypes.map((type) => {
+                    const isSelected = attendeeTypeId === type.id;
+                    return (
+                      <button
+                        type="button"
+                        key={type.id}
+                        onClick={() => setAttendeeTypeId(type.id)}
+                        className={`flex items-center px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-all ${
+                          isSelected
+                            ? "border-slate-900 bg-slate-100 text-slate-900 shadow-sm"
+                            : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
                         }`}
                       >
-                        <option value="">-- Chọn {cf.label || cf.key} --</option>
-                        {(Array.isArray(cf.options) ? cf.options : []).map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        id={fieldId}
-                        type={cf.type === "number" ? "number" : "text"}
-                        required={Boolean(cf.required)}
-                        value={fieldVal}
-                        onChange={(e) =>
-                          setCustomFieldValues((prev) => ({
-                            ...prev,
-                            [cf.key]: e.target.value,
-                          }))
-                        }
-                        placeholder={`Nhập ${cf.label || cf.key}...`}
-                        className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
-                          fieldError
-                            ? "border-rose-400 focus:ring-rose-200"
-                            : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
-                        }`}
-                      />
-                    )}
-                    {fieldError && <p className="mt-1 text-xs text-rose-600">{fieldError}</p>}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                        <span
+                          className="w-2.5 h-2.5 rounded-full mr-2 flex-shrink-0"
+                          style={{ backgroundColor: type.colorHex }}
+                        />
+                        <span className="truncate">{type.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {errors.attendeeTypeId && (
+                  <p className="mt-1 text-xs text-rose-600">{errors.attendeeTypeId}</p>
+                )}
+              </div>
 
-          {/* Consent Checkboxes (§25.9, Luật 91/2025/QH15 & Nghị định 356/2025/NĐ-CP) - NONE pre-selected */}
-          <div className="pt-2 border-t border-slate-200 space-y-3">
-            <div className="flex flex-col space-y-0.5">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Đồng ý xử lý dữ liệu cá nhân
-              </h4>
-              <p className="text-[11px] text-slate-500">
-                Theo quy định của Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP.
-              </p>
+              {/* Số người đi cùng dự kiến */}
+              {eventData.companionsEnabled && (
+                <div>
+                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                    Số người đi cùng dự kiến
+                  </label>
+                  <div className="flex items-center space-x-3">
+                    <button
+                      type="button"
+                      aria-label="Giảm số người đi cùng dự kiến"
+                      onClick={() => setPlannedGuestCount((prev) => Math.max(0, prev - 1))}
+                      className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center"
+                    >
+                      -
+                    </button>
+                    <span className="w-10 text-center text-base font-bold text-slate-900 tabular-nums">
+                      {plannedGuestCount}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Tăng số người đi cùng dự kiến"
+                      onClick={() => setPlannedGuestCount((prev) => Math.min(10, prev + 1))}
+                      className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center"
+                    >
+                      +
+                    </button>
+                    <span className="text-xs text-slate-500">(Tối đa 10 người)</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Upload avatar */}
+              <div>
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  Ảnh đại diện (không bắt buộc)
+                </label>
+                <div className="flex items-center space-x-3">
+                  <div className="w-12 h-12 rounded-full bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center flex-shrink-0">
+                    {avatarPreview ? (
+                      <img
+                        src={avatarPreview}
+                        alt="Xem trước ảnh"
+                        width={48}
+                        height={48}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-slate-400 text-lg font-bold">👤</span>
+                    )}
+                  </div>
+                  <label className="cursor-pointer inline-flex items-center px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 transition-colors">
+                    Chọn ảnh tải lên
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={handleAvatarChange}
+                    />
+                  </label>
+                  {avatarPreview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAvatarFile(null);
+                        setAvatarPreview(null);
+                      }}
+                      className="text-xs text-rose-600 hover:underline"
+                    >
+                      Xoá ảnh
+                    </button>
+                  )}
+                </div>
+                {errors.avatar && <p className="mt-1 text-xs text-rose-600">{errors.avatar}</p>}
+              </div>
+
+              {/* Trường tuỳ biến */}
+              {customFieldsConfig.length > 0 && (
+                <div className="space-y-3 pt-1">
+                  {customFieldsConfig.map((cf) => {
+                    const fieldError = errors[`customFields.${cf.key}`];
+                    const fieldVal = customFieldValues[cf.key] || "";
+                    const fieldId = `reg-cf-${cf.key}`;
+
+                    return (
+                      <div key={cf.key}>
+                        <label
+                          htmlFor={fieldId}
+                          className="block text-sm font-semibold text-slate-800 mb-1"
+                        >
+                          {cf.label || cf.key}{" "}
+                          {cf.required && <span className="text-rose-500">*</span>}
+                        </label>
+                        {cf.type === "select" ? (
+                          <select
+                            id={fieldId}
+                            required={Boolean(cf.required)}
+                            value={fieldVal}
+                            onChange={(e) =>
+                              setCustomFieldValues((prev) => ({
+                                ...prev,
+                                [cf.key]: e.target.value,
+                              }))
+                            }
+                            className={`w-full h-11 px-3.5 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
+                              fieldError
+                                ? "border-rose-400 focus:ring-rose-200"
+                                : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
+                            }`}
+                          >
+                            <option value="">-- Chọn {cf.label || cf.key} --</option>
+                            {(Array.isArray(cf.options) ? cf.options : []).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            id={fieldId}
+                            type={cf.type === "number" ? "number" : "text"}
+                            required={Boolean(cf.required)}
+                            value={fieldVal}
+                            onChange={(e) =>
+                              setCustomFieldValues((prev) => ({
+                                ...prev,
+                                [cf.key]: e.target.value,
+                              }))
+                            }
+                            placeholder={`Nhập ${cf.label || cf.key}…`}
+                            className={`w-full h-11 px-3.5 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
+                              fieldError
+                                ? "border-rose-400 focus:ring-rose-200"
+                                : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
+                            }`}
+                          />
+                        )}
+                        {fieldError && <p className="mt-1 text-xs text-rose-600">{fieldError}</p>}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
+          </details>
+
+          {/* 3 Ô đồng ý dữ liệu cá nhân riêng biệt (KHÔNG tích sẵn ô nào) */}
+          <div className="pt-2 border-t border-slate-200 space-y-2.5">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Đồng ý xử lý dữ liệu cá nhân
+            </h4>
 
             {consentPurposes.map((purpose) => {
               const isChecked = Boolean(consents[purpose.key]);
               return (
                 <label
                   key={purpose.key}
-                  className="flex items-start space-x-3 text-xs text-slate-700 cursor-pointer select-none"
+                  className="flex items-start space-x-2.5 text-xs text-slate-700 cursor-pointer select-none leading-relaxed"
                 >
                   <input
                     type="checkbox"
                     checked={isChecked}
                     onChange={() => handleConsentToggle(purpose.key)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer"
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer flex-shrink-0"
                   />
                   <span>
                     <strong className="text-slate-900">{purpose.label}:</strong> {purpose.text}{" "}
@@ -868,12 +928,18 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             )}
           </div>
 
-          {/* Submit Button */}
-          <div className="pt-4">
+          {/* 1 Nút chính duy nhất (navy #0A2969, to, cố định dưới cùng trên mobile khi cuộn vào form) */}
+          <div
+            className={`${
+              isScrolled
+                ? "sticky bottom-0 z-20 -mx-5 px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-100"
+                : "pt-2"
+            } sm:static sm:mx-0 sm:px-0 sm:py-1 sm:bg-transparent sm:border-0`}
+          >
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full h-12 flex items-center justify-center rounded-xl text-white font-semibold text-base shadow-lg transition-opacity hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full h-14 flex items-center justify-center rounded-xl text-white font-bold text-base shadow-lg transition-opacity hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed"
               style={{ backgroundColor: primaryColor }}
             >
               {isSubmitting ? (
@@ -882,7 +948,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                   <span>Đang xử lý đăng ký…</span>
                 </span>
               ) : (
-                "Đăng ký & Nhận thiệp mời"
+                "Đăng ký ngay"
               )}
             </button>
           </div>

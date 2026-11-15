@@ -44,10 +44,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     };
   }
 
-  const { event, landingConfig, branding } = data;
+  const { event, landingConfig } = data;
   const title = `${event.name} | Picity Check-in`;
   const description =
     landingConfig.subtitle ||
+    landingConfig.heroSubtitle ||
     event.description ||
     `${event.name} - ${event.location}`;
   const ogImage =
@@ -100,10 +101,28 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
   const formattedTime = formatVietnamTime(event.startsAt);
 
   const heroImage = landingConfig.heroImageUrl || event.coverImageUrl;
+  const heroTitle = landingConfig.heroTitle || event.name;
   const heroSubtitle = landingConfig.subtitle || landingConfig.heroSubtitle;
-  const showIntro = landingConfig.hideIntro !== true;
+  const locationDisplay = landingConfig.locationText || event.location;
+  const countdownEnabled =
+    landingConfig.countdownEnabled !== false && landingConfig.enableCountdown !== false;
+
   const agendaList: Array<{ time: string; title: string; description?: string }> =
     Array.isArray(landingConfig.agenda) ? landingConfig.agenda : [];
+  const faqList: Array<{ question: string; answer: string }> = Array.isArray(landingConfig.faq)
+    ? landingConfig.faq
+    : [
+        {
+          question: "Nhận thiệp mời tham dự bằng cách nào?",
+          answer:
+            "Sau khi điền biểu mẫu đăng ký, thiệp mời điện tử kèm mã QR hiển thị ngay trên màn hình và được gửi tự động vào địa chỉ Email của bạn.",
+        },
+        {
+          question: "Khi đến sự kiện cần chuẩn bị gì?",
+          answer:
+            "Quý khách chỉ cần mở ảnh thiệp mời có mã QR trên điện thoại để quầy lễ tân quét xác nhận trong 2 giây.",
+        },
+      ];
 
   const fontStackMap: Record<string, string> = {
     "be-vietnam-pro": "'Be Vietnam Pro', system-ui, -apple-system, sans-serif",
@@ -114,7 +133,7 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
   const resolvedFontFamily =
     fontStackMap[branding.fontKey || "be-vietnam-pro"] || fontStackMap["be-vietnam-pro"];
 
-  // Condensed landing view for DRAFT events (§19.4.1, #14)
+  // Condensed landing view for DRAFT events
   if (event.status === "DRAFT") {
     return (
       <div
@@ -124,7 +143,7 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
           fontFamily: resolvedFontFamily,
         }}
       >
-        <div className="max-w-xl mx-auto space-y-6 py-16">
+        <div className="max-w-xl mx-auto space-y-5 py-16">
           {branding.logoUrl && (
             <div className="flex justify-center">
               <img
@@ -137,9 +156,9 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
             </div>
           )}
           <span
-            className="inline-block px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider"
+            className="inline-block px-4 py-1.5 rounded-full text-xs font-semibold"
             style={{
-              backgroundColor: "rgba(0, 210, 211, 0.2)",
+              backgroundColor: "rgba(0, 210, 211, 0.18)",
               color: secondaryColor,
             }}
           >
@@ -148,12 +167,11 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
             {event.name}
           </h1>
-          <div className="inline-flex items-center space-x-2 bg-white/10 px-4 py-2 rounded-xl text-sm text-slate-100">
-            <span>📅</span>
+          <div className="inline-flex items-center gap-2 bg-white/10 px-4 py-2 rounded-xl text-sm text-slate-100">
             <span className="font-medium">{formattedDate}</span>
           </div>
-          <p className="text-xs text-slate-200/80">
-            Trang đăng ký tham dự sự kiện sẽ sớm được kích hoạt. Quý khách vui lòng quay lại sau.
+          <p className="text-sm text-slate-200/80">
+            Trang đăng ký tham dự sự kiện sẽ sớm được mở. Quý khách vui lòng quay lại sau.
           </p>
         </div>
       </div>
@@ -162,191 +180,195 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
 
   return (
     <div
-      className="min-h-screen bg-slate-50 text-slate-900"
+      className="min-h-screen bg-slate-50 text-slate-900 pb-20 sm:pb-0"
       style={{
         fontFamily: resolvedFontFamily,
       }}
     >
-      {/* 1. HERO SECTION (§19.4.2) */}
+      {/* 1. HERO + CTA "Đăng ký ngay" */}
       <header
-        className="relative overflow-hidden text-white py-16 md:py-24 px-4 sm:px-6 lg:px-8"
+        className="relative overflow-hidden text-white py-12 md:py-16 px-4 sm:px-6"
         style={{
           backgroundColor: primaryColor,
           backgroundImage: heroImage
-            ? `linear-gradient(rgba(10, 41, 105, 0.85), rgba(10, 41, 105, 0.95)), url(${heroImage})`
+            ? `linear-gradient(180deg, rgba(10, 41, 105, 0.88) 0%, rgba(10, 41, 105, 0.96) 100%), url(${heroImage})`
             : undefined,
           backgroundSize: "cover",
           backgroundPosition: "center",
         }}
       >
-        <div className="max-w-4xl mx-auto text-center relative z-10">
+        <div className="max-w-2xl mx-auto text-center relative z-10 space-y-4">
           {branding.logoUrl && (
-            <div className="mb-6 flex justify-center">
+            <div className="flex justify-center mb-2">
               <img
                 src={branding.logoUrl}
                 alt="Logo thương hiệu"
                 width={120}
-                height={48}
-                className="h-12 w-auto object-contain"
+                height={44}
+                className="h-11 w-auto object-contain"
               />
             </div>
           )}
-          <span
-            className="inline-block px-3 py-1 rounded-full text-xs font-semibold tracking-wider uppercase mb-4"
-            style={{
-              backgroundColor: "rgba(0, 210, 211, 0.2)",
-              color: secondaryColor,
-            }}
-          >
-            Sự kiện chính thức
-          </span>
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight mb-4 leading-tight">
-            {event.name}
+
+          <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-tight text-balance">
+            {heroTitle}
           </h1>
+
           {heroSubtitle && (
-            <p className="text-lg md:text-xl text-slate-200 mb-6 max-w-2xl mx-auto font-normal">
+            <p className="text-sm sm:text-base text-slate-200 max-w-xl mx-auto leading-relaxed">
               {heroSubtitle}
             </p>
           )}
 
-          <div className="flex flex-wrap justify-center gap-4 text-sm text-slate-200 mb-8">
-            <div className="flex items-center space-x-2 bg-white/10 px-4 py-2 rounded-xl backdrop-blur-sm">
-              <span>📅</span>
-              <span className="font-medium">
+          <div className="flex flex-wrap justify-center gap-2.5 pt-1 text-xs sm:text-sm text-slate-100">
+            <span className="inline-flex items-center gap-1.5 bg-white/10 px-3.5 py-1.5 rounded-lg backdrop-blur-sm font-medium tabular-nums">
+              <span>🕒</span>
+              <span>
                 {formattedTime}, {formattedDate}
               </span>
-            </div>
-            <div className="flex items-center space-x-2 bg-white/10 px-4 py-2 rounded-xl backdrop-blur-sm">
+            </span>
+            <span className="inline-flex items-center gap-1.5 bg-white/10 px-3.5 py-1.5 rounded-lg backdrop-blur-sm font-medium">
               <span>📍</span>
-              <span className="font-medium">{event.location}</span>
-            </div>
+              <span>{locationDisplay}</span>
+            </span>
           </div>
 
-          <div>
+          <div className="pt-2">
             <a
               href="#dang-ky"
-              className="inline-flex items-center justify-center px-8 py-4 rounded-xl text-slate-900 font-bold text-base shadow-xl transition-[transform,opacity] hover:scale-105 hover:opacity-95"
+              className="inline-flex items-center justify-center h-12 px-7 rounded-xl text-slate-950 font-bold text-sm sm:text-base shadow-lg transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               style={{ backgroundColor: secondaryColor }}
             >
-              Đăng ký tham dự ngay ↓
+              Đăng ký ngay
             </a>
           </div>
         </div>
       </header>
 
-      {/* 2. COUNTDOWN SECTION (§19.4.2, #14) */}
-      <section className="py-8 bg-white border-y border-slate-200">
-        <div className="max-w-4xl mx-auto px-4 text-center space-y-4">
-          <p className="text-xs uppercase tracking-widest font-bold text-slate-500">
-            Đếm ngược tới giờ khai mạc • {formattedTime}, {formattedDate}
-          </p>
-          <EventCountdown
-            startsAt={event.startsAt}
-            primaryColor={primaryColor}
-            secondaryColor={secondaryColor}
-          />
-        </div>
-      </section>
+      {/* 2. DYNAMIC COUNTDOWN + LOCATION/MAP + COLLAPSED "Xem thêm" */}
+      <div className="max-w-xl mx-auto px-4 pt-6 space-y-4">
+        {countdownEnabled && (
+          <section
+            aria-label="Đếm ngược thời gian sự kiện"
+            className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm text-center space-y-2.5"
+          >
+            <p className="text-xs font-semibold text-slate-500">
+              Thời gian còn lại đến giờ khai mạc
+            </p>
+            <EventCountdown
+              startsAt={event.startsAt}
+              primaryColor={primaryColor}
+              secondaryColor={secondaryColor}
+            />
+          </section>
+        )}
 
-      {/* 3. INTRO & AGENDA SECTION (§19.4.2) */}
-      {showIntro && (
-        <section className="py-12 md:py-16 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto">
-          {event.description && (
-            <div className="mb-10 text-center">
-              <h2 className="text-2xl font-bold text-slate-900 mb-4">Về sự kiện</h2>
-              <p className="text-slate-600 leading-relaxed max-w-2xl mx-auto text-base">
-                {event.description}
-              </p>
+        {/* Location & Map */}
+        <section
+          aria-label="Địa điểm tổ chức"
+          className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm space-y-3"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Địa điểm tổ chức</h2>
+              <p className="text-sm text-slate-600 mt-0.5">{locationDisplay}</p>
             </div>
-          )}
-
-          {agendaList.length > 0 && (
-            <div className="mt-8">
-              <h3 className="text-xl font-bold text-slate-900 mb-6 text-center">
-                Lịch trình chương trình
-              </h3>
-              <div className="space-y-4 max-w-2xl mx-auto">
-                {agendaList.map((item, index) => (
-                  <div
-                    key={index}
-                    className="flex items-start space-x-4 p-4 rounded-xl bg-white border border-slate-200 shadow-sm"
-                  >
-                    <div
-                      className="font-mono font-bold text-sm px-3 py-1 rounded-lg text-white flex-shrink-0"
-                      style={{ backgroundColor: primaryColor }}
-                    >
-                      {item.time}
-                    </div>
-                    <div>
-                      <h4 className="font-semibold text-slate-900 text-base">{item.title}</h4>
-                      {item.description && (
-                        <p className="text-sm text-slate-600 mt-1">{item.description}</p>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 4. LOCATION & MAP SECTION (§19.4.2) */}
-      <section className="py-12 bg-slate-100 border-y border-slate-200 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-4xl mx-auto">
-          <div className="text-center mb-6">
-            <h2 className="text-2xl font-bold text-slate-900 mb-2">Địa điểm tổ chức</h2>
-            <p className="text-slate-600 font-medium">{event.location}</p>
+            {!landingConfig.mapEmbedUrl && (
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                  locationDisplay
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50"
+              >
+                Bản đồ
+              </a>
+            )}
           </div>
 
           {landingConfig.mapEmbedUrl && (
-            <div className="w-full h-72 sm:h-96 rounded-2xl overflow-hidden shadow-md border border-slate-300">
+            <div className="w-full h-48 sm:h-56 rounded-xl overflow-hidden border border-slate-200">
               <iframe
                 src={landingConfig.mapEmbedUrl}
                 width="100%"
                 height="100%"
                 style={{ border: 0 }}
                 loading="lazy"
-                title={`Bản đồ địa điểm ${event.location}`}
+                title={`Bản đồ địa điểm ${locationDisplay}`}
               />
             </div>
           )}
-        </div>
-      </section>
 
-      {/* 5. EMBEDDED REGISTRATION FORM SECTION (§19.4.2) */}
-      <section id="dang-ky" className="py-16 md:py-20 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-4xl mx-auto">
-          <div className="text-center mb-8">
-            <h2 className="text-3xl font-extrabold text-slate-900 mb-2">
-              Đăng ký tham dự
-            </h2>
-            <p className="text-slate-600 text-sm">
-              Vui lòng điền đầy đủ thông tin bên dưới để nhận thiệp mời điện tử có mã QR check-in.
-            </p>
-          </div>
+          {/* Collapsible "Xem thêm" for Agenda / Intro / FAQ */}
+          <details className="group pt-2 border-t border-slate-100">
+            <summary className="list-none cursor-pointer flex items-center justify-between py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 select-none">
+              <span>Xem thêm (lịch trình &amp; câu hỏi thường gặp)</span>
+              <span className="transition-transform group-open:rotate-180 text-slate-400">▼</span>
+            </summary>
 
-          <RegistrationForm eventData={eventData} isEmbed={false} />
-        </div>
-      </section>
+            <div className="pt-3 space-y-4 text-sm text-slate-600">
+              {event.description && (
+                <div>
+                  <h3 className="text-xs font-bold text-slate-800 mb-1">Giới thiệu sự kiện</h3>
+                  <p className="text-xs leading-relaxed text-slate-600">{event.description}</p>
+                </div>
+              )}
 
-      {/* 6. FOOTER SECTION (§19.4.2) */}
-      <footer className="bg-slate-900 text-slate-400 py-12 px-4 sm:px-6 lg:px-8 border-t border-slate-800 text-xs">
-        <div className="max-w-4xl mx-auto text-center space-y-4">
-          <div className="text-slate-200 font-semibold text-sm">
-            {event.name} — Hệ thống Website Check-in Picity
-          </div>
-          {landingConfig.footerContact && (
-            <p className="text-slate-400">{landingConfig.footerContact}</p>
-          )}
-          <p className="text-slate-500 max-w-xl mx-auto leading-relaxed">
-            Dữ liệu cá nhân thu thập tại trang này được sử dụng nghiêm ngặt cho mục đích tổ chức sự
-            kiện và bảo vệ theo quy định pháp luật về bảo vệ dữ liệu cá nhân.
-          </p>
-          <div className="pt-4 border-t border-slate-800 text-slate-600">
-            © {new Date().getFullYear()} Picity. All rights reserved.
-          </div>
-        </div>
+              {agendaList.length > 0 && (
+                <div>
+                  <h3 className="text-xs font-bold text-slate-800 mb-2">Lịch trình chương trình</h3>
+                  <div className="space-y-2">
+                    {agendaList.map((item, index) => (
+                      <div
+                        key={index}
+                        className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-100"
+                      >
+                        <span
+                          className="font-mono font-bold text-xs px-2 py-0.5 rounded text-white shrink-0 tabular-nums"
+                          style={{ backgroundColor: primaryColor }}
+                        >
+                          {item.time}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 text-xs">{item.title}</div>
+                          {item.description && (
+                            <p className="text-xs text-slate-500 mt-0.5">{item.description}</p>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <h3 className="text-xs font-bold text-slate-800 mb-2">Câu hỏi thường gặp</h3>
+                <div className="space-y-2">
+                  {faqList.map((faq, idx) => (
+                    <div key={idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                      <div className="font-semibold text-slate-800 text-xs">{faq.question}</div>
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">{faq.answer}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </details>
+        </section>
+      </div>
+
+      {/* 3. REGISTRATION FORM SECTION */}
+      <main id="dang-ky" className="max-w-xl mx-auto px-4 pt-6 pb-10">
+        <RegistrationForm eventData={eventData} isEmbed={false} />
+      </main>
+
+      {/* 4. MINIMAL FOOTER */}
+      <footer className="max-w-xl mx-auto px-4 py-6 text-center text-xs text-slate-400 space-y-1">
+        {landingConfig.footerContact && (
+          <p className="text-slate-500 font-medium">{landingConfig.footerContact}</p>
+        )}
+        <p>© {new Date().getFullYear()} {event.name}. Bảo mật dữ liệu cá nhân theo quy định pháp luật.</p>
       </footer>
     </div>
   );
