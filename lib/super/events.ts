@@ -7,6 +7,13 @@ import { resolveEmailSettings, sendEmailWithProvider } from "@/lib/email/service
 import { invalidateHostCache } from "@/lib/saas/host";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { slugify } from "@/lib/admin/events";
+import { approveRegistration, rejectRegistration } from "@/lib/registration/approval";
+import {
+  cancelRegistration,
+  reissueRegistrationTicket,
+  adminManualCheckin,
+  updateRegistrationPartySize,
+} from "@/lib/admin/registrations";
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -141,6 +148,7 @@ export async function listSuperEvents(query: ListSuperEventsQuery = {}) {
       registrationMode: schema.events.registrationMode,
       cancelledAt: schema.events.cancelledAt,
       cancelReason: schema.events.cancelReason,
+      cancelledReason: schema.events.cancelledReason,
       closedReason: schema.events.closedReason,
       deletedAt: schema.events.deletedAt,
       deleteReason: schema.events.deleteReason,
@@ -158,6 +166,7 @@ export async function listSuperEvents(query: ListSuperEventsQuery = {}) {
       draft: sql<number>`count(*) filter (where ${schema.events.status} = 'DRAFT')::int`,
       open: sql<number>`count(*) filter (where ${schema.events.status} = 'OPEN')::int`,
       closed: sql<number>`count(*) filter (where ${schema.events.status} = 'CLOSED')::int`,
+      cancelled: sql<number>`count(*) filter (where ${schema.events.status} = 'CANCELLED')::int`,
       archived: sql<number>`count(*) filter (where ${schema.events.status} = 'ARCHIVED')::int`,
       deleted: sql<number>`count(*) filter (where ${schema.events.status} = 'DELETED')::int`,
     })
@@ -203,6 +212,9 @@ export async function listSuperEvents(query: ListSuperEventsQuery = {}) {
         canRestore:
           ev.status === "DELETED" &&
           Boolean(ev.restoreDeadlineAt && new Date(ev.restoreDeadlineAt).getTime() > Date.now()),
+        canHardDelete:
+          ev.status === "DELETED" &&
+          Boolean(ev.restoreDeadlineAt && new Date(ev.restoreDeadlineAt).getTime() <= Date.now()),
         stats: s,
       };
     }),
@@ -215,6 +227,7 @@ export async function listSuperEvents(query: ListSuperEventsQuery = {}) {
       draft: 0,
       open: 0,
       closed: 0,
+      cancelled: 0,
       archived: 0,
       deleted: 0,
     },
@@ -437,6 +450,9 @@ export async function getSuperEventDetail(
       canRestore:
         ev.status === "DELETED" &&
         Boolean(ev.restoreDeadlineAt && new Date(ev.restoreDeadlineAt).getTime() > Date.now()),
+      canHardDelete:
+        ev.status === "DELETED" &&
+        Boolean(ev.restoreDeadlineAt && new Date(ev.restoreDeadlineAt).getTime() <= Date.now()),
     },
     effectiveUrls,
     domains,
@@ -524,6 +540,7 @@ export interface SuperUpdateEventInput {
   notifyOnRejection?: boolean;
   consentConfig?: any;
   embedConfig?: any;
+  status?: "DRAFT" | "OPEN" | "CLOSED" | "ARCHIVED";
   reason?: string;
 }
 
@@ -623,6 +640,16 @@ export async function updateSuperEvent(
       changedFields.push("location");
       updates.location = loc;
     }
+  }
+
+  if (input.status !== undefined && input.status !== existing.status) {
+    if (!["DRAFT", "OPEN", "CLOSED", "ARCHIVED"].includes(input.status)) {
+      throw createSuperEventError("Trạng thái sự kiện không hợp lệ.", 422, "VALIDATION_ERROR");
+    }
+    before.status = existing.status;
+    after.status = input.status;
+    changedFields.push("status");
+    updates.status = input.status;
   }
 
   const nextStarts = input.startsAt !== undefined ? input.startsAt : existing.startsAt;
@@ -796,14 +823,15 @@ export async function closeOrCancelSuperEvent(
     return { event: updated, cancelledRegistrationsCount: 0, emailNotificationStatus };
   }
 
-  // mode === "CANCEL": invalidates all issued tickets and marks active/pending registrations CANCELLED
+  // mode === "CANCEL": marks event CANCELLED, invalidates all issued tickets and marks active/pending registrations CANCELLED
   const { updated, cancelledCount } = await db.transaction(async (tx) => {
     const [evUpd] = await tx
       .update(schema.events)
       .set({
-        status: "CLOSED",
+        status: "CANCELLED",
         cancelledAt: nowIso,
         cancelReason: cleanReason,
+        cancelledReason: cleanReason,
         updatedAt: nowIso,
       })
       .where(eq(schema.events.id, existing.id))
@@ -838,7 +866,7 @@ export async function closeOrCancelSuperEvent(
     detail: {
       bySuperAdmin: true,
       previousStatus: existing.status,
-      newStatus: "CLOSED",
+      newStatus: "CANCELLED",
       cancelledAt: nowIso,
       reason: cleanReason,
       cancelledRegistrationsCount: cancelledCount,
@@ -879,12 +907,12 @@ export async function softDeleteSuperEvent(
     throw createSuperEventError("Sự kiện đã nằm trong thùng rác (DELETED).", 422, "ALREADY_DELETED");
   }
 
-  // §10.8 Hard rule: cannot delete an OPEN event before closing/cancelling it first
+  // §10.8 Hard rule: cannot delete an OPEN event before closing/cancelling it first (§9.3 API #47)
   if (existing.status === "OPEN") {
     throw createSuperEventError(
       "Không thể xoá sự kiện đang OPEN. Vui lòng Đóng hoặc Huỷ sự kiện trước khi xoá.",
       422,
-      "EVENT_MUST_BE_CLOSED_FIRST"
+      "EVENT_MUST_CLOSE_FIRST"
     );
   }
 
@@ -995,8 +1023,10 @@ export async function restoreSuperEvent(
     throw createSuperEventError("Đã quá thời hạn khôi phục 30 ngày của sự kiện này.", 422, "RESTORE_WINDOW_EXPIRED");
   }
 
-  const restoredStatus: "DRAFT" | "CLOSED" | "ARCHIVED" =
-    existing.preDeleteStatus === "DRAFT" || existing.preDeleteStatus === "ARCHIVED"
+  const restoredStatus: "DRAFT" | "CLOSED" | "CANCELLED" | "ARCHIVED" =
+    existing.preDeleteStatus === "DRAFT" ||
+    existing.preDeleteStatus === "ARCHIVED" ||
+    existing.preDeleteStatus === "CANCELLED"
       ? existing.preDeleteStatus
       : "CLOSED";
 
@@ -1047,35 +1077,201 @@ export async function restoreSuperEvent(
 }
 
 /**
- * Hard-purges soft-deleted events whose 30-day restore window has expired (audit_logs kept intact).
+ * Manual 2-step hard-delete of a soft-deleted event AFTER the 30-day restore window expires (§9.3 #47, §21).
+ * Phase 1 has NO cron job auto-deleting soft-deleted events. Audit logs remain intact.
  */
-export async function purgeExpiredDeletedEvents(actorUserId: string | null = null): Promise<number> {
-  const nowIso = new Date().toISOString();
-  const expired = await db
-    .select({ id: schema.events.id, tenantId: schema.events.tenantId, name: schema.events.name })
+export async function manualHardDeleteSuperEvent(
+  actorUserId: string,
+  eventId: string,
+  input: { reason: string; confirmName: string },
+  ip?: string | null
+) {
+  const [existing] = await db
+    .select()
     .from(schema.events)
-    .where(
-      and(
-        eq(schema.events.status, "DELETED"),
-        lte(schema.events.restoreDeadlineAt, nowIso)
-      )
-    )
-    .limit(50);
+    .where(eq(schema.events.id, eventId))
+    .limit(1);
 
-  let purged = 0;
-  for (const ev of expired) {
-    await db.transaction(async (tx) => {
-      await tx.delete(schema.events).where(eq(schema.events.id, ev.id));
-    });
-    await logAudit({
-      tenantId: ev.tenantId,
-      actorUserId,
-      action: "super.event.hard_purged",
-      entityType: "event",
-      entityId: ev.id,
-      detail: { bySuperAdmin: Boolean(actorUserId), eventName: ev.name, reason: "Expired 30-day soft-delete window" },
-    });
-    purged++;
+  if (!existing) {
+    throw createSuperEventError("Sự kiện không tồn tại.", 404, "EVENT_NOT_FOUND");
   }
-  return purged;
+  if (existing.status !== "DELETED") {
+    throw createSuperEventError(
+      "Chỉ được xoá cứng sự kiện đang ở trạng thái DELETED và đã quá hạn khôi phục 30 ngày.",
+      422,
+      "EVENT_NOT_DELETED"
+    );
+  }
+  if (!existing.restoreDeadlineAt || new Date(existing.restoreDeadlineAt).getTime() > Date.now()) {
+    throw createSuperEventError(
+      "Chưa hết thời hạn khôi phục 30 ngày — chưa được phép xoá cứng sự kiện này.",
+      422,
+      "RESTORE_WINDOW_NOT_EXPIRED"
+    );
+  }
+
+  const cleanReason = input.reason?.trim() || "";
+  if (cleanReason.length < 5) {
+    throw createSuperEventError(
+      "Bắt buộc nhập lý do xoá cứng (tối thiểu 5 ký tự).",
+      422,
+      "REASON_REQUIRED"
+    );
+  }
+  if ((input.confirmName || "").trim() !== existing.name.trim()) {
+    throw createSuperEventError(
+      `Tên sự kiện xác nhận không khớp (yêu cầu gõ đúng: ${existing.name}).`,
+      422,
+      "CONFIRM_NAME_MISMATCH"
+    );
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.delete(schema.events).where(eq(schema.events.id, existing.id));
+  });
+
+  invalidateHostCache();
+
+  await logAudit({
+    tenantId: existing.tenantId,
+    actorUserId,
+    action: "event.hard_delete",
+    entityType: "event",
+    entityId: existing.id,
+    detail: {
+      bySuperAdmin: true,
+      eventName: existing.name,
+      slug: existing.slug,
+      reason: cleanReason,
+      confirmName: input.confirmName.trim(),
+      auditLogsPreserved: true,
+    },
+    ip,
+  });
+
+  const emailNotificationStatus = await notifyTenantAdminsAboutEventAction({
+    tenantId: existing.tenantId,
+    subject: `[Thông báo] Sự kiện "${existing.name}" đã bị Super Admin xoá cứng`,
+    headline: `Sự kiện "${existing.name}" đã bị xoá vĩnh viễn sau hạn 30 ngày`,
+    bodyLines: [
+      `Super Admin đã thực hiện xoá cứng thủ công sự kiện "${existing.name}" sau khi hết thời hạn khôi phục 30 ngày.`,
+      `Lý do: ${cleanReason}`,
+      "Nhật ký kiểm toán (Audit Logs) vẫn được lưu giữ nguyên vẹn.",
+    ],
+  });
+
+  return { deletedEventId: existing.id, eventName: existing.name, emailNotificationStatus };
+}
+
+/**
+ * Super Admin §11 registration operations across any tenant (audit + reuse of admin/registration helpers).
+ */
+export async function superHandleRegistrationAction(
+  actorUserId: string,
+  eventId: string,
+  registrationId: string,
+  input: {
+    action: "APPROVE" | "REJECT" | "CANCEL" | "REISSUE_TICKET" | "MANUAL_CHECKIN" | "UPDATE_PARTY_SIZE";
+    reason?: string;
+    partySize?: number;
+    resendEmail?: boolean;
+  },
+  ip?: string | null
+) {
+  const [reg] = await db
+    .select()
+    .from(schema.registrations)
+    .where(and(eq(schema.registrations.id, registrationId), eq(schema.registrations.eventId, eventId)))
+    .limit(1);
+
+  if (!reg) {
+    throw createSuperEventError("Đăng ký không tồn tại trong sự kiện này.", 404, "REGISTRATION_NOT_FOUND");
+  }
+
+  let resultPayload: any;
+  switch (input.action) {
+    case "APPROVE": {
+      const res = await approveRegistration(reg.id, actorUserId, reg.tenantId);
+      if (!res.success) {
+        throw createSuperEventError(
+          res.message || "Không thể duyệt đăng ký.",
+          res.statusCode,
+          res.code || "APPROVE_FAILED"
+        );
+      }
+      resultPayload = { registration: res.registration };
+      break;
+    }
+    case "REJECT": {
+      const res = await rejectRegistration(reg.id, actorUserId, input.reason?.trim(), reg.tenantId);
+      if (!res.success) {
+        throw createSuperEventError(
+          res.message || "Không thể từ chối đăng ký.",
+          res.statusCode,
+          res.code || "REJECT_FAILED"
+        );
+      }
+      resultPayload = { message: res.message };
+      break;
+    }
+    case "CANCEL": {
+      resultPayload = await cancelRegistration({
+        tenantId: reg.tenantId,
+        actorUserId,
+        registrationId: reg.id,
+        reason: input.reason?.trim() || "Super Admin huỷ đăng ký",
+      });
+      break;
+    }
+    case "REISSUE_TICKET": {
+      resultPayload = await reissueRegistrationTicket({
+        tenantId: reg.tenantId,
+        actorUserId,
+        registrationId: reg.id,
+      });
+      break;
+    }
+    case "MANUAL_CHECKIN": {
+      resultPayload = await adminManualCheckin({
+        tenantId: reg.tenantId,
+        actorUserId,
+        registrationId: reg.id,
+        note: input.reason?.trim() || "Super Admin check-in hộ",
+      });
+      break;
+    }
+    case "UPDATE_PARTY_SIZE": {
+      const nextSize = Number(input.partySize);
+      if (!Number.isInteger(nextSize) || nextSize < 1) {
+        throw createSuperEventError("Số người thực tế đến phải là số nguyên >= 1.", 422, "VALIDATION_ERROR");
+      }
+      resultPayload = await updateRegistrationPartySize({
+        tenantId: reg.tenantId,
+        actorUserId,
+        registrationId: reg.id,
+        checkedInPartySize: nextSize,
+        reason: input.reason?.trim() || "Super Admin điều chỉnh số người đến",
+      });
+      break;
+    }
+    default:
+      throw createSuperEventError("Hành động không hợp lệ.", 422, "INVALID_ACTION");
+  }
+
+  await logAudit({
+    tenantId: reg.tenantId,
+    actorUserId,
+    action: `super.registration.${input.action.toLowerCase()}`,
+    entityType: "registration",
+    entityId: reg.id,
+    detail: {
+      bySuperAdmin: true,
+      eventId: reg.eventId,
+      ticketCode: reg.ticketCode,
+      reason: input.reason?.trim() || null,
+    },
+    ip,
+  });
+
+  return resultPayload;
 }

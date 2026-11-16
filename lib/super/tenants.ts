@@ -447,9 +447,10 @@ export async function createTenantWithAdmin(
   const cleanAdminName = input.adminName?.trim();
   const cleanAdminEmail = input.adminEmail?.trim().toLowerCase();
   const requestedPlanKey = (input.planKey || input.plan || "STANDARD").trim().toUpperCase();
-  let plan: TenantPlanType = VALID_PLANS.includes(requestedPlanKey as TenantPlanType)
-    ? (requestedPlanKey as TenantPlanType)
-    : "CUSTOM";
+  if (!VALID_PLANS.includes(requestedPlanKey as TenantPlanType)) {
+    throw createSuperError("Gói dịch vụ chỉ nhận INTERNAL, STANDARD, PREMIUM hoặc CUSTOM.", 422, "INVALID_PLAN");
+  }
+  let plan: TenantPlanType = requestedPlanKey as TenantPlanType;
   let resolvedPlanKey = requestedPlanKey;
 
   if (
@@ -724,18 +725,11 @@ export async function updateTenant(
   let nextMappedPlan: TenantPlanType | undefined = input.plan;
   if (input.planKey !== undefined && input.planKey !== null) {
     const cleanKey = input.planKey.trim().toUpperCase();
-    const cat = await getCatalogPlanByKey(cleanKey).catch(() => null);
-    if (cat) {
-      nextCatalogPlanKey = cat.key;
-      nextMappedPlan = VALID_PLANS.includes(cat.key as TenantPlanType)
-        ? (cat.key as TenantPlanType)
-        : "CUSTOM";
-    } else if (VALID_PLANS.includes(cleanKey as TenantPlanType)) {
-      nextCatalogPlanKey = cleanKey;
-      nextMappedPlan = cleanKey as TenantPlanType;
-    } else {
-      throw createSuperError("Gói dịch vụ không hợp lệ", 422, "INVALID_PLAN");
+    if (!VALID_PLANS.includes(cleanKey as TenantPlanType)) {
+      throw createSuperError("Gói dịch vụ chỉ nhận INTERNAL, STANDARD, PREMIUM hoặc CUSTOM.", 422, "INVALID_PLAN");
     }
+    nextCatalogPlanKey = cleanKey;
+    nextMappedPlan = cleanKey as TenantPlanType;
   } else if (input.plan && !VALID_PLANS.includes(input.plan)) {
     throw createSuperError("Gói dịch vụ không hợp lệ", 422, "INVALID_PLAN");
   } else if (input.plan) {

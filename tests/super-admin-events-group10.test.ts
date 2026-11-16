@@ -6,7 +6,6 @@ import * as schema from "@/db/schema";
 import { invalidateHostCache } from "@/lib/saas/host";
 import { getAdminEvent, listAdminEvents } from "@/lib/admin/events";
 import { getPublicEventData } from "@/lib/registration/service";
-import { purgeExpiredDeletedEvents } from "@/lib/super/events";
 
 import { GET as getSuperEvents } from "@/app/api/super/events/route";
 import {
@@ -15,6 +14,7 @@ import {
   DELETE as deleteSuperEventRoute,
 } from "@/app/api/super/events/[id]/route";
 import { POST as postSuperEventAction } from "@/app/api/super/events/[id]/action/route";
+import { DELETE as hardDeleteSuperEventRoute } from "@/app/api/super/events/[id]/hard-delete/route";
 import { GET as getSuperRegDetailRoute } from "@/app/api/super/events/[id]/registrations/[regId]/route";
 
 function makeReq(
@@ -392,7 +392,7 @@ describe("Super Admin Event Management Group 10 (§10.8, §10.6, §10.7)", () =>
   });
 
   it("enforces mandatory reason on CLOSE/CANCEL, cannot soft-delete OPEN event, soft-deletes & hides from Tenant/Public, and restores within 30d", async () => {
-    // 1. Cannot soft-delete OPEN event directly -> 422 EVENT_MUST_BE_CLOSED_FIRST
+    // 1. Cannot soft-delete OPEN event directly -> 422 EVENT_MUST_CLOSE_FIRST (§9.3 #47)
     const delOpen = await deleteSuperEventRoute(
       makeReq(`http://admin.g10.picity.vn/api/super/events/${eventOpenId}`, {
         method: "DELETE",
@@ -402,7 +402,7 @@ describe("Super Admin Event Management Group 10 (§10.8, §10.6, §10.7)", () =>
       { params: Promise.resolve({ id: eventOpenId }) }
     );
     expect(delOpen.status).toBe(422);
-    expect((await delOpen.json()).error.code).toBe("EVENT_MUST_BE_CLOSED_FIRST");
+    expect((await delOpen.json()).error.code).toBe("EVENT_MUST_CLOSE_FIRST");
 
     // 2. CLOSE without reason -> 422 REASON_REQUIRED
     const closeNoReason = await postSuperEventAction(
@@ -478,7 +478,7 @@ describe("Super Admin Event Management Group 10 (§10.8, §10.6, §10.7)", () =>
     expect((await restoreOk.json()).event.status).toBe("CLOSED");
     expect(await getAdminEvent(tenantAId, eventOpenId)).not.toBeNull();
 
-    // 7. CANCEL ev2 -> transitions regCancelId to CANCELLED
+    // 7. CANCEL ev2 -> status = CANCELLED, cancelledReason saved, transitions regCancelId to CANCELLED
     const cancelOk = await postSuperEventAction(
       makeReq(`http://admin.g10.picity.vn/api/super/events/${eventToCancelId}/action`, {
         method: "POST",
@@ -489,6 +489,7 @@ describe("Super Admin Event Management Group 10 (§10.8, §10.6, §10.7)", () =>
     );
     expect(cancelOk.status).toBe(200);
     const cancelJson = await cancelOk.json();
+    expect(cancelJson.event.status).toBe("CANCELLED");
     expect(cancelJson.cancelledRegistrationsCount).toBe(1);
     const [regAfterCancel] = await db
       .select()
@@ -496,7 +497,7 @@ describe("Super Admin Event Management Group 10 (§10.8, §10.6, §10.7)", () =>
       .where(eq(schema.registrations.id, regCancelId));
     expect(regAfterCancel.status).toBe("CANCELLED");
 
-    // 8. Expired 30d restore window -> 422 RESTORE_WINDOW_EXPIRED, and cron hard-purge removes event while keeping audit
+    // 8. Expired 30d restore window -> 422 RESTORE_WINDOW_EXPIRED, and manual 2-step hard-delete removes event while keeping audit (§21)
     const restoreExpired = await postSuperEventAction(
       makeReq(`http://admin.g10.picity.vn/api/super/events/${eventToPurgeId}/action`, {
         method: "POST",
@@ -508,8 +509,18 @@ describe("Super Admin Event Management Group 10 (§10.8, §10.6, §10.7)", () =>
     expect(restoreExpired.status).toBe(422);
     expect((await restoreExpired.json()).error.code).toBe("RESTORE_WINDOW_EXPIRED");
 
-    const purgedCount = await purgeExpiredDeletedEvents(superAdminId);
-    expect(purgedCount).toBeGreaterThanOrEqual(1);
+    const hardRes = await hardDeleteSuperEventRoute(
+      makeReq(`http://admin.g10.picity.vn/api/super/events/${eventToPurgeId}/hard-delete`, {
+        method: "DELETE",
+        headers: { "x-user-id": superAdminId },
+        body: {
+          reason: "Xoá cứng thủ công sau 30 ngày hết hạn khôi phục",
+          confirmName: `Sự kiện Hết Hạn Purge ${suffix}`,
+        },
+      }),
+      { params: Promise.resolve({ id: eventToPurgeId }) }
+    );
+    expect(hardRes.status).toBe(200);
     const [afterPurge] = await db
       .select()
       .from(schema.events)

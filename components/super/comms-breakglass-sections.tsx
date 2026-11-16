@@ -32,12 +32,13 @@ export function CommsSection({
 
   const loadComms = useCallback(async () => {
     try {
-      const res = await fetch("/api/super/comms");
-      const json = await res.json();
-      if (res.ok) {
-        setAnnouncements(json.announcements || []);
-        setSupportRequests(json.supportRequests || []);
-      }
+      const [annRes, ticRes] = await Promise.all([
+        fetch("/api/super/announcements"),
+        fetch("/api/super/support-tickets"),
+      ]);
+      const [annJson, ticJson] = await Promise.all([annRes.json(), ticRes.json()]);
+      if (annRes.ok) setAnnouncements(annJson.announcements || []);
+      if (ticRes.ok) setSupportRequests(ticJson.tickets || []);
     } catch {
       // ignore
     }
@@ -50,10 +51,16 @@ export function CommsSection({
   async function handleCreateAnnouncement(e: React.FormEvent) {
     e.preventDefault();
     try {
-      const res = await fetch("/api/super/comms", {
+      const res = await fetch("/api/super/announcements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "announcement", ...annForm }),
+        body: JSON.stringify({
+          tenantId: annForm.targetScope === "TENANT" ? annForm.targetTenantId : null,
+          planTarget: annForm.targetScope === "PLAN" ? annForm.targetPlanKey : null,
+          severity: annForm.severity,
+          title: annForm.title,
+          body: annForm.content,
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || "Không thể gửi thông báo");
@@ -74,11 +81,14 @@ export function CommsSection({
 
   async function handleToggleAnnouncement(id: string, isActive: boolean) {
     try {
-      const res = await fetch("/api/super/comms", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "announcement", id, isActive }),
-      });
+      const res = await fetch(
+        isActive ? "/api/super/announcements" : "/api/super/announcements",
+        {
+          method: isActive ? "PATCH" : "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(isActive ? { id, isActive: true } : { id }),
+        }
+      );
       if (!res.ok) throw new Error("Lỗi cập nhật thông báo");
       await loadComms();
     } catch (err: any) {
@@ -89,10 +99,14 @@ export function CommsSection({
   async function handleCreateSupport(e: React.FormEvent) {
     e.preventDefault();
     try {
-      const res = await fetch("/api/super/comms", {
+      const res = await fetch("/api/super/support-tickets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "support", ...supForm }),
+        body: JSON.stringify({
+          tenantId: supForm.tenantId,
+          title: supForm.subject,
+          content: supForm.description,
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || "Lỗi ghi nhận yêu cầu");
@@ -106,10 +120,10 @@ export function CommsSection({
 
   async function handleSupportStatus(id: string, status: string) {
     try {
-      const res = await fetch("/api/super/comms", {
+      const res = await fetch("/api/super/support-tickets", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "support", id, status }),
+        body: JSON.stringify({ id, status }),
       });
       if (!res.ok) throw new Error("Lỗi cập nhật trạng thái");
       await loadComms();

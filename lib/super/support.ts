@@ -16,10 +16,13 @@ export async function listSuperAnnouncements() {
       id: schema.tenantAnnouncements.id,
       targetScope: schema.tenantAnnouncements.targetScope,
       targetPlanKey: schema.tenantAnnouncements.targetPlanKey,
+      planTarget: schema.tenantAnnouncements.planTarget,
       targetTenantId: schema.tenantAnnouncements.targetTenantId,
+      tenantId: schema.tenantAnnouncements.tenantId,
       targetTenantName: schema.tenants.name,
       title: schema.tenantAnnouncements.title,
       content: schema.tenantAnnouncements.content,
+      body: schema.tenantAnnouncements.body,
       severity: schema.tenantAnnouncements.severity,
       isActive: schema.tenantAnnouncements.isActive,
       startsAt: schema.tenantAnnouncements.startsAt,
@@ -28,7 +31,10 @@ export async function listSuperAnnouncements() {
       createdAt: schema.tenantAnnouncements.createdAt,
     })
     .from(schema.tenantAnnouncements)
-    .leftJoin(schema.tenants, eq(schema.tenantAnnouncements.targetTenantId, schema.tenants.id))
+    .leftJoin(
+      schema.tenants,
+      sql`${schema.tenants.id} = COALESCE(${schema.tenantAnnouncements.tenantId}, ${schema.tenantAnnouncements.targetTenantId})`
+    )
     .orderBy(desc(schema.tenantAnnouncements.createdAt))
     .limit(50);
 }
@@ -38,17 +44,34 @@ export async function createSuperAnnouncement(
   input: {
     targetScope?: "ALL" | "PLAN" | "TENANT";
     targetPlanKey?: string | null;
+    planTarget?: string | null;
     targetTenantId?: string | null;
+    tenantId?: string | null;
     title: string;
-    content: string;
+    content?: string;
+    body?: string;
     severity?: "INFO" | "WARNING" | "URGENT";
     expiresAt?: string | null;
   },
   ip?: string | null
 ) {
   const title = input.title?.trim();
-  const content = input.content?.trim();
-  const targetScope = input.targetScope || "ALL";
+  const content = (input.body ?? input.content)?.trim();
+  const explicitTenantId = (input.tenantId ?? input.targetTenantId)?.trim() || null;
+  const explicitPlanTarget = (input.planTarget ?? input.targetPlanKey)?.trim().toUpperCase() || null;
+
+  if (explicitTenantId && explicitPlanTarget) {
+    throw createSupportError(
+      "Chỉ được chọn tối đa 1 trong 2: tổ chức (tenantId) hoặc gói (planTarget).",
+      422,
+      "VALIDATION_ERROR"
+    );
+  }
+
+  let targetScope = input.targetScope || (explicitTenantId ? "TENANT" : explicitPlanTarget ? "PLAN" : "ALL");
+  if (explicitTenantId) targetScope = "TENANT";
+  else if (explicitPlanTarget) targetScope = "PLAN";
+
   const severity = input.severity || "INFO";
 
   if (!title || title.length < 3 || !content || content.length < 5) {
@@ -57,21 +80,27 @@ export async function createSuperAnnouncement(
   if (!["ALL", "PLAN", "TENANT"].includes(targetScope)) {
     throw createSupportError("Phạm vi thông báo không hợp lệ.", 422, "VALIDATION_ERROR");
   }
-  if (targetScope === "PLAN" && !input.targetPlanKey?.trim()) {
+  if (targetScope === "PLAN" && !explicitPlanTarget) {
     throw createSupportError("Vui lòng chọn mã gói nhận thông báo.", 422, "VALIDATION_ERROR");
   }
-  if (targetScope === "TENANT" && !input.targetTenantId?.trim()) {
+  if (targetScope === "TENANT" && !explicitTenantId) {
     throw createSupportError("Vui lòng chọn tổ chức nhận thông báo.", 422, "VALIDATION_ERROR");
   }
+
+  const finalPlan = targetScope === "PLAN" ? explicitPlanTarget : null;
+  const finalTenantId = targetScope === "TENANT" ? explicitTenantId : null;
 
   const [created] = await db
     .insert(schema.tenantAnnouncements)
     .values({
       targetScope,
-      targetPlanKey: targetScope === "PLAN" ? input.targetPlanKey!.trim().toUpperCase() : null,
-      targetTenantId: targetScope === "TENANT" ? input.targetTenantId!.trim() : null,
+      targetPlanKey: finalPlan,
+      planTarget: finalPlan,
+      targetTenantId: finalTenantId,
+      tenantId: finalTenantId,
       title,
       content,
+      body: content,
       severity: ["INFO", "WARNING", "URGENT"].includes(severity) ? severity : "INFO",
       isActive: true,
       expiresAt: input.expiresAt || null,
@@ -80,14 +109,15 @@ export async function createSuperAnnouncement(
     .returning();
 
   await logAudit({
-    tenantId: created.targetTenantId,
+    tenantId: finalTenantId,
     actorUserId,
-    action: "super.announcement.create",
+    action: "announcement.send",
     entityType: "tenant_announcement",
     entityId: created.id,
     detail: {
       targetScope: created.targetScope,
-      targetPlanKey: created.targetPlanKey,
+      planTarget: finalPlan,
+      tenantId: finalTenantId,
       severity: created.severity,
       title: created.title,
     },
@@ -95,6 +125,63 @@ export async function createSuperAnnouncement(
   });
 
   return created;
+}
+
+export async function updateSuperAnnouncement(
+  actorUserId: string,
+  announcementId: string,
+  input: {
+    title?: string;
+    body?: string;
+    content?: string;
+    isActive?: boolean;
+    expiresAt?: string | null;
+  },
+  ip?: string | null
+) {
+  const [existing] = await db
+    .select()
+    .from(schema.tenantAnnouncements)
+    .where(eq(schema.tenantAnnouncements.id, announcementId))
+    .limit(1);
+
+  if (!existing) {
+    throw createSupportError("Thông báo không tồn tại.", 404, "NOT_FOUND");
+  }
+
+  const updates: Record<string, any> = {};
+  if (input.title !== undefined) {
+    const clean = input.title.trim();
+    if (clean.length < 3) throw createSupportError("Tiêu đề phải tối thiểu 3 ký tự.", 422, "VALIDATION_ERROR");
+    updates.title = clean;
+  }
+  const nextBody = input.body ?? input.content;
+  if (nextBody !== undefined) {
+    const clean = nextBody.trim();
+    if (clean.length < 5) throw createSupportError("Nội dung thông báo phải tối thiểu 5 ký tự.", 422, "VALIDATION_ERROR");
+    updates.content = clean;
+    updates.body = clean;
+  }
+  if (input.isActive !== undefined) updates.isActive = Boolean(input.isActive);
+  if (input.expiresAt !== undefined) updates.expiresAt = input.expiresAt || null;
+
+  const [updated] = await db
+    .update(schema.tenantAnnouncements)
+    .set(updates)
+    .where(eq(schema.tenantAnnouncements.id, announcementId))
+    .returning();
+
+  await logAudit({
+    tenantId: updated.tenantId ?? updated.targetTenantId,
+    actorUserId,
+    action: "super.announcement.update",
+    entityType: "tenant_announcement",
+    entityId: updated.id,
+    detail: { isActive: updated.isActive, title: updated.title },
+    ip,
+  });
+
+  return updated;
 }
 
 export async function toggleSuperAnnouncement(
@@ -150,6 +237,7 @@ export async function getActiveAnnouncementsForTenant(tenantId: string) {
       id: schema.tenantAnnouncements.id,
       title: schema.tenantAnnouncements.title,
       content: schema.tenantAnnouncements.content,
+      body: schema.tenantAnnouncements.body,
       severity: schema.tenantAnnouncements.severity,
       targetScope: schema.tenantAnnouncements.targetScope,
       startsAt: schema.tenantAnnouncements.startsAt,
@@ -163,15 +251,13 @@ export async function getActiveAnnouncementsForTenant(tenantId: string) {
         sql`${schema.tenantAnnouncements.startsAt} <= ${nowIso}::timestamptz`,
         sql`(${schema.tenantAnnouncements.expiresAt} IS NULL OR ${schema.tenantAnnouncements.expiresAt} > ${nowIso}::timestamptz)`,
         or(
-          eq(schema.tenantAnnouncements.targetScope, "ALL"),
           and(
-            eq(schema.tenantAnnouncements.targetScope, "PLAN"),
-            eq(schema.tenantAnnouncements.targetPlanKey, effectivePlan)
+            eq(schema.tenantAnnouncements.targetScope, "ALL"),
+            sql`COALESCE(${schema.tenantAnnouncements.tenantId}, ${schema.tenantAnnouncements.targetTenantId}) IS NULL`,
+            sql`COALESCE(${schema.tenantAnnouncements.planTarget}, ${schema.tenantAnnouncements.targetPlanKey}) IS NULL`
           ),
-          and(
-            eq(schema.tenantAnnouncements.targetScope, "TENANT"),
-            eq(schema.tenantAnnouncements.targetTenantId, tenantId)
-          )
+          sql`UPPER(COALESCE(${schema.tenantAnnouncements.planTarget}, ${schema.tenantAnnouncements.targetPlanKey})) = ${effectivePlan}`,
+          sql`COALESCE(${schema.tenantAnnouncements.tenantId}, ${schema.tenantAnnouncements.targetTenantId}) = ${tenantId}::uuid`
         )
       )
     )
@@ -180,45 +266,58 @@ export async function getActiveAnnouncementsForTenant(tenantId: string) {
 }
 
 export async function listSupportRequests(statusFilter?: string) {
-  return await db
+  const rows = await db
     .select({
-      id: schema.supportRequests.id,
-      tenantId: schema.supportRequests.tenantId,
+      id: schema.supportTickets.id,
+      tenantId: schema.supportTickets.tenantId,
       tenantName: schema.tenants.name,
       tenantSlug: schema.tenants.slug,
-      subject: schema.supportRequests.subject,
-      description: schema.supportRequests.description,
-      channel: schema.supportRequests.channel,
-      priority: schema.supportRequests.priority,
-      status: schema.supportRequests.status,
-      internalNotes: schema.supportRequests.internalNotes,
-      resolvedAt: schema.supportRequests.resolvedAt,
-      createdAt: schema.supportRequests.createdAt,
-      updatedAt: schema.supportRequests.updatedAt,
+      title: schema.supportTickets.title,
+      content: schema.supportTickets.content,
+      status: schema.supportTickets.status,
+      createdBy: schema.supportTickets.createdBy,
+      resolvedBy: schema.supportTickets.resolvedBy,
+      resolvedAt: schema.supportTickets.resolvedAt,
+      createdAt: schema.supportTickets.createdAt,
+      updatedAt: schema.supportTickets.updatedAt,
     })
-    .from(schema.supportRequests)
-    .leftJoin(schema.tenants, eq(schema.supportRequests.tenantId, schema.tenants.id))
-    .where(statusFilter ? eq(schema.supportRequests.status, statusFilter) : undefined)
-    .orderBy(desc(schema.supportRequests.createdAt))
+    .from(schema.supportTickets)
+    .leftJoin(schema.tenants, eq(schema.supportTickets.tenantId, schema.tenants.id))
+    .where(
+      statusFilter && ["OPEN", "IN_PROGRESS", "RESOLVED"].includes(statusFilter.toUpperCase())
+        ? eq(schema.supportTickets.status, statusFilter.toUpperCase() as any)
+        : undefined
+    )
+    .orderBy(desc(schema.supportTickets.createdAt))
     .limit(100);
+
+  return rows.map((r) => ({
+    ...r,
+    subject: r.title,
+    description: r.content,
+    channel: "EMAIL",
+    priority: "NORMAL",
+  }));
 }
 
 export async function createSupportRequest(
   actorUserId: string,
   input: {
     tenantId: string;
-    subject: string;
-    description: string;
+    title?: string;
+    content?: string;
+    subject?: string;
+    description?: string;
     channel?: string;
     priority?: string;
     internalNotes?: string;
   },
   ip?: string | null
 ) {
-  const subject = input.subject?.trim();
-  const description = input.description?.trim();
-  if (!input.tenantId || !subject || !description) {
-    throw createSupportError("Vui lòng chọn tổ chức, nhập tiêu đề và mô tả yêu cầu hỗ trợ.", 422, "VALIDATION_ERROR");
+  const title = (input.title ?? input.subject)?.trim();
+  const content = (input.content ?? input.description)?.trim();
+  if (!input.tenantId || !title || !content) {
+    throw createSupportError("Vui lòng chọn tổ chức, nhập tiêu đề và nội dung yêu cầu hỗ trợ.", 422, "VALIDATION_ERROR");
   }
 
   const [tenant] = await db
@@ -231,33 +330,31 @@ export async function createSupportRequest(
   }
 
   const [created] = await db
-    .insert(schema.supportRequests)
+    .insert(schema.supportTickets)
     .values({
       tenantId: input.tenantId,
-      subject,
-      description,
-      channel: (input.channel || "EMAIL").trim().toUpperCase(),
-      priority: ["LOW", "NORMAL", "HIGH", "URGENT"].includes((input.priority || "").toUpperCase())
-        ? input.priority!.toUpperCase()
-        : "NORMAL",
+      title,
+      content,
       status: "OPEN",
-      internalNotes: input.internalNotes?.trim() || null,
       createdBy: actorUserId,
-      updatedBy: actorUserId,
     })
     .returning();
 
   await logAudit({
     tenantId: created.tenantId,
     actorUserId,
-    action: "super.support_request.create",
-    entityType: "support_request",
+    action: "super.support_ticket.create",
+    entityType: "support_ticket",
     entityId: created.id,
-    detail: { subject: created.subject, priority: created.priority, channel: created.channel },
+    detail: { title: created.title },
     ip,
   });
 
-  return created;
+  return {
+    ...created,
+    subject: created.title,
+    description: created.content,
+  };
 }
 
 export async function updateSupportRequest(
@@ -265,15 +362,15 @@ export async function updateSupportRequest(
   requestId: string,
   input: {
     status?: "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
-    priority?: "LOW" | "NORMAL" | "HIGH" | "URGENT";
+    priority?: string;
     internalNotes?: string | null;
   },
   ip?: string | null
 ) {
   const [existing] = await db
     .select()
-    .from(schema.supportRequests)
-    .where(eq(schema.supportRequests.id, requestId))
+    .from(schema.supportTickets)
+    .where(eq(schema.supportTickets.id, requestId))
     .limit(1);
 
   if (!existing) {
@@ -282,38 +379,40 @@ export async function updateSupportRequest(
 
   const nowIso = new Date().toISOString();
   const updates: Record<string, any> = {
-    updatedBy: actorUserId,
     updatedAt: nowIso,
   };
 
-  if (input.status && ["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"].includes(input.status)) {
-    updates.status = input.status;
-    if ((input.status === "RESOLVED" || input.status === "CLOSED") && !existing.resolvedAt) {
-      updates.resolvedAt = nowIso;
+  const normalizedStatus = input.status === "CLOSED" ? "RESOLVED" : input.status;
+  if (normalizedStatus && ["OPEN", "IN_PROGRESS", "RESOLVED"].includes(normalizedStatus)) {
+    updates.status = normalizedStatus;
+    if (normalizedStatus === "RESOLVED") {
+      updates.resolvedAt = existing.resolvedAt || nowIso;
+      updates.resolvedBy = actorUserId;
+    } else {
+      updates.resolvedAt = null;
+      updates.resolvedBy = null;
     }
-  }
-  if (input.priority && ["LOW", "NORMAL", "HIGH", "URGENT"].includes(input.priority)) {
-    updates.priority = input.priority;
-  }
-  if (input.internalNotes !== undefined) {
-    updates.internalNotes = input.internalNotes?.trim() || null;
   }
 
   const [updated] = await db
-    .update(schema.supportRequests)
+    .update(schema.supportTickets)
     .set(updates)
-    .where(eq(schema.supportRequests.id, requestId))
+    .where(eq(schema.supportTickets.id, requestId))
     .returning();
 
   await logAudit({
     tenantId: updated.tenantId,
     actorUserId,
-    action: "super.support_request.update",
-    entityType: "support_request",
+    action: "super.support_ticket.update",
+    entityType: "support_ticket",
     entityId: updated.id,
-    detail: { status: updated.status, priority: updated.priority },
+    detail: { status: updated.status },
     ip,
   });
 
-  return updated;
+  return {
+    ...updated,
+    subject: updated.title,
+    description: updated.content,
+  };
 }

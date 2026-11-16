@@ -209,13 +209,11 @@ describe("Super Admin Console 9 Groups & 4 Hard Limits (§10.8)", () => {
       await db.delete(schema.tenantAnnouncements).where(eq(schema.tenantAnnouncements.id, announcementId));
     }
     if (supportReqId) {
+      await db.delete(schema.supportTickets).where(eq(schema.supportTickets.id, supportReqId));
       await db.delete(schema.supportRequests).where(eq(schema.supportRequests.id, supportReqId));
     }
     if (templateKey) {
       await db.delete(schema.invitationTemplates).where(eq(schema.invitationTemplates.key, templateKey));
-    }
-    if (customPlanKey) {
-      await db.delete(schema.planCatalog).where(eq(schema.planCatalog.key, customPlanKey));
     }
     if (createdTenantIds.length > 0) {
       await db.delete(schema.breakGlassSessions).where(inArray(schema.breakGlassSessions.tenantId, createdTenantIds));
@@ -280,23 +278,20 @@ describe("Super Admin Console 9 Groups & 4 Hard Limits (§10.8)", () => {
     expect(buf.byteLength).toBeGreaterThan(200);
   });
 
-  it("Group 3: Plan Catalog CRUD creates custom plan, updates 4 limits, and blocks inactive plan on new tenants", async () => {
-    customPlanKey = `BIZ_${suffix.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}`.toUpperCase();
+  it("Group 3: Phase 1 locks Plan Catalog to 4 fixed tiers (INTERNAL/STANDARD/PREMIUM/CUSTOM) — blocks creating or disabling plans", async () => {
     const createRes = await postPlan(
       makeReq("http://admin.10-8.picity.vn/api/super/plans", {
         method: "POST",
         headers: { "x-user-id": superAdminId },
         body: {
-          key: customPlanKey,
-          name: "Gói Doanh Nghiệp Test",
+          key: `BIZ_${suffix.slice(-4)}`,
+          name: "Không được tạo gói mới ở Phase 1",
           maxOpenEvents: 15,
-          maxRegistrationsPerEvent: 4000,
-          maxCustomDomainsPerEvent: 3,
-          maxUsers: 25,
         },
       })
     );
-    expect(createRes.status).toBe(201);
+    expect(createRes.status).toBe(405);
+    expect((await createRes.json()).error.code).toBe("PLAN_CREATION_DISABLED");
 
     const listRes = await getPlans(
       makeReq("http://admin.10-8.picity.vn/api/super/plans", {
@@ -305,38 +300,20 @@ describe("Super Admin Console 9 Groups & 4 Hard Limits (§10.8)", () => {
     );
     expect(listRes.status).toBe(200);
     const listJson = await listRes.json();
-    expect(listJson.plans.some((p: any) => p.key === customPlanKey)).toBe(true);
+    const keys = listJson.plans.map((p: any) => p.key).sort();
+    expect(keys).toEqual(["CUSTOM", "INTERNAL", "PREMIUM", "STANDARD"]);
 
-    // Deactivate plan -> existing tenants untouched, new tenants rejected with 422 PLAN_INACTIVE
+    // Disabling fixed plan is forbidden in Phase 1
     const patchRes = await patchPlan(
-      makeReq(`http://admin.10-8.picity.vn/api/super/plans/${customPlanKey}`, {
+      makeReq("http://admin.10-8.picity.vn/api/super/plans/STANDARD", {
         method: "PATCH",
         headers: { "x-user-id": superAdminId },
         body: { isActive: false },
       }),
-      { params: Promise.resolve({ key: customPlanKey }) }
+      { params: Promise.resolve({ key: "STANDARD" }) }
     );
-    expect(patchRes.status).toBe(200);
-
-    const blockedTenantRes = await postTenant(
-      makeReq("http://admin.10-8.picity.vn/api/super/tenants", {
-        method: "POST",
-        headers: { "x-user-id": superAdminId },
-        body: {
-          name: "Inactive Plan Org",
-          slug: `inactive-${suffix}`,
-          planKey: customPlanKey,
-          contactName: "Test Contact",
-          contactPhone: "0901112233",
-          contactEmail: `c-inactive-${suffix}@example.vn`,
-          adminName: "Admin Inactive",
-          adminEmail: `a-inactive-${suffix}@example.vn`,
-        },
-      })
-    );
-    expect(blockedTenantRes.status).toBe(422);
-    const blockedJson = await blockedTenantRes.json();
-    expect(blockedJson.error.code).toBe("PLAN_INACTIVE");
+    expect(patchRes.status).toBe(422);
+    expect((await patchRes.json()).error.code).toBe("PLAN_DISABLE_FORBIDDEN");
   });
 
   it("Group 4 + Hard Limits #1 & #3: Global user search, detail, session revocation, no self-lock/last-admin lock, never leaks password", async () => {

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
@@ -91,19 +91,42 @@ export async function startBreakGlassSession(
     throw createBreakGlassError("Tổ chức không tồn tại.", 404, "TENANT_NOT_FOUND");
   }
 
-  // Close any previous open break-glass sessions for the same Super Admin + Tenant
+  // Auto-close only expired un-ended sessions; reject if an active session is already open (§9.3 API #45)
   const now = new Date();
   const nowIso = now.toISOString();
+
   await db
     .update(schema.breakGlassSessions)
-    .set({ endedAt: nowIso, endedBy: actorUserId })
+    .set({ endedAt: schema.breakGlassSessions.expiresAt, endedBy: actorUserId })
     .where(
       and(
         eq(schema.breakGlassSessions.superAdminId, actorUserId),
         eq(schema.breakGlassSessions.tenantId, tenant.id),
-        isNull(schema.breakGlassSessions.endedAt)
+        isNull(schema.breakGlassSessions.endedAt),
+        lte(schema.breakGlassSessions.expiresAt, nowIso)
       )
     );
+
+  const [openSession] = await db
+    .select({ id: schema.breakGlassSessions.id, expiresAt: schema.breakGlassSessions.expiresAt })
+    .from(schema.breakGlassSessions)
+    .where(
+      and(
+        eq(schema.breakGlassSessions.superAdminId, actorUserId),
+        eq(schema.breakGlassSessions.tenantId, tenant.id),
+        isNull(schema.breakGlassSessions.endedAt),
+        gt(schema.breakGlassSessions.expiresAt, nowIso)
+      )
+    )
+    .limit(1);
+
+  if (openSession) {
+    throw createBreakGlassError(
+      "Bạn đang có 1 phiên hỗ trợ khẩn cấp (break-glass) đang mở cho tổ chức này. Vui lòng kết thúc phiên cũ trước khi mở phiên mới.",
+      409,
+      "BREAK_GLASS_ALREADY_OPEN"
+    );
+  }
 
   // Collect tenant Admins + contactEmail to send automatic break-glass alert email (§10.8 Group 9)
   const tenantAdmins = await db

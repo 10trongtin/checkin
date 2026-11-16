@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
 import { OverviewSection, SuperTabKey } from "./overview-section";
@@ -153,6 +153,17 @@ export function SuperConsole() {
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditTenantFilter, setAuditTenantFilter] = useState("");
   const [auditActionFilter, setAuditActionFilter] = useState("");
+
+  // Compact Menu (§18.17 + §10.9): Sidebar, Accounts Sub-view, Ctrl+K Search, Help Modal, Mobile Drawer
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [accountsSubTab, setAccountsSubTab] = useState<"users" | "admins">("users");
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [globalQuery, setGlobalQuery] = useState("");
+  const [globalResults, setGlobalResults] = useState<any[]>([]);
+  const [globalSearching, setGlobalSearching] = useState(false);
+  const globalInputRef = useRef<HTMLInputElement | null>(null);
   const [auditFrom, setAuditFrom] = useState("");
   const [auditTo, setAuditTo] = useState("");
 
@@ -277,6 +288,44 @@ export function SuperConsole() {
     if (activeTab === "accounts") loadSuperAdmins();
     if (activeTab === "compliance") loadAuditLogs();
   }, [activeTab, loadOverview, loadSystemSettings, loadSuperAdmins, loadAuditLogs]);
+
+  // Ctrl+K / Cmd+K global search shortcut (§18.17)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setGlobalSearchOpen(true);
+        setTimeout(() => globalInputRef.current?.focus(), 20);
+      } else if (e.key === "Escape") {
+        setGlobalSearchOpen(false);
+        setHelpOpen(false);
+        setMobileMoreOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const q = globalQuery.trim();
+    if (!q) {
+      setGlobalResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setGlobalSearching(true);
+      try {
+        const res = await fetch(`/api/super/search?q=${encodeURIComponent(q)}`);
+        const json = await res.json();
+        if (res.ok) setGlobalResults((json.results || []).slice(0, 8));
+      } catch {
+        // ignore
+      } finally {
+        setGlobalSearching(false);
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [globalQuery]);
 
   async function openAlertUsersDrilldown(kind: "pending" | "locked") {
     setAlertUsersModal({ kind, users: [], loading: true });
@@ -485,15 +534,21 @@ export function SuperConsole() {
     setSavingFlags(true);
     setFeedback(null);
     try {
-      const res = await fetch(`/api/super/tenants/${flagsTarget.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ featureFlags: editFlags }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || "Lỗi cập nhật Feature Flags");
+      for (const [featureKey, enabled] of Object.entries(editFlags)) {
+        const res = await fetch("/api/super/feature-flags", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tenantId: flagsTarget.id,
+            featureKey,
+            enabled: Boolean(enabled),
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error?.message || "Lỗi cập nhật Feature Flags");
+      }
       setFlagsTarget(null);
-      setFeedback({ type: "ok", message: `Đã cập nhật Feature Flags cho "${flagsTarget.name}".` });
+      setFeedback({ type: "ok", message: `Đã cập nhật Feature Flags cho "${flagsTarget.name}" (đã ghi Audit Log).` });
       await loadTenants();
     } catch (err: any) {
       setFeedback({ type: "err", message: err.message });
@@ -554,168 +609,433 @@ export function SuperConsole() {
     }
   }
 
+  const alertCounts = {
+    tenants:
+      (overview?.alerts?.expiringTenantsCount ?? 0) +
+      (overview?.alerts?.quotaAlertTenantsCount ?? 0),
+    accounts:
+      (summary.pendingInviteUsersCount ?? 0) + (summary.tempLockedUsersCount ?? 0),
+    system:
+      (overview?.alerts?.emailErrors24h ?? 0) + (overview?.alerts?.queueIssueCount ?? 0),
+  };
+  const totalBellAlerts = alertCounts.tenants + alertCounts.accounts + alertCounts.system;
+
+  const activeGroup: "overview" | "tenants" | "events" | "accounts" | "system" =
+    activeTab === "overview"
+      ? "overview"
+      : activeTab === "tenants" || activeTab === "plans"
+        ? "tenants"
+        : activeTab === "events"
+          ? "events"
+          : activeTab === "accounts"
+            ? "accounts"
+            : "system";
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            Bảng điều phối SaaS (Super Admin Console — 9 nhóm §10.8)
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Tổng quan vận hành, tổ chức, gói dịch vụ, tài khoản, cấu hình hệ thống, giám sát, tuân thủ, hỗ trợ &amp; Break-glass.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          className="px-4 py-2.5 rounded-xl text-xs font-bold text-white shadow-sm hover:opacity-95 cursor-pointer"
-          style={{ backgroundColor: "#0A2969" }}
-        >
-          + Tạo tổ chức mới
-        </button>
-      </div>
-
-      {/* Clickable KPI Strip (§10.6) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter("ALL");
-            setCreatedThisMonthOnly(false);
-            setExpiringSoonOnly(false);
-            setActiveTab("tenants");
-          }}
-          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-blue-400 cursor-pointer"
-        >
-          <span className="text-[11px] font-bold uppercase text-slate-500">Tổng tổ chức</span>
-          <div className="text-2xl font-black text-slate-900 mt-1">{summary.totalTenants}</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter("ACTIVE");
-            setCreatedThisMonthOnly(false);
-            setExpiringSoonOnly(false);
-            setActiveTab("tenants");
-          }}
-          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-emerald-400 cursor-pointer"
-        >
-          <span className="text-[11px] font-bold uppercase text-slate-500">Đang hoạt động</span>
-          <div className="text-2xl font-black text-emerald-700 mt-1">{summary.activeTenants}</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter("SUSPENDED");
-            setCreatedThisMonthOnly(false);
-            setExpiringSoonOnly(false);
-            setActiveTab("tenants");
-          }}
-          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-rose-400 cursor-pointer"
-        >
-          <span className="text-[11px] font-bold uppercase text-slate-500">Đang tạm khoá</span>
-          <div className="text-2xl font-black text-rose-600 mt-1">{summary.suspendedTenants}</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter("ALL");
-            setCreatedThisMonthOnly(true);
-            setExpiringSoonOnly(false);
-            setActiveTab("tenants");
-          }}
-          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-blue-400 cursor-pointer"
-        >
-          <span className="text-[11px] font-bold uppercase text-slate-500">Mới tháng này</span>
-          <div className="text-2xl font-black text-blue-900 mt-1">{summary.newTenantsThisMonth}</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openAlertUsersDrilldown("pending")}
-          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-amber-400 cursor-pointer"
-        >
-          <span className="text-[11px] font-bold uppercase text-slate-500">Chưa đặt MK</span>
-          <div className="text-2xl font-black text-amber-600 mt-1">{summary.pendingInviteUsersCount}</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openAlertUsersDrilldown("locked")}
-          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-orange-400 cursor-pointer"
-        >
-          <span className="text-[11px] font-bold uppercase text-slate-500">Đang khoá tạm</span>
-          <div className="text-2xl font-black text-orange-600 mt-1">{summary.tempLockedUsersCount}</div>
-        </button>
-      </div>
-
-      {/* Tabs — 10 Functional Groups (§10.8) */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
-        {(
-          [
-            { key: "overview", label: "1. Tổng quan" },
-            { key: "tenants", label: `2. Khách thuê (${total})` },
-            { key: "plans", label: "3. Gói dịch vụ" },
-            { key: "accounts", label: "4. Tài khoản" },
-            { key: "settings", label: "5. Cấu hình & Mẫu" },
-            { key: "ops", label: "6. Giám sát & Queue" },
-            { key: "compliance", label: "7. Bảo mật & Tuân thủ" },
-            { key: "support", label: "8. Hỗ trợ & Thông báo" },
-            { key: "break-glass", label: "9. Break-glass" },
-            { key: "events", label: "10. Sự kiện" },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setActiveTab(tab.key)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-              activeTab === tab.key
-                ? "text-white shadow-xs"
-                : "text-slate-600 bg-white border border-slate-200 hover:bg-slate-50"
-            }`}
-            style={
-              activeTab === tab.key
-                ? { backgroundColor: tab.key === "break-glass" ? "#b91c1c" : "#0A2969" }
-                : undefined
-            }
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {feedback && (
-        <div
-          role={feedback.type === "ok" ? "status" : "alert"}
-          className={`p-3.5 rounded-xl border text-xs font-medium ${
-            feedback.type === "ok"
-              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-              : "bg-rose-50 border-rose-200 text-rose-800"
+    <div className="min-h-[82vh] pb-20 md:pb-6">
+      <div className="flex items-start gap-6">
+        {/* Desktop Collapsible Sidebar: 5 Top-Level Menu Items (§10.9 + §18.17) */}
+        <aside
+          aria-label="Menu Super Admin"
+          className={`hidden md:flex flex-col shrink-0 bg-white border border-slate-200 rounded-2xl p-2.5 sticky top-4 transition-all ${
+            sidebarCollapsed ? "w-[64px]" : "w-[220px]"
           }`}
         >
-          {feedback.message}
-        </div>
-      )}
+          <div className="flex items-center justify-between px-1.5 py-1.5 mb-2 border-b border-slate-100">
+            {!sidebarCollapsed && (
+              <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500">
+                Điều hướng
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((c) => !c)}
+              title={sidebarCollapsed ? "Mở rộng menu" : "Thu gọn menu"}
+              className="w-8 h-8 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 flex items-center justify-center text-xs font-bold cursor-pointer mx-auto md:mx-0"
+            >
+              {sidebarCollapsed ? "»" : "«"}
+            </button>
+          </div>
 
-      {/* TAB 1: PLATFORM OVERVIEW (Group 1 — §10.8) */}
-      {activeTab === "overview" && (
-        <OverviewSection
-          overview={overview}
-          loading={overviewLoading}
-          onRefresh={loadOverview}
-          onNavigateTab={setActiveTab}
-        />
-      )}
+          <nav className="space-y-1 text-xs">
+            {/* 1. Tổng quan */}
+            <button
+              type="button"
+              onClick={() => setActiveTab("overview")}
+              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl font-bold cursor-pointer transition-colors ${
+                activeGroup === "overview"
+                  ? "text-white"
+                  : "text-slate-700 hover:bg-slate-100"
+              }`}
+              style={activeGroup === "overview" ? { backgroundColor: "#0A2969" } : undefined}
+              title="Tổng quan"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <span aria-hidden>📊</span>
+                {!sidebarCollapsed && <span>Tổng quan</span>}
+              </span>
+            </button>
 
-      {/* TAB 1: TENANTS LIST (API #21) */}
-      {activeTab === "tenants" && (
-        <div className="space-y-4">
+            {/* 2. Khách thuê */}
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab("tenants")}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl font-bold cursor-pointer transition-colors ${
+                  activeGroup === "tenants"
+                    ? "text-white"
+                    : "text-slate-700 hover:bg-slate-100"
+                }`}
+                style={activeGroup === "tenants" ? { backgroundColor: "#0A2969" } : undefined}
+                title="Khách thuê"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <span aria-hidden>🏢</span>
+                  {!sidebarCollapsed && <span>Khách thuê</span>}
+                </span>
+                {!sidebarCollapsed && alertCounts.tenants > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                    {alertCounts.tenants}
+                  </span>
+                )}
+              </button>
+              {!sidebarCollapsed && activeGroup === "tenants" && (
+                <div className="pl-6 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("tenants")}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      activeTab === "tenants" ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Danh sách ({total})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("plans")}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      activeTab === "plans" ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Gói dịch vụ (4 gói)
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 3. Sự kiện */}
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setEventsInitStatus("ALL");
+                  setActiveTab("events");
+                }}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl font-bold cursor-pointer transition-colors ${
+                  activeGroup === "events"
+                    ? "text-white"
+                    : "text-slate-700 hover:bg-slate-100"
+                }`}
+                style={activeGroup === "events" ? { backgroundColor: "#0A2969" } : undefined}
+                title="Sự kiện"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <span aria-hidden>🎟️</span>
+                  {!sidebarCollapsed && <span>Sự kiện</span>}
+                </span>
+              </button>
+              {!sidebarCollapsed && activeGroup === "events" && (
+                <div className="pl-6 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEventsInitStatus("ALL");
+                      setActiveTab("events");
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      eventsInitStatus !== "DELETED" ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Tất cả sự kiện
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEventsInitStatus("DELETED");
+                      setActiveTab("events");
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      eventsInitStatus === "DELETED" ? "bg-rose-50 text-rose-800" : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Đã xoá (30 ngày)
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 4. Tài khoản */}
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab("accounts")}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl font-bold cursor-pointer transition-colors ${
+                  activeGroup === "accounts"
+                    ? "text-white"
+                    : "text-slate-700 hover:bg-slate-100"
+                }`}
+                style={activeGroup === "accounts" ? { backgroundColor: "#0A2969" } : undefined}
+                title="Tài khoản"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <span aria-hidden>👥</span>
+                  {!sidebarCollapsed && <span>Tài khoản</span>}
+                </span>
+                {!sidebarCollapsed && alertCounts.accounts > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                    {alertCounts.accounts}
+                  </span>
+                )}
+              </button>
+              {!sidebarCollapsed && activeGroup === "accounts" && (
+                <div className="pl-6 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setAccountsSubTab("users")}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      accountsSubTab === "users" ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Tất cả người dùng
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAccountsSubTab("admins")}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      accountsSubTab === "admins" ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Super Admin
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 5. Hệ thống */}
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab("settings")}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl font-bold cursor-pointer transition-colors ${
+                  activeGroup === "system"
+                    ? "text-white"
+                    : "text-slate-700 hover:bg-slate-100"
+                }`}
+                style={
+                  activeGroup === "system"
+                    ? { backgroundColor: activeTab === "break-glass" ? "#b91c1c" : "#0A2969" }
+                    : undefined
+                }
+                title="Hệ thống"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <span aria-hidden>⚙️</span>
+                  {!sidebarCollapsed && <span>Hệ thống</span>}
+                </span>
+                {!sidebarCollapsed && alertCounts.system > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                    {alertCounts.system}
+                  </span>
+                )}
+              </button>
+              {!sidebarCollapsed && activeGroup === "system" && (
+                <div className="pl-6 space-y-0.5">
+                  {(
+                    [
+                      { key: "settings", label: "Cấu hình" },
+                      { key: "ops", label: "Giám sát" },
+                      { key: "compliance", label: "Bảo mật & Audit" },
+                      { key: "support", label: "Thông báo & Hỗ trợ" },
+                      { key: "break-glass", label: "Break-glass" },
+                    ] as const
+                  ).map((sub) => (
+                    <button
+                      key={sub.key}
+                      type="button"
+                      onClick={() => setActiveTab(sub.key)}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                        activeTab === sub.key
+                          ? sub.key === "break-glass"
+                            ? "bg-rose-50 text-rose-800"
+                            : "bg-blue-50 text-blue-900"
+                          : "text-slate-600 hover:bg-slate-50"
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </nav>
+        </aside>
+
+        {/* Main Workspace */}
+        <main className="flex-1 min-w-0 space-y-5">
+          {/* Top Sticky Utility Header (§18.17: Ctrl+K Global Search, ?, Alerts Bell) */}
+          <header className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">
+                Super Admin Console
+              </h1>
+              <p className="text-[11px] text-slate-500">
+                Toàn quyền quản trị nền tảng · 5 mục điều hướng gọn
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setGlobalSearchOpen(true);
+                  setTimeout(() => globalInputRef.current?.focus(), 20);
+                }}
+                className="h-9 px-3 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-600 hover:bg-slate-100 inline-flex items-center gap-2 cursor-pointer"
+              >
+                <span>Tìm toàn hệ thống…</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-slate-700">
+                  Ctrl+K
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setHelpOpen(true)}
+                title="Hướng dẫn nhanh"
+                className="w-9 h-9 rounded-xl border border-slate-200 bg-white text-xs font-black text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                ?
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("overview")}
+                title="Cảnh báo vận hành"
+                className="relative h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <span aria-hidden>🔔</span>
+                {totalBellAlerts > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                    {totalBellAlerts}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="h-9 px-3.5 rounded-xl text-xs font-bold text-white shadow-sm hover:opacity-95 cursor-pointer"
+                style={{ backgroundColor: "#0A2969" }}
+              >
+                + Tạo khách thuê
+              </button>
+            </div>
+          </header>
+
+          {feedback && (
+            <div
+              role={feedback.type === "ok" ? "status" : "alert"}
+              className={`p-3.5 rounded-xl border text-xs font-medium ${
+                feedback.type === "ok"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                  : "bg-rose-50 border-rose-200 text-rose-800"
+              }`}
+            >
+              {feedback.message}
+            </div>
+          )}
+
+          {/* TAB 1: PLATFORM OVERVIEW (Group 1 — §10.8) */}
+          {activeTab === "overview" && (
+            <OverviewSection
+              overview={overview}
+              loading={overviewLoading}
+              onRefresh={loadOverview}
+              onNavigateTab={setActiveTab}
+              onOpenCreateTenant={() => setCreateOpen(true)}
+            />
+          )}
+
+          {/* TAB 2: TENANTS LIST (API #21) */}
+          {activeTab === "tenants" && (
+            <div className="space-y-4">
+              {/* Clickable 6-stat Tenant Strip (§10.6) */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter("ALL");
+                    setCreatedThisMonthOnly(false);
+                    setExpiringSoonOnly(false);
+                  }}
+                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-blue-400 cursor-pointer"
+                >
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Tổng tổ chức</span>
+                  <div className="text-2xl font-black text-slate-900 mt-1">{summary.totalTenants}</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter("ACTIVE");
+                    setCreatedThisMonthOnly(false);
+                    setExpiringSoonOnly(false);
+                  }}
+                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-emerald-400 cursor-pointer"
+                >
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Đang hoạt động</span>
+                  <div className="text-2xl font-black text-emerald-700 mt-1">{summary.activeTenants}</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter("SUSPENDED");
+                    setCreatedThisMonthOnly(false);
+                    setExpiringSoonOnly(false);
+                  }}
+                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-rose-400 cursor-pointer"
+                >
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Đang tạm khoá</span>
+                  <div className="text-2xl font-black text-rose-600 mt-1">{summary.suspendedTenants}</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter("ALL");
+                    setCreatedThisMonthOnly(true);
+                    setExpiringSoonOnly(false);
+                  }}
+                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-blue-400 cursor-pointer"
+                >
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Mới tháng này</span>
+                  <div className="text-2xl font-black text-blue-900 mt-1">{summary.newTenantsThisMonth}</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAlertUsersDrilldown("pending")}
+                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-amber-400 cursor-pointer"
+                >
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Chưa đặt MK</span>
+                  <div className="text-2xl font-black text-amber-600 mt-1">{summary.pendingInviteUsersCount}</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAlertUsersDrilldown("locked")}
+                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-orange-400 cursor-pointer"
+                >
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Đang khoá tạm</span>
+                  <div className="text-2xl font-black text-orange-600 mt-1">{summary.tempLockedUsersCount}</div>
+                </button>
+              </div>
           <div className="flex flex-col lg:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <input
               type="search"
@@ -1480,17 +1800,41 @@ export function SuperConsole() {
       {/* TAB 3: PLAN CATALOG (Group 3 — §10.8) */}
       {activeTab === "plans" && <PlansSection onFeedback={setFeedback} />}
 
-      {/* TAB 4: ACCOUNTS & SUPER ADMINS (Group 4 — §10.8) */}
+      {/* TAB 4: ACCOUNTS & SUPER ADMINS (Group 4 — §10.8 + §10.9 Level 2) */}
       {activeTab === "accounts" && (
-        <div className="space-y-6">
-          <div className="space-y-2">
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-slate-900">
-              4. Quản lý tài khoản toàn hệ thống (Không xem / không đặt mật khẩu hộ)
+              Tài khoản toàn hệ thống
             </h2>
-            <GlobalAccountsSection onFeedback={setFeedback} />
+            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setAccountsSubTab("users")}
+                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                  accountsSubTab === "users" ? "text-white" : "text-slate-600"
+                }`}
+                style={accountsSubTab === "users" ? { backgroundColor: "#0A2969" } : undefined}
+              >
+                Tất cả người dùng
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccountsSubTab("admins")}
+                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                  accountsSubTab === "admins" ? "text-white" : "text-slate-600"
+                }`}
+                style={accountsSubTab === "admins" ? { backgroundColor: "#0A2969" } : undefined}
+              >
+                Tài khoản Super Admin
+              </button>
+            </div>
           </div>
 
-          <div className="pt-4 border-t border-slate-200 space-y-4">
+          {accountsSubTab === "users" && <GlobalAccountsSection onFeedback={setFeedback} />}
+
+          {accountsSubTab === "admins" && (
+          <div className="space-y-4">
             <h3 className="text-base font-bold text-slate-900">Danh sách Super Admin điều hành (API #34)</h3>
           <form
             onSubmit={handleCreateSuperAdmin}
@@ -1595,6 +1939,7 @@ export function SuperConsole() {
             </table>
           </div>
           </div>
+          )}
         </div>
       )}
 
@@ -1697,6 +2042,187 @@ export function SuperConsole() {
           initialStatus={eventsInitStatus}
           onFeedback={setFeedback}
         />
+      )}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Nav: 4 Primary Items + "Thêm" Sheet (§18.17) */}
+      <nav
+        aria-label="Menu di động Super Admin"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 grid grid-cols-5 text-[11px] font-bold"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab("overview")}
+          className={`py-2.5 flex flex-col items-center gap-0.5 cursor-pointer ${
+            activeGroup === "overview" ? "text-blue-900" : "text-slate-600"
+          }`}
+        >
+          <span>📊</span>
+          <span>Tổng quan</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("tenants")}
+          className={`py-2.5 flex flex-col items-center gap-0.5 cursor-pointer ${
+            activeGroup === "tenants" ? "text-blue-900" : "text-slate-600"
+          }`}
+        >
+          <span>🏢</span>
+          <span>Khách thuê</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setEventsInitStatus("ALL");
+            setActiveTab("events");
+          }}
+          className={`py-2.5 flex flex-col items-center gap-0.5 cursor-pointer ${
+            activeGroup === "events" ? "text-blue-900" : "text-slate-600"
+          }`}
+        >
+          <span>🎟️</span>
+          <span>Sự kiện</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("accounts")}
+          className={`py-2.5 flex flex-col items-center gap-0.5 cursor-pointer ${
+            activeGroup === "accounts" ? "text-blue-900" : "text-slate-600"
+          }`}
+        >
+          <span>👥</span>
+          <span>Tài khoản</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileMoreOpen(true)}
+          className={`py-2.5 flex flex-col items-center gap-0.5 cursor-pointer ${
+            activeGroup === "system" ? "text-blue-900" : "text-slate-600"
+          }`}
+        >
+          <span>☰</span>
+          <span>Thêm</span>
+        </button>
+      </nav>
+
+      {/* Mobile "Thêm" Full Menu Sheet */}
+      {mobileMoreOpen && (
+        <div className="md:hidden fixed inset-0 z-50 bg-slate-900/40 flex items-end">
+          <div className="bg-white w-full rounded-t-2xl p-5 space-y-3 text-xs max-h-[80vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <strong className="text-sm text-slate-900">Danh mục Hệ thống &amp; Quản trị</strong>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="px-2 py-1 rounded-lg border border-slate-200 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { tab: "plans" as SuperTabKey, label: "Gói dịch vụ (4 gói)" },
+                { tab: "events" as SuperTabKey, label: "Sự kiện đã xoá 30d", deleted: true },
+                { tab: "settings" as SuperTabKey, label: "Cấu hình hệ thống" },
+                { tab: "ops" as SuperTabKey, label: "Giám sát & Queue" },
+                { tab: "compliance" as SuperTabKey, label: "Bảo mật & Audit" },
+                { tab: "support" as SuperTabKey, label: "Thông báo & Hỗ trợ" },
+                { tab: "break-glass" as SuperTabKey, label: "Break-glass" },
+              ].map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => {
+                    if (item.deleted) setEventsInitStatus("DELETED");
+                    setActiveTab(item.tab);
+                    setMobileMoreOpen(false);
+                  }}
+                  className="p-3 rounded-xl border border-slate-200 text-left font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ctrl+K Global Search Modal (≤8 results — §18.17) */}
+      {globalSearchOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-start justify-center pt-16 p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden text-xs">
+            <div className="p-3 border-b border-slate-200 flex items-center gap-2">
+              <input
+                ref={globalInputRef}
+                type="search"
+                value={globalQuery}
+                onChange={(e) => setGlobalQuery(e.target.value)}
+                placeholder="Tìm tên khách thuê, sự kiện, user, mã vé, SĐT…"
+                className="flex-1 h-9 px-3 rounded-lg border border-slate-300 outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setGlobalSearchOpen(false)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 font-semibold cursor-pointer"
+              >
+                Esc
+              </button>
+            </div>
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+              {globalSearching ? (
+                <div className="p-4 text-center text-slate-500">Đang tìm…</div>
+              ) : !globalQuery.trim() ? (
+                <div className="p-4 text-slate-500">Nhập từ khoá để nhảy thẳng tới tối đa 8 kết quả gần nhất.</div>
+              ) : globalResults.length === 0 ? (
+                <div className="p-4 text-slate-500">Không tìm thấy kết quả phù hợp.</div>
+              ) : (
+                globalResults.map((r) => (
+                  <Link
+                    key={`${r.type}-${r.id}`}
+                    href={r.href}
+                    onClick={() => setGlobalSearchOpen(false)}
+                    className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-slate-50"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 truncate">{r.label}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{r.subtitle}</div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 text-[10px] font-bold shrink-0">
+                      {r.typeLabel}
+                    </span>
+                  </Link>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* "?" Quick Help Modal */}
+      {helpOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-base font-bold text-slate-900">Hướng dẫn nhanh Super Admin</h3>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                className="px-2 py-1 rounded-lg border border-slate-200 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+            <ul className="space-y-1.5 text-slate-700 list-disc pl-4">
+              <li><strong>Tổng quan:</strong> 6 chỉ số vận hành + cảnh báo hết hạn/lỗi email/queue.</li>
+              <li><strong>Khách thuê:</strong> Tạo tenant, khoá/mở, xem 4 khối chi tiết, chỉnh 4 gói cố định.</li>
+              <li><strong>Sự kiện:</strong> Xem/sửa/đóng/huỷ/xoá mềm (khôi phục 30 ngày) hoặc xoá cứng sau 30 ngày.</li>
+              <li><strong>Tài khoản:</strong> Quản lý user toàn hệ thống &amp; danh sách Super Admin.</li>
+              <li><strong>Hệ thống:</strong> Cấu hình (4 nhóm), Giám sát, Bảo mật/PDPL/Audit, Thông báo &amp; Break-glass.</li>
+              <li><strong>Mẹo:</strong> Nhấn <kbd className="px-1 py-0.5 bg-slate-100 rounded">Ctrl+K</kbd> ở bất kỳ đâu để tìm nhanh trong 1 giây.</li>
+            </ul>
+          </div>
+        </div>
       )}
 
       {/* CREATE TENANT MODAL (§17.11) */}

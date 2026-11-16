@@ -268,6 +268,12 @@ export function ComplianceSection({
   onFeedback: (fb: { type: "ok" | "err"; message: string }) => void;
 }) {
   const [data, setData] = useState<any>(null);
+  const [loginHist, setLoginHist] = useState<any[]>([]);
+  const [loginFilter, setLoginFilter] = useState<"ALL" | "true" | "false">("ALL");
+  const [dataReqs, setDataReqs] = useState<any[]>([]);
+  const [reqTenantId, setReqTenantId] = useState("");
+  const [reqType, setReqType] = useState<"EXPORT" | "DELETE">("EXPORT");
+  const [reqReason, setReqReason] = useState("");
   const [eraseTenantId, setEraseTenantId] = useState("");
   const [confirmSlug, setConfirmSlug] = useState("");
   const [eraseReason, setEraseReason] = useState("");
@@ -275,17 +281,78 @@ export function ComplianceSection({
 
   const loadCompliance = useCallback(async () => {
     try {
-      const res = await fetch("/api/super/compliance");
-      const json = await res.json();
-      if (res.ok) setData(json);
+      const qs = new URLSearchParams({ pageSize: "30" });
+      if (loginFilter !== "ALL") qs.set("success", loginFilter);
+      const [compRes, lhRes, drRes] = await Promise.all([
+        fetch("/api/super/compliance"),
+        fetch(`/api/super/login-history?${qs.toString()}`),
+        fetch("/api/super/data-requests"),
+      ]);
+      const [compJson, lhJson, drJson] = await Promise.all([compRes.json(), lhRes.json(), drRes.json()]);
+      if (compRes.ok) setData(compJson);
+      if (lhRes.ok) setLoginHist(lhJson.items || []);
+      if (drRes.ok) setDataReqs(drJson.requests || []);
     } catch {
       // ignore
     }
-  }, []);
+  }, [loginFilter]);
 
   useEffect(() => {
     loadCompliance();
   }, [loadCompliance]);
+
+  async function handleCreateDataRequest(e: React.FormEvent) {
+    e.preventDefault();
+    if (!reqTenantId) return;
+    try {
+      const res = await fetch(`/api/super/tenants/${reqTenantId}/data-requests`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: reqType, reason: reqReason }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Lỗi tạo yêu cầu dữ liệu");
+      setReqTenantId("");
+      setReqReason("");
+      onFeedback({ type: "ok", message: `Đã ghi nhận yêu cầu ${reqType} dữ liệu theo Luật 91/2025.` });
+      await loadCompliance();
+    } catch (err: any) {
+      onFeedback({ type: "err", message: err.message });
+    }
+  }
+
+  async function handleExecuteDataRequest(reqItem: any, action: "APPROVE" | "REJECT" | "EXECUTE") {
+    let confirmSlugInput = "";
+    if (action === "EXECUTE" && reqItem.type === "DELETE") {
+      const entered = window.prompt(
+        `Nhập chính xác slug "${reqItem.tenantSlug}" để xác nhận xoá dữ liệu PDPL:`
+      );
+      if (!entered) return;
+      confirmSlugInput = entered;
+    }
+    try {
+      const res = await fetch("/api/super/data-requests", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: reqItem.id, action, confirmSlug: confirmSlugInput }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Không thể xử lý yêu cầu");
+      if (json.exportData) {
+        const blob = new Blob([JSON.stringify(json.exportData, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `pdpl-export-${reqItem.tenantSlug || reqItem.tenantId}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      onFeedback({ type: "ok", message: `Đã xử lý yêu cầu (${action}).` });
+      await loadCompliance();
+    } catch (err: any) {
+      onFeedback({ type: "err", message: err.message });
+    }
+  }
 
   async function handleErase(e: React.FormEvent) {
     e.preventDefault();
@@ -371,24 +438,137 @@ export function ComplianceSection({
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
-          <h3 className="text-sm font-bold text-slate-900">Lịch sử đăng nhập / mật khẩu gần nhất</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">Lịch sử đăng nhập (90 ngày — API #43)</h3>
+            <select
+              value={loginFilter}
+              onChange={(e) => setLoginFilter(e.target.value as any)}
+              className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+            >
+              <option value="ALL">Tất cả</option>
+              <option value="true">Thành công</option>
+              <option value="false">Thất bại</option>
+            </select>
+          </div>
           <div className="max-h-56 overflow-y-auto space-y-1.5">
-            {(data?.loginEvents || []).map((ev: any) => (
-              <div key={ev.id} className="p-2 rounded-lg border border-slate-100 flex justify-between gap-2">
-                <div>
-                  <code className="font-bold text-slate-800">{ev.action}</code> ·{" "}
-                  <span>{ev.userEmail || "—"}</span>
-                  <div className="text-[11px] text-slate-500">
-                    IP: {ev.ip || "—"} · {ev.tenantName || "System"}
+            {loginHist.length === 0 ? (
+              <p className="text-slate-500">Chưa có bản ghi trong bảng login_history.</p>
+            ) : (
+              loginHist.map((ev: any) => (
+                <div
+                  key={ev.id}
+                  className={`p-2 rounded-lg border flex justify-between gap-2 ${
+                    ev.abnormal ? "border-rose-300 bg-rose-50/70" : "border-slate-100"
+                  }`}
+                >
+                  <div>
+                    <span className={`font-bold ${ev.success ? "text-emerald-700" : "text-rose-700"}`}>
+                      {ev.success ? "OK" : "THẤT BẠI"}
+                    </span>{" "}
+                    · <span>{ev.userEmail || "Không rõ"}</span>
+                    {ev.abnormal && (
+                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-700 text-white text-[10px] font-bold">
+                        BẤT THƯỜNG ({(ev.abnormalReasons || []).join(", ")})
+                      </span>
+                    )}
+                    <div className="text-[11px] text-slate-500">
+                      IP: {ev.ip || "—"} · {ev.tenantName || "System"}
+                    </div>
                   </div>
+                  <span className="text-[11px] text-slate-500 shrink-0">
+                    {formatVietnamTimestamp(ev.createdAt)}
+                  </span>
                 </div>
-                <span className="text-[11px] text-slate-500 shrink-0">
-                  {formatVietnamTimestamp(ev.createdAt)}
-                </span>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* PDPL Data Requests Queue (API #46 — Luật 91/2025) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        <h3 className="text-sm font-bold text-slate-900">
+          Yêu cầu Xuất / Xoá dữ liệu Tổ chức (PDPL 91/2025 — API #46)
+        </h3>
+        <form onSubmit={handleCreateDataRequest} className="grid grid-cols-1 md:grid-cols-4 gap-2">
+          <select
+            required
+            value={reqTenantId}
+            onChange={(e) => setReqTenantId(e.target.value)}
+            className="h-9 px-3 rounded-lg border border-slate-300 bg-white"
+          >
+            <option value="">-- Chọn tổ chức --</option>
+            {tenants.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} ({t.slug})
+              </option>
+            ))}
+          </select>
+          <select
+            value={reqType}
+            onChange={(e) => setReqType(e.target.value as any)}
+            className="h-9 px-3 rounded-lg border border-slate-300 bg-white"
+          >
+            <option value="EXPORT">EXPORT (Xuất dữ liệu)</option>
+            <option value="DELETE">DELETE (Xoá dữ liệu)</option>
+          </select>
+          <input
+            type="text"
+            required
+            minLength={5}
+            value={reqReason}
+            onChange={(e) => setReqReason(e.target.value)}
+            placeholder="Lý do / căn cứ yêu cầu (≥5 ký tự)…"
+            className="h-9 px-3 rounded-lg border border-slate-300"
+          />
+          <button
+            type="submit"
+            className="h-9 px-3 rounded-lg text-white font-bold cursor-pointer"
+            style={{ backgroundColor: "#0A2969" }}
+          >
+            + Tạo yêu cầu PDPL
+          </button>
+        </form>
+        {dataReqs.length > 0 && (
+          <div className="space-y-1.5">
+            {dataReqs.map((dr) => (
+              <div key={dr.id} className="p-2.5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong>{dr.type}</strong> · {dr.tenantName || dr.tenantSlug} ·{" "}
+                  <span className="font-bold text-blue-900">{dr.status}</span>
+                  <div className="text-[11px] text-slate-600">{dr.reason}</div>
+                </div>
+                {dr.status !== "EXECUTED" && dr.status !== "REJECTED" && (
+                  <div className="flex gap-1.5">
+                    {dr.status === "PENDING" && (
+                      <button
+                        type="button"
+                        onClick={() => handleExecuteDataRequest(dr, "APPROVE")}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 font-bold cursor-pointer"
+                      >
+                        Duyệt
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleExecuteDataRequest(dr, "EXECUTE")}
+                      className="px-2.5 py-1 rounded-lg bg-blue-900 text-white font-bold cursor-pointer"
+                    >
+                      Thực thi ({dr.type})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExecuteDataRequest(dr, "REJECT")}
+                      className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold cursor-pointer"
+                    >
+                      Từ chối
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
-        </div>
+        )}
       </div>
 
       {/* 2-Step PDPL Tenant Data Erasure */}

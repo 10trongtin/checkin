@@ -36,8 +36,21 @@ export const eventStatusEnum = pgEnum("event_status", [
   "DRAFT",
   "OPEN",
   "CLOSED",
+  "CANCELLED",
   "ARCHIVED",
   "DELETED",
+]);
+export const supportTicketStatusEnum = pgEnum("support_ticket_status", [
+  "OPEN",
+  "IN_PROGRESS",
+  "RESOLVED",
+]);
+export const dataRequestTypeEnum = pgEnum("data_request_type", ["EXPORT", "DELETE"]);
+export const dataRequestStatusEnum = pgEnum("data_request_status", [
+  "PENDING",
+  "APPROVED",
+  "EXECUTED",
+  "REJECTED",
 ]);
 export const registrationStatusEnum = pgEnum("registration_status", [
   "PENDING_APPROVAL",
@@ -268,6 +281,7 @@ export const events = pgTable(
     preDeleteStatus: text("preDeleteStatus"),
     cancelledAt: timestamp("cancelledAt", { withTimezone: true, mode: "string" }),
     cancelReason: text("cancelReason"),
+    cancelledReason: text("cancelledReason"),
     closedReason: text("closedReason"),
     createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
     updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
@@ -782,8 +796,11 @@ export const tenantAnnouncements = pgTable(
     targetScope: text("targetScope").notNull().default("ALL"),
     targetPlanKey: text("targetPlanKey"),
     targetTenantId: uuid("targetTenantId").references(() => tenants.id, { onDelete: "cascade" }),
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "cascade" }),
+    planTarget: text("planTarget"),
     title: text("title").notNull(),
     content: text("content").notNull(),
+    body: text("body"),
     severity: text("severity").notNull().default("INFO"),
     isActive: boolean("isActive").notNull().default(true),
     startsAt: timestamp("startsAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
@@ -969,3 +986,90 @@ export const registrationsRelations = relations(registrations, ({ one, many }) =
   emailLogs: many(emailLogs),
   consents: many(registrationConsents),
 }));
+
+// 28. support_tickets (SPEC v3 §9.1 / §10.8 Nhóm 8)
+export const supportTickets = pgTable(
+  "support_tickets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    status: supportTicketStatusEnum("status").notNull().default("OPEN"),
+    createdBy: uuid("createdBy").references(() => users.id, { onDelete: "set null" }),
+    resolvedBy: uuid("resolvedBy").references(() => users.id, { onDelete: "set null" }),
+    resolvedAt: timestamp("resolvedAt", { withTimezone: true, mode: "string" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("support_tickets_tenant_id_idx").on(table.tenantId),
+    index("support_tickets_created_by_idx").on(table.createdBy),
+    index("support_tickets_resolved_by_idx").on(table.resolvedBy),
+  ]
+);
+
+// 29. login_history (SPEC v3 §9.1 / §10.8 Nhóm 7 — 90-day retention)
+export const loginHistory = pgTable(
+  "login_history",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("userId").references(() => users.id, { onDelete: "cascade" }),
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "cascade" }),
+    ip: text("ip"),
+    userAgent: text("userAgent"),
+    success: boolean("success").notNull(),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("login_history_user_id_idx").on(table.userId),
+    index("login_history_tenant_id_idx").on(table.tenantId),
+    index("login_history_created_at_idx").on(table.createdAt),
+  ]
+);
+
+// 30. feature_flags (SPEC v3 §9.1 / §10.8 Nhóm 5 — per-tenant toggle)
+export const featureFlags = pgTable(
+  "feature_flags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    featureKey: text("featureKey").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    updatedBy: uuid("updatedBy").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("feature_flags_tenant_feature_unique").on(table.tenantId, table.featureKey),
+    index("feature_flags_tenant_id_idx").on(table.tenantId),
+    index("feature_flags_updated_by_idx").on(table.updatedBy),
+  ]
+);
+
+// 31. tenant_data_requests (SPEC v3 §9.1 / §10.8 Nhóm 7)
+export const tenantDataRequests = pgTable(
+  "tenant_data_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    type: dataRequestTypeEnum("type").notNull(),
+    status: dataRequestStatusEnum("status").notNull().default("PENDING"),
+    requestedBy: uuid("requestedBy").references(() => users.id, { onDelete: "set null" }),
+    decidedBy: uuid("decidedBy").references(() => users.id, { onDelete: "set null" }),
+    reason: text("reason").notNull(),
+    executedAt: timestamp("executedAt", { withTimezone: true, mode: "string" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("tenant_data_requests_tenant_id_idx").on(table.tenantId),
+    index("tenant_data_requests_requested_by_idx").on(table.requestedBy),
+    index("tenant_data_requests_decided_by_idx").on(table.decidedBy),
+  ]
+);

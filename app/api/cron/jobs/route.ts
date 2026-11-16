@@ -3,7 +3,7 @@ import { processNextJobs } from "@/lib/jobs/worker";
 import { scanAndScheduleReminders } from "@/lib/jobs/reminder";
 import { runBackgroundDomainHealthChecks } from "@/lib/saas/domains";
 import { recordCronHealth } from "@/lib/super/system-settings";
-import { purgeExpiredDeletedEvents } from "@/lib/super/events";
+import { pruneOldLoginHistory } from "@/lib/super/compliance";
 
 export async function POST(request: NextRequest) {
   return handleCron(request);
@@ -54,10 +54,9 @@ async function handleCron(request: NextRequest) {
       domainChecks = { error: domainErr?.message || "Domain health check skipped" };
     }
 
-    // 4. Hard purge soft-deleted events past 30-day restore deadline (§10.8 Group 10)
-    let purgedDeletedEvents = 0;
+    // 4. Prune login_history older than 90 days (§9.1 — NO auto hard-delete of deleted events per §21)
     try {
-      purgedDeletedEvents = await purgeExpiredDeletedEvents(null);
+      await pruneOldLoginHistory(90);
     } catch {
       // Non-fatal
     }
@@ -82,10 +81,9 @@ async function handleCron(request: NextRequest) {
       domains: domainChecks,
     });
   } catch (error: any) {
-    // 4. Hard purge soft-deleted events past 30-day restore deadline (§10.8 Group 10)
-    let purgedDeletedEvents = 0;
+    // 4. Prune login_history older than 90 days (§9.1 — NO auto hard-delete of deleted events per §21)
     try {
-      purgedDeletedEvents = await purgeExpiredDeletedEvents(null);
+      await pruneOldLoginHistory(90);
     } catch {
       // Non-fatal
     }

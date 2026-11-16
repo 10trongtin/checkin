@@ -12,6 +12,7 @@ import { createUserSession } from "@/lib/auth/sessions";
 import { logAudit } from "@/lib/audit/log";
 import { getClientIp } from "@/lib/security/rate-limit";
 import { isSaasEnabled } from "@/lib/saas/config";
+import { recordLoginHistory } from "@/lib/super/compliance";
 
 export async function POST(request: NextRequest) {
   try {
@@ -31,9 +32,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const clientIp = getClientIp(request);
+    const userAgent = request.headers.get("user-agent");
+
     // 1. DB-backed brute-force lockout check (§12.3: 5 failed attempts -> 15 min lock)
     const lockCheck = await checkUserLockoutByEmail(email);
     if (lockCheck.locked) {
+      await recordLoginHistory({ email, ip: clientIp, userAgent, success: false });
       return NextResponse.json(
         {
           error: {
@@ -53,6 +58,7 @@ export async function POST(request: NextRequest) {
     });
 
     if (error || !data.session || !data.user) {
+      await recordLoginHistory({ email, ip: clientIp, userAgent, success: false });
       const lockStatus = await recordUserFailedLoginByEmail(email);
       if (lockStatus.locked) {
         return NextResponse.json(
@@ -119,6 +125,13 @@ export async function POST(request: NextRequest) {
 
     const appUser = userRows[0];
     if (!appUser.isActive) {
+      await recordLoginHistory({
+        userId: appUser.id,
+        tenantId: appUser.role === "SUPER_ADMIN" ? null : appUser.tenantId || null,
+        ip: clientIp,
+        userAgent,
+        success: false,
+      });
       return NextResponse.json(
         {
           error: {
@@ -131,6 +144,13 @@ export async function POST(request: NextRequest) {
     }
 
     if (appUser.inviteState !== "ACCEPTED") {
+      await recordLoginHistory({
+        userId: appUser.id,
+        tenantId: appUser.role === "SUPER_ADMIN" ? null : appUser.tenantId || null,
+        ip: clientIp,
+        userAgent,
+        success: false,
+      });
       return NextResponse.json(
         {
           error: {
@@ -163,6 +183,13 @@ export async function POST(request: NextRequest) {
         .limit(1);
 
       if (!tenant || tenant.status === "SUSPENDED") {
+        await recordLoginHistory({
+          userId: appUser.id,
+          tenantId: appUser.tenantId,
+          ip: clientIp,
+          userAgent,
+          success: false,
+        });
         return NextResponse.json(
           {
             error: {
@@ -188,12 +215,19 @@ export async function POST(request: NextRequest) {
 
     await clearUserFailedLogins(appUser.id);
 
-    const clientIp = getClientIp(request);
     const createdSession = await createUserSession({
       userId: appUser.id,
       tenantId: appUser.role === "SUPER_ADMIN" ? null : appUser.tenantId || null,
-      userAgent: request.headers.get("user-agent"),
+      userAgent,
       ip: clientIp,
+    });
+
+    await recordLoginHistory({
+      userId: appUser.id,
+      tenantId: appUser.role === "SUPER_ADMIN" ? null : appUser.tenantId || null,
+      ip: clientIp,
+      userAgent,
+      success: true,
     });
 
     await logAudit({

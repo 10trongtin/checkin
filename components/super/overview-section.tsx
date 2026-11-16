@@ -21,6 +21,7 @@ interface OverviewSectionProps {
   loading: boolean;
   onRefresh: () => void;
   onNavigateTab: (tab: SuperTabKey) => void;
+  onOpenCreateTenant?: () => void;
 }
 
 export function OverviewSection({
@@ -28,6 +29,7 @@ export function OverviewSection({
   loading,
   onRefresh,
   onNavigateTab,
+  onOpenCreateTenant,
 }: OverviewSectionProps) {
   const m = overview?.metrics || {};
   const a = overview?.alerts || {};
@@ -35,21 +37,39 @@ export function OverviewSection({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900">1. Tổng quan vận hành nền tảng</h2>
           <p className="text-xs text-slate-500">
             6 chỉ số trọng tâm và cảnh báo cần xử lý ngay (múi giờ Asia/Ho_Chi_Minh).
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={loading}
-          className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
-        >
-          {loading ? "Đang tải…" : "Làm mới số liệu"}
-        </button>
+        {/* Max 3 quick action buttons on Dashboard (§18.17) */}
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenCreateTenant && (
+            <button
+              type="button"
+              onClick={onOpenCreateTenant}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
+              style={{ backgroundColor: "#0A2969" }}
+            >
+              + Tạo khách thuê
+            </button>
+          )}
+          <a
+            href="#super-alerts-panel"
+            className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 text-xs font-bold text-amber-900 hover:bg-amber-100"
+          >
+            Xem cảnh báo
+          </a>
+          <button
+            type="button"
+            onClick={() => onNavigateTab("ops")}
+            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            Mở giám sát
+          </button>
+        </div>
       </div>
 
       {/* 6 Big Clickable Metrics (§10.8 Group 1) */}
@@ -154,8 +174,18 @@ export function OverviewSection({
       </div>
 
       {/* Actionable Alerts Panel */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-        <h3 className="text-sm font-bold text-slate-900">Cảnh báo cần xử lý</h3>
+      <div id="super-alerts-panel" className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-900">Cảnh báo cần xử lý</h3>
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={loading}
+            className="text-xs font-bold text-blue-900 hover:underline cursor-pointer disabled:opacity-50"
+          >
+            {loading ? "Đang tải…" : "Cập nhật số liệu"}
+          </button>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
           {/* Expiring plans */}
           <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">

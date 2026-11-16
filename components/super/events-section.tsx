@@ -15,6 +15,7 @@ const STATUS_BADGES: Record<string, string> = {
   OPEN: "bg-emerald-50 text-emerald-700 border border-emerald-200",
   DRAFT: "bg-slate-100 text-slate-700 border border-slate-200",
   CLOSED: "bg-amber-50 text-amber-800 border border-amber-200",
+  CANCELLED: "bg-rose-50 text-rose-700 border border-rose-200",
   ARCHIVED: "bg-slate-200 text-slate-700",
   DELETED: "bg-rose-100 text-rose-800 border border-rose-200",
 };
@@ -36,6 +37,10 @@ export function EventsSection({
   const [tenantId, setTenantId] = useState(initialTenantId);
   const [status, setStatus] = useState(initialStatus || "ALL");
   const [sortBy, setSortBy] = useState<"createdAt" | "startsAt">("createdAt");
+  const [hardDeleteTarget, setHardDeleteTarget] = useState<any | null>(null);
+  const [hardDeleteReason, setHardDeleteReason] = useState("");
+  const [hardDeleteConfirmName, setHardDeleteConfirmName] = useState("");
+  const [hardDeleting, setHardDeleting] = useState(false);
 
   useEffect(() => {
     if (initialTenantId !== undefined) setTenantId(initialTenantId);
@@ -94,6 +99,36 @@ export function EventsSection({
     }
   }
 
+  async function handleHardDelete(e: React.FormEvent) {
+    e.preventDefault();
+    if (!hardDeleteTarget) return;
+    setHardDeleting(true);
+    try {
+      const res = await fetch(`/api/super/events/${hardDeleteTarget.id}/hard-delete`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reason: hardDeleteReason,
+          confirmName: hardDeleteConfirmName,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Không thể xoá cứng sự kiện");
+      onFeedback({
+        type: "ok",
+        message: `Đã xoá cứng thủ công sự kiện "${hardDeleteTarget.name}". Nhật ký Audit Log vẫn được bảo toàn.`,
+      });
+      setHardDeleteTarget(null);
+      setHardDeleteReason("");
+      setHardDeleteConfirmName("");
+      await loadEvents();
+    } catch (err: any) {
+      onFeedback({ type: "err", message: err.message });
+    } finally {
+      setHardDeleting(false);
+    }
+  }
+
   return (
     <div className="space-y-4 text-xs">
       <div>
@@ -145,6 +180,7 @@ export function EventsSection({
           <option value="OPEN">OPEN ({counts.open ?? 0})</option>
           <option value="DRAFT">DRAFT ({counts.draft ?? 0})</option>
           <option value="CLOSED">CLOSED ({counts.closed ?? 0})</option>
+          <option value="CANCELLED">CANCELLED ({counts.cancelled ?? 0})</option>
           <option value="ARCHIVED">ARCHIVED ({counts.archived ?? 0})</option>
           <option value="DELETED">DELETED — Thùng rác 30d ({counts.deleted ?? 0})</option>
         </select>
@@ -244,6 +280,19 @@ export function EventsSection({
                         Khôi phục
                       </button>
                     )}
+                    {ev.canHardDelete && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHardDeleteTarget(ev);
+                          setHardDeleteReason("");
+                          setHardDeleteConfirmName("");
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-rose-700 text-white font-bold hover:bg-rose-800 cursor-pointer"
+                      >
+                        Xoá cứng
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -277,6 +326,67 @@ export function EventsSection({
           </div>
         )}
       </div>
+
+      {/* Modal: Manual 2-Step Hard Delete (>30d expired DELETED event — §21) */}
+      {hardDeleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleHardDelete}
+            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl text-xs"
+          >
+            <h3 className="text-base font-bold text-rose-800">
+              Xoá cứng sự kiện đã quá hạn 30 ngày
+            </h3>
+            <p className="text-slate-600">
+              Thao tác thủ công này xoá vĩnh viễn sự kiện <strong>{hardDeleteTarget.name}</strong> và toàn bộ
+              đăng ký liên quan. Audit Log vẫn được giữ lại.
+            </p>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Lý do xoá cứng (≥5 ký tự) *</label>
+              <input
+                type="text"
+                required
+                minLength={5}
+                value={hardDeleteReason}
+                onChange={(e) => setHardDeleteReason(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Nhập chính xác tên sự kiện (<code>{hardDeleteTarget.name}</code>) để xác nhận *
+              </label>
+              <input
+                type="text"
+                required
+                value={hardDeleteConfirmName}
+                onChange={(e) => setHardDeleteConfirmName(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setHardDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 font-semibold cursor-pointer"
+              >
+                Huỷ bỏ
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  hardDeleting ||
+                  hardDeleteConfirmName.trim() !== hardDeleteTarget.name.trim() ||
+                  hardDeleteReason.trim().length < 5
+                }
+                className="px-4 py-2 rounded-xl bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-40"
+              >
+                {hardDeleting ? "Đang xoá cứng…" : "Xác nhận xoá vĩnh viễn"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

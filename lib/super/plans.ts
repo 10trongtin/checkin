@@ -1,7 +1,10 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
+
+export const FIXED_PLAN_KEYS = ["INTERNAL", "STANDARD", "PREMIUM", "CUSTOM"] as const;
+export type FixedPlanKey = (typeof FIXED_PLAN_KEYS)[number];
 
 export interface CatalogPlanInput {
   key?: string;
@@ -52,15 +55,16 @@ export async function listPlanCatalog(): Promise<CatalogPlanItem[]> {
   const plans = await db
     .select()
     .from(schema.planCatalog)
+    .where(inArray(schema.planCatalog.key, [...FIXED_PLAN_KEYS]))
     .orderBy(asc(schema.planCatalog.sortOrder), asc(schema.planCatalog.createdAt));
 
   const counts = await db
     .select({
-      planKey: sql<string>`COALESCE(${schema.tenants.planKey}, ${schema.tenants.plan}::text)`,
+      planKey: sql<string>`${schema.tenants.plan}::text`,
       count: sql<number>`count(*)::int`,
     })
     .from(schema.tenants)
-    .groupBy(sql`COALESCE(${schema.tenants.planKey}, ${schema.tenants.plan}::text)`);
+    .groupBy(sql`${schema.tenants.plan}::text`);
 
   const countMap = new Map<string, number>();
   for (const row of counts) {
@@ -69,12 +73,16 @@ export async function listPlanCatalog(): Promise<CatalogPlanItem[]> {
 
   return plans.map((p) => ({
     ...p,
+    isActive: true,
     tenantCount: countMap.get(p.key.toUpperCase()) ?? 0,
   }));
 }
 
 export async function getCatalogPlanByKey(planKey: string) {
   const cleanKey = planKey.trim().toUpperCase();
+  if (!FIXED_PLAN_KEYS.includes(cleanKey as FixedPlanKey)) {
+    return null;
+  }
   const [row] = await db
     .select()
     .from(schema.planCatalog)
@@ -84,82 +92,15 @@ export async function getCatalogPlanByKey(planKey: string) {
 }
 
 export async function createPlanCatalogEntry(
-  actorUserId: string,
-  input: CatalogPlanInput,
-  ip?: string | null
+  _actorUserId: string,
+  _input: CatalogPlanInput,
+  _ip?: string | null
 ): Promise<CatalogPlanItem> {
-  const cleanKey = (input.key || "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_]+/g, "_");
-  const cleanName = input.name?.trim();
-
-  if (!cleanKey || !/^[A-Z0-9_]{2,40}$/.test(cleanKey)) {
-    throw createPlanError(
-      "Mã gói phải từ 2–40 ký tự chữ in hoa, số hoặc dấu gạch dưới (_).",
-      422,
-      "VALIDATION_ERROR"
-    );
-  }
-  if (!cleanName || cleanName.length < 2 || cleanName.length > 100) {
-    throw createPlanError("Tên gói phải từ 2 đến 100 ký tự.", 422, "VALIDATION_ERROR");
-  }
-
-  const [existing] = await db
-    .select({ id: schema.planCatalog.id })
-    .from(schema.planCatalog)
-    .where(eq(schema.planCatalog.key, cleanKey))
-    .limit(1);
-
-  if (existing) {
-    throw createPlanError(`Mã gói ${cleanKey} đã tồn tại.`, 409, "PLAN_KEY_TAKEN");
-  }
-
-  const maxOpenEvents = parseNullableLimit(input.maxOpenEvents, "Số sự kiện OPEN tối đa");
-  const maxRegistrationsPerEvent = parseNullableLimit(
-    input.maxRegistrationsPerEvent,
-    "Số đăng ký/sự kiện tối đa"
+  throw createPlanError(
+    "Phase 1 chỉ sử dụng 4 gói cố định (INTERNAL, STANDARD, PREMIUM, CUSTOM) — không hỗ trợ tạo gói mới.",
+    405,
+    "PLAN_CREATION_DISABLED"
   );
-  const maxCustomDomainsPerEvent = parseNullableLimit(
-    input.maxCustomDomainsPerEvent,
-    "Số domain riêng/sự kiện tối đa"
-  );
-  const maxUsers = parseNullableLimit(input.maxUsers, "Số tài khoản nội bộ tối đa");
-
-  const [created] = await db
-    .insert(schema.planCatalog)
-    .values({
-      key: cleanKey,
-      name: cleanName,
-      description: input.description?.trim() || null,
-      maxOpenEvents,
-      maxRegistrationsPerEvent,
-      maxCustomDomainsPerEvent,
-      maxUsers,
-      isActive: input.isActive !== undefined ? Boolean(input.isActive) : true,
-      isSystem: false,
-      sortOrder: Number.isFinite(Number(input.sortOrder)) ? Math.floor(Number(input.sortOrder)) : 10,
-    })
-    .returning();
-
-  await logAudit({
-    tenantId: null,
-    actorUserId,
-    action: "plan_catalog.create",
-    entityType: "plan_catalog",
-    entityId: created.id,
-    detail: {
-      key: created.key,
-      name: created.name,
-      maxOpenEvents: created.maxOpenEvents,
-      maxRegistrationsPerEvent: created.maxRegistrationsPerEvent,
-      maxCustomDomainsPerEvent: created.maxCustomDomainsPerEvent,
-      maxUsers: created.maxUsers,
-    },
-    ip,
-  });
-
-  return { ...created, tenantCount: 0 };
 }
 
 export async function updatePlanCatalogEntry(
@@ -169,6 +110,12 @@ export async function updatePlanCatalogEntry(
   ip?: string | null
 ): Promise<CatalogPlanItem> {
   const cleanKey = planKey.trim().toUpperCase();
+  if (!FIXED_PLAN_KEYS.includes(cleanKey as FixedPlanKey)) {
+    throw createPlanError("Chỉ hỗ trợ cấu hình 4 gói cố định: INTERNAL, STANDARD, PREMIUM, CUSTOM.", 404, "PLAN_NOT_FOUND");
+  }
+  if (input.isActive === false) {
+    throw createPlanError("Phase 1 không cho phép ngừng cung cấp 4 gói cố định.", 422, "PLAN_DISABLE_FORBIDDEN");
+  }
   const [existing] = await db
     .select()
     .from(schema.planCatalog)

@@ -46,11 +46,13 @@ export default function SuperEventDetailPage() {
   const [actionReason, setActionReason] = useState("");
   const [submittingAction, setSubmittingAction] = useState(false);
 
-  // Soft delete modal (requires reason + exact event name)
+  // Soft delete / Manual hard delete modal
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [hardDeleteOpen, setHardDeleteOpen] = useState(false);
   const [deleteReason, setDeleteReason] = useState("");
   const [confirmName, setConfirmName] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [regActionBusy, setRegActionBusy] = useState(false);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -229,6 +231,66 @@ export default function SuperEventDetailPage() {
     }
   }
 
+  async function handleRegAction(
+    regId: string,
+    action: "APPROVE" | "REJECT" | "CANCEL" | "REISSUE_TICKET" | "MANUAL_CHECKIN" | "UPDATE_PARTY_SIZE"
+  ) {
+    let reason = "";
+    let partySize: number | undefined;
+    if (action === "REJECT" || action === "CANCEL") {
+      const promptVal = window.prompt("Nhập lý do thực hiện (tuỳ chọn/khuyến nghị):", "");
+      if (promptVal === null) return;
+      reason = promptVal;
+    } else if (action === "UPDATE_PARTY_SIZE") {
+      const sizeVal = window.prompt("Nhập tổng số người thực tế đã đến (bao gồm khách chính):", "1");
+      if (!sizeVal) return;
+      partySize = Number(sizeVal);
+      if (!Number.isInteger(partySize) || partySize < 1) {
+        setFeedback({ type: "err", message: "Số người đến phải là số nguyên >= 1." });
+        return;
+      }
+      reason = window.prompt("Lý do điều chỉnh số người đến:", "Super Admin điều chỉnh theo thực tế") || "";
+    }
+
+    setRegActionBusy(true);
+    try {
+      const res = await fetch(`/api/super/events/${eventId}/registrations/${regId}/action`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, reason, partySize }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Không thể thao tác với đăng ký");
+      setFeedback({ type: "ok", message: `Đã thực hiện thao tác ${action} thành công (đã ghi Audit Log).` });
+      await Promise.all([loadDetail(), inspectRegistration(regId)]);
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
+    } finally {
+      setRegActionBusy(false);
+    }
+  }
+
+  async function handleHardDelete(e: React.FormEvent) {
+    e.preventDefault();
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/super/events/${eventId}/hard-delete`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: deleteReason, confirmName }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Không thể xoá cứng sự kiện");
+      setHardDeleteOpen(false);
+      setData(null);
+      setFeedback({ type: "ok", message: `Đã xoá cứng sự kiện "${json.eventName}". Audit Log vẫn được bảo toàn.` });
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   if (loading && !data) {
     return <div className="p-8 text-center text-xs text-slate-500">Đang tải chi tiết sự kiện…</div>;
   }
@@ -324,15 +386,30 @@ export default function SuperEventDetailPage() {
               </button>
             </>
           ) : (
-            ev.canRestore && (
-              <button
-                type="button"
-                onClick={handleRestore}
-                className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer"
-              >
-                Khôi phục sự kiện (trong 30 ngày)
-              </button>
-            )
+            <div className="flex flex-wrap gap-2">
+              {ev.canRestore && (
+                <button
+                  type="button"
+                  onClick={handleRestore}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer"
+                >
+                  Khôi phục sự kiện (trong 30 ngày)
+                </button>
+              )}
+              {ev.canHardDelete && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHardDeleteOpen(true);
+                    setDeleteReason("");
+                    setConfirmName("");
+                  }}
+                  className="px-4 py-2 rounded-xl bg-rose-700 text-white font-bold cursor-pointer"
+                >
+                  Xoá cứng vĩnh viễn
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -886,8 +963,73 @@ export default function SuperEventDetailPage() {
             </div>
             <div className="space-y-1 text-slate-700">
               <div>SĐT: <strong>{regDetail.registration.phone}</strong> · Email: <strong>{regDetail.registration.email}</strong></div>
-              <div>Mã vé: <code>{regDetail.registration.ticketCode || "—"}</code> · Trạng thái: <strong>{regDetail.registration.status}</strong></div>
+              <div>
+                Mã vé: <code>{regDetail.registration.ticketCode || "—"}</code> · Trạng thái:{" "}
+                <strong>{regDetail.registration.status}</strong> · Số người đến:{" "}
+                <strong>{regDetail.registration.checkedInPartySize ?? "—"}</strong>
+              </div>
               <div>Dữ liệu custom: <code>{JSON.stringify(regDetail.registration.customFields || {})}</code></div>
+            </div>
+            {/* §11 Super Admin Registration Operations */}
+            <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-2">
+              {regDetail.registration.status === "PENDING_APPROVAL" && (
+                <>
+                  <button
+                    type="button"
+                    disabled={regActionBusy}
+                    onClick={() => handleRegAction(regDetail.registration.id, "APPROVE")}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Duyệt đăng ký
+                  </button>
+                  <button
+                    type="button"
+                    disabled={regActionBusy}
+                    onClick={() => handleRegAction(regDetail.registration.id, "REJECT")}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Từ chối
+                  </button>
+                </>
+              )}
+              {regDetail.registration.status === "REGISTERED" && (
+                <>
+                  <button
+                    type="button"
+                    disabled={regActionBusy}
+                    onClick={() => handleRegAction(regDetail.registration.id, "MANUAL_CHECKIN")}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Check-in hộ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={regActionBusy}
+                    onClick={() => handleRegAction(regDetail.registration.id, "REISSUE_TICKET")}
+                    className="px-3 py-1.5 rounded-lg bg-blue-900 text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Cấp lại vé
+                  </button>
+                  <button
+                    type="button"
+                    disabled={regActionBusy}
+                    onClick={() => handleRegAction(regDetail.registration.id, "CANCEL")}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Huỷ đăng ký
+                  </button>
+                </>
+              )}
+              {regDetail.registration.status === "CHECKED_IN" && (
+                <button
+                  type="button"
+                  disabled={regActionBusy}
+                  onClick={() => handleRegAction(regDetail.registration.id, "UPDATE_PARTY_SIZE")}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Sửa số người đến
+                </button>
+              )}
             </div>
             <div className="pt-2 border-t border-slate-200">
               <div className="font-bold text-slate-800 mb-1">Email logs ({regDetail.emailLogs.length})</div>
@@ -898,6 +1040,57 @@ export default function SuperEventDetailPage() {
               ))}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Modal: Manual Hard Delete (>30d expired DELETED event — §21) */}
+      {hardDeleteOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form onSubmit={handleHardDelete} className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <h3 className="text-base font-bold text-rose-800">Xoá cứng sự kiện vĩnh viễn</h3>
+            <p className="text-slate-600">
+              Sự kiện đã hết hạn khôi phục 30 ngày. Xác nhận xoá vĩnh viễn sự kiện <strong>{ev.name}</strong> (Audit Log vẫn giữ nguyên).
+            </p>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Lý do xoá cứng (≥5 ký tự) *</label>
+              <input
+                type="text"
+                required
+                minLength={5}
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Gõ đúng tên sự kiện (<code>{ev.name}</code>) *
+              </label>
+              <input
+                type="text"
+                required
+                value={confirmName}
+                onChange={(e) => setConfirmName(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setHardDeleteOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 font-semibold cursor-pointer"
+              >
+                Huỷ
+              </button>
+              <button
+                type="submit"
+                disabled={deleting || confirmName.trim() !== ev.name.trim() || deleteReason.trim().length < 5}
+                className="px-4 py-2 rounded-xl bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-40"
+              >
+                {deleting ? "Đang xoá…" : "Xác nhận xoá cứng"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
