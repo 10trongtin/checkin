@@ -91,7 +91,11 @@ async function buildEmbedResponsePayload(
     forwardedProto ||
     (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
   const requestOrigin = `${protocol}://${host}`;
-  const effective = await getEffectiveEventDomainInfo(event.id, event.slug, requestOrigin);
+  const effective = await getEffectiveEventDomainInfo(
+    event.id,
+    event.slug,
+    process.env.APP_BASE_URL || requestOrigin
+  );
 
   const embedUrl = effective.embedUrl;
   let embedOrigin = requestOrigin;

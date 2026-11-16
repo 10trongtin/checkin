@@ -1692,7 +1692,7 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
     operationalReadiness: {
       assignedReceptionistsCount: Number(assignedRecepRow[0]?.count || 0),
       fallbackListDownloaded: Number(fallbackDownloadRow[0]?.count || 0) > 0,
-      landingUrl: effectiveUrls.baseUrl + `/e/${event.slug}`,
+      landingUrl: effectiveUrls.landingUrl,
     },
     updatedAt: new Date().toISOString(),
   };

@@ -7,12 +7,14 @@ import { logAudit } from "@/lib/audit/log";
 import { checkCustomDomainLimit } from "@/lib/saas/limits";
 import {
   getAdminHosts,
+  getAppPathBaseUrl,
   getEffectiveEventBaseUrl,
   getSaasRootDomain,
   isSaasEnabled,
   normalizeHost,
 } from "@/lib/saas/config";
 import { invalidateHostCache } from "@/lib/saas/host";
+import { isWildcardSubdomainReady } from "@/lib/super/system-settings";
 
 export type DomainStatusType =
   | "PENDING_DNS"
@@ -528,13 +530,17 @@ export async function getEffectiveEventDomainInfo(
   }
 
   const rootDomain = getSaasRootDomain();
-  const usesSubdomain = Boolean(isSaasEnabled() && rootDomain && cleanSlug);
-  const baseUrl = getEffectiveEventBaseUrl(cleanSlug, fallbackBaseUrl);
+  const wildcardReady = await isWildcardSubdomainReady();
+  const usesSubdomain = Boolean(wildcardReady && rootDomain && cleanSlug);
+  const baseUrl = usesSubdomain
+    ? getEffectiveEventBaseUrl(cleanSlug, fallbackBaseUrl, { wildcardConfigured: true })
+    : getAppPathBaseUrl(fallbackBaseUrl);
+  const pathBase = getAppPathBaseUrl(fallbackBaseUrl);
 
   return {
     baseUrl,
-    landingUrl: usesSubdomain ? baseUrl : `${baseUrl}/e/${cleanSlug}`,
-    pathLandingUrl: `${baseUrl}/e/${cleanSlug}`,
+    landingUrl: usesSubdomain ? baseUrl : `${pathBase}/e/${cleanSlug}`,
+    pathLandingUrl: `${pathBase}/e/${cleanSlug}`,
     embedUrl: `${baseUrl}/e/${cleanSlug}/embed`,
     scriptSrc: `${baseUrl}/embed.js`,
     usesSubdomain,

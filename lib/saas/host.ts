@@ -6,13 +6,16 @@ import {
   isAdminHost,
   normalizeHost,
   extractSubdomainSlug,
+  getAppPathBaseUrl,
 } from "./config";
+import { isWildcardSubdomainReady } from "@/lib/super/system-settings";
 
 export * from "./config";
 
 export type HostKind =
   | "ADMIN_HOST"
   | "EVENT_SUBDOMAIN"
+  | "INFEASIBLE_EVENT_SUBDOMAIN"
   | "EVENT_CUSTOM_DOMAIN"
   | "DOMAIN_CONFIGURING"
   | "UNKNOWN_HOST";
@@ -28,6 +31,7 @@ export interface ResolvedHostTarget {
   eventSlug: string | null;
   domainId?: string | null;
   isPrimaryCustomDomain?: boolean;
+  fallbackBaseUrl?: string | null;
 }
 
 const HOST_CACHE_TTL_MS = 60_000; // <= 60s per §17.5
@@ -138,16 +142,29 @@ export async function resolveHostTarget(
 
     if (rows.length > 0) {
       const row = rows[0];
-      const resolved: ResolvedHostTarget = {
-        kind: "EVENT_SUBDOMAIN",
-        saasEnabled: true,
-        host,
-        tenantId: row.tenantId,
-        tenantSlug: row.tenantSlug,
-        tenantStatus: row.tenantStatus as "ACTIVE" | "SUSPENDED",
-        eventId: row.eventId,
-        eventSlug: row.eventSlug,
-      };
+      const wildcardReady = await isWildcardSubdomainReady();
+      const resolved: ResolvedHostTarget = wildcardReady
+        ? {
+            kind: "EVENT_SUBDOMAIN",
+            saasEnabled: true,
+            host,
+            tenantId: row.tenantId,
+            tenantSlug: row.tenantSlug,
+            tenantStatus: row.tenantStatus as "ACTIVE" | "SUSPENDED",
+            eventId: row.eventId,
+            eventSlug: row.eventSlug,
+          }
+        : {
+            kind: "INFEASIBLE_EVENT_SUBDOMAIN",
+            saasEnabled: true,
+            host,
+            tenantId: row.tenantId,
+            tenantSlug: row.tenantSlug,
+            tenantStatus: row.tenantStatus as "ACTIVE" | "SUSPENDED",
+            eventId: row.eventId,
+            eventSlug: row.eventSlug,
+            fallbackBaseUrl: getAppPathBaseUrl(),
+          };
       cache.set(host, {
         value: resolved,
         expiresAt: Date.now() + HOST_CACHE_TTL_MS,
@@ -271,7 +288,11 @@ export async function assertHostAllowsEvent(
     return { allowed: false, suspended: false, unknownHost: true };
   }
 
-  if (target.kind === "EVENT_SUBDOMAIN" || target.kind === "EVENT_CUSTOM_DOMAIN") {
+  if (
+    target.kind === "EVENT_SUBDOMAIN" ||
+    target.kind === "EVENT_CUSTOM_DOMAIN" ||
+    target.kind === "INFEASIBLE_EVENT_SUBDOMAIN"
+  ) {
     if (target.eventId !== eventId || target.eventSlug !== eventSlug || target.tenantId !== tenantId) {
       return { allowed: false, suspended: false, unknownHost: false };
     }

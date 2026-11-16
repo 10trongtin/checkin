@@ -102,6 +102,67 @@ export function extractSubdomainSlug(rawHost: string | null | undefined): string
   return label;
 }
 
+const NON_OWNED_HOSTING_DOMAINS = [
+  "vercel.app",
+  "vercel.dev",
+  "netlify.app",
+  "pages.dev",
+  "herokuapp.com",
+  "onrender.com",
+  "github.io",
+  "fly.dev",
+  "railway.app",
+  "up.railway.app",
+  "appspot.com",
+  "web.app",
+  "firebaseapp.com",
+  "azurewebsites.net",
+  "workers.dev",
+  "glitch.me",
+  "replit.app",
+] as const;
+
+/**
+ * Checks whether SAAS_ROOT_DOMAIN is an operator-owned custom domain that can
+ * hold wildcard DNS (`*.root`) and a wildcard TLS certificate (§17.4, §17.6).
+ * Shared hosting provider domains (e.g. `*.vercel.app`) are never owned wildcard domains.
+ */
+export function isOwnedRootDomain(rawDomain: string | null | undefined): boolean {
+  const domain = normalizeHost(rawDomain);
+  if (!domain) return false;
+  if (domain === "localhost" || domain === "127.0.0.1" || /^[0-9.]+$/.test(domain) || domain.includes(":")) {
+    return false;
+  }
+  if (!domain.includes(".") || domain.startsWith(".") || domain.endsWith(".")) {
+    return false;
+  }
+  for (const suffix of NON_OWNED_HOSTING_DOMAINS) {
+    if (domain === suffix || domain.endsWith(`.${suffix}`)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function getAppPathBaseUrl(fallbackBaseUrl?: string): string {
+  const raw = process.env.APP_BASE_URL || fallbackBaseUrl || "https://checkin.picity.vn";
+  return raw.replace(/\/+$/, "");
+}
+
+export function getPathLandingUrl(eventSlug: string, fallbackBaseUrl?: string): string {
+  const cleanSlug = eventSlug.trim().toLowerCase();
+  return `${getAppPathBaseUrl(fallbackBaseUrl)}/e/${cleanSlug}`;
+}
+
+export function isSubdomainFeasibleSync(wildcardConfigured?: boolean): boolean {
+  const rootDomain = getSaasRootDomain();
+  const wildcardReady =
+    wildcardConfigured !== undefined
+      ? wildcardConfigured
+      : process.env.SAAS_WILDCARD_CONFIGURED === "true";
+  return Boolean(isSaasEnabled() && isOwnedRootDomain(rootDomain) && wildcardReady);
+}
+
 /**
  * Primary admin origin for redirects from event subdomains (§17.6).
  */
@@ -127,23 +188,23 @@ export function getPrimaryAdminBaseUrl(fallbackBaseUrl?: string): string {
 }
 
 /**
- * Resolves the effective public base URL for an event (§17.6):
- * - SaaS Tier 1 active with SAAS_ROOT_DOMAIN -> `https://<eventSlug>.<SAAS_ROOT_DOMAIN>`
- * - Otherwise -> APP_BASE_URL / fallback
+ * Resolves the effective public base URL for an event (§17.4, §17.6):
+ * - Subdomain `https://<eventSlug>.<SAAS_ROOT_DOMAIN>` ONLY when SAAS_ENABLED=true,
+ *   SAAS_ROOT_DOMAIN is an owned domain, AND wildcard DNS/SSL is configured
+ * - Otherwise -> APP_BASE_URL / fallback (`<APP_BASE_URL>/e/[eventSlug]`)
  */
 export function getEffectiveEventBaseUrl(
   eventSlug: string,
-  fallbackBaseUrl?: string
+  fallbackBaseUrl?: string,
+  options?: { wildcardConfigured?: boolean }
 ): string {
   const rootDomain = getSaasRootDomain();
-  if (isSaasEnabled() && rootDomain && eventSlug) {
+  if (eventSlug && isSubdomainFeasibleSync(options?.wildcardConfigured) && rootDomain) {
     const cleanSlug = eventSlug.trim().toLowerCase();
-    const protocol = rootDomain === "localhost" || rootDomain.startsWith("localhost.") ? "http" : "https";
-    return `${protocol}://${cleanSlug}.${rootDomain}`;
+    return `https://${cleanSlug}.${rootDomain}`;
   }
 
-  const rawFallback = fallbackBaseUrl || process.env.APP_BASE_URL || "https://checkin.picity.vn";
-  return rawFallback.replace(/\/+$/, "");
+  return getAppPathBaseUrl(fallbackBaseUrl);
 }
 
 export interface EffectiveEventUrls {
@@ -157,17 +218,18 @@ export interface EffectiveEventUrls {
 
 export function getEffectiveEventUrls(
   eventSlug: string,
-  fallbackBaseUrl?: string
+  fallbackBaseUrl?: string,
+  options?: { wildcardConfigured?: boolean }
 ): EffectiveEventUrls {
   const cleanSlug = eventSlug.trim().toLowerCase();
-  const rootDomain = getSaasRootDomain();
-  const usesSubdomain = Boolean(isSaasEnabled() && rootDomain && cleanSlug);
-  const baseUrl = getEffectiveEventBaseUrl(cleanSlug, fallbackBaseUrl);
+  const usesSubdomain = Boolean(cleanSlug && isSubdomainFeasibleSync(options?.wildcardConfigured));
+  const baseUrl = getEffectiveEventBaseUrl(cleanSlug, fallbackBaseUrl, options);
+  const pathBase = getAppPathBaseUrl(fallbackBaseUrl);
 
   return {
     baseUrl,
-    landingUrl: usesSubdomain ? baseUrl : `${baseUrl}/e/${cleanSlug}`,
-    pathLandingUrl: `${baseUrl}/e/${cleanSlug}`,
+    landingUrl: usesSubdomain ? baseUrl : `${pathBase}/e/${cleanSlug}`,
+    pathLandingUrl: `${pathBase}/e/${cleanSlug}`,
     embedUrl: `${baseUrl}/e/${cleanSlug}/embed`,
     scriptSrc: `${baseUrl}/embed.js`,
     usesSubdomain,

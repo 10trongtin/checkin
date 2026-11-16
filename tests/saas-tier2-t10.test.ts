@@ -26,6 +26,10 @@ import {
 } from "@/lib/saas/domains";
 import { invalidateHostCache, resolveHostTarget } from "@/lib/saas/host";
 import {
+  updateSystemSettings,
+  invalidateSystemSettingsCache,
+} from "@/lib/super/system-settings";
+import {
   clearSenderDnsVerificationCache,
   resolveEmailSettings,
   sendRegistrationEmail,
@@ -269,6 +273,16 @@ describe("SaaS Tier 2 Custom Domains, Email Level 2, T9 Sample Exclusion & QR De
     }
     regAId = regRes.registrationId;
     ticketCodeA = regRes.ticketCode;
+
+    process.env.DOMAIN_CNAME_TARGET = "cname.checkin.picity.vn";
+    process.env.DOMAIN_TXT_PREFIX = "_picity-verify";
+    invalidateHostCache();
+    invalidateEdgeHostCache();
+    invalidateSystemSettingsCache();
+
+    await updateSystemSettings(adminAId, {
+      saas: { wildcardSubdomainConfigured: true },
+    });
   });
 
   const origFetch = globalThis.fetch;
@@ -307,6 +321,10 @@ describe("SaaS Tier 2 Custom Domains, Email Level 2, T9 Sample Exclusion & QR De
   });
 
   afterAll(async () => {
+    await updateSystemSettings(adminAId, {
+      saas: { wildcardSubdomainConfigured: false },
+    }).catch(() => {});
+    invalidateSystemSettingsCache();
     await cleanupTenantsByIds(createdTenantIds);
     if (origSaasEnabled === undefined) delete process.env.SAAS_ENABLED;
     else process.env.SAAS_ENABLED = origSaasEnabled;

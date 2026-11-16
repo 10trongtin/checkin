@@ -340,9 +340,10 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     if (ev.status === "OPEN") {
       setIsPublished(true);
       const nextUrl =
-        data.effectiveUrls?.baseUrl && ev.slug
+        data.effectiveUrls?.landingUrl ||
+        (data.effectiveUrls?.baseUrl && ev.slug
           ? `${data.effectiveUrls.baseUrl}/e/${ev.slug}`
-          : `${window.location.protocol}//${window.location.host}/e/${ev.slug}`;
+          : `${window.location.protocol}//${window.location.host}/e/${ev.slug}`);
       setPublicUrl(nextUrl);
     } else {
       setIsPublished(false);

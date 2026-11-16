@@ -1,6 +1,7 @@
 import React from "react";
 import { headers } from "next/headers";
-import { resolveHostTarget } from "@/lib/saas/host";
+import { permanentRedirect } from "next/navigation";
+import { resolveHostTarget, getAppPathBaseUrl } from "@/lib/saas/host";
 import { SuspendedView } from "@/components/suspended-view";
 import PublicEventLandingPage from "@/app/e/[eventSlug]/page";
 
@@ -8,6 +9,11 @@ export default async function HomePage() {
   const reqHeaders = await headers();
   const host = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
   const resolved = await resolveHostTarget(host);
+
+  if (resolved.kind === "INFEASIBLE_EVENT_SUBDOMAIN" && resolved.eventSlug) {
+    const base = (resolved.fallbackBaseUrl || getAppPathBaseUrl()).replace(/\/+$/, "");
+    permanentRedirect(`${base}/e/${resolved.eventSlug}`);
+  }
 
   if (
     (resolved.kind === "EVENT_SUBDOMAIN" || resolved.kind === "EVENT_CUSTOM_DOMAIN") &&

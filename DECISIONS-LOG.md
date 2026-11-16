@@ -228,3 +228,13 @@ Mọi điểm dùng giá trị mặc định khoá cứng ở mục **F.3 / §16
 | Bộ test Đoạn 5 (`tests/segment5-fixes.test.ts`) | `5/5` passed: `/super` toggle + override `maxCustomDomainsPerEvent`, `app/page.tsx` `EVENT_CUSTOM_DOMAIN`/`DOMAIN_CONFIGURING`/`UNKNOWN_HOST`, quét màn hình người mua §18 (`0` vi phạm), `config.toml` + HIBP k-anonymity guard, `11/11` FK indexes + `0` dòng `PCT-MAU-9U2T3U` trên Dev DB | **PASS** |
 | Bộ test hồi quy SaaS T9 & T10 | `tests/saas-tier1-t9.test.ts` (`9/9` passed); `tests/saas-tier2-t10.test.ts` (`7/7` passed, dùng mock `DnsLookupAdapter`/`VercelDomainsAdapter`) | **PASS** |
 | Kiểm tra Supabase Advisors & Dev DB (`mcokmxfcpbfdlqapwsov`) | `get_advisors(performance)`: `0` lỗi `unindexed_foreign_keys`; `pg_indexes`: đủ `11/11` chỉ mục mới; `registrations` (`PCT-MAU-9U2T3U` / `0909888777`): `0` dòng; `get_advisors(security)`: còn 1 `WARN` `auth_leaked_password_protection` do giới hạn gói `tier_free` của Hosted Auth (đã bổ sung `supabase/config.toml` + `lib/auth/password-policy.ts`) | **PASS** *(có ghi chú hạ tầng `tier_free`)* |
+
+---
+
+## 13. Cập nhật SPEC FINAL §17.4 / §17.6 — Điều kiện khả thi Subdomain & Thứ tự Migration (Gói 1)
+
+| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
+|---|---|---|
+| Thứ tự số migration trong `supabase/migrations/` | Migration `0007_drop_actual_guest_count.sql` đã commit trước đó nên không sửa lại; các migration bổ sung tiếp theo đánh số tuần tự `0008` trở đi (`0008_platform_settings.sql`) | AGENTS.md, Gói 1 |
+| Điều kiện sinh link subdomain `<slug>.<root>` | Chỉ sinh subdomain khi **đồng thời** `SAAS_ENABLED=true`, `SAAS_ROOT_DOMAIN` là domain thuộc sở hữu (`isOwnedRootDomain` từ chối các domain PaaS như `*.vercel.app`, `*.netlify.app`, v.v.) **và** `wildcardSubdomainConfigured = true` trong cấu hình hệ thống (`API #33` `GET/PATCH /api/super/settings` / bảng `platform_settings`). Ngược lại mọi nơi sinh link (Admin, Email, QR, `/t/[ticketCode]`, snippet §26) dùng link đường dẫn `<APP_BASE_URL>/e/[eventSlug]` | §17.4, §17.6, API #33 |
+| Chuyển hướng `301` khi subdomain không khả thi | Khi request tới `<eventSlug>.<SAAS_ROOT_DOMAIN>` nhưng subdomain không khả thi: nếu phân giải được sự kiện trong DB thì `middleware.ts` trả `301` về `<APP_BASE_URL>/e/[eventSlug]` (giữ đường dẫn `/t/...`, `/e/...`, `/embed` và query string); nếu không khớp sự kiện nào thì trả `404 DOMAIN_NOT_FOUND` | §17.6 |

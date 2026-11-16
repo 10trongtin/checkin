@@ -62,6 +62,8 @@ export async function GET(request: NextRequest) {
       ? resolved.isPrimaryCustomDomain
         ? "PRIMARY"
         : "CUSTOM"
+      : resolved.kind === "INFEASIBLE_EVENT_SUBDOMAIN"
+      ? "PRIMARY"
       : "SUBDOMAIN";
 
   return NextResponse.json(

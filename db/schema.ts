@@ -614,6 +614,37 @@ export const registrationConsents = pgTable(
   ]
 );
 
+// 20. platform_settings (API #33, §10.6, §17.4/§17.6)
+export const platformSettings = pgTable(
+  "platform_settings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    key: text("key").notNull().unique().default("default"),
+    allowNewTenantCustomDomains: boolean("allowNewTenantCustomDomains").notNull().default(true),
+    defaultMaxCustomDomainsPerEvent: integer("defaultMaxCustomDomainsPerEvent"),
+    defaultPlan: tenantPlanEnum("defaultPlan").notNull().default("STANDARD"),
+    wildcardSubdomainConfigured: boolean("wildcardSubdomainConfigured").notNull().default(false),
+    securityPolicy: jsonb("securityPolicy").notNull().default({
+      inviteExpiryHours: 48,
+      resetPasswordExpiryHours: 1,
+      maxFailedLogins: 5,
+      lockoutMinutes: 15,
+      sessionHours: 12,
+      passwordRemindDays: 180,
+    }),
+    operationalDefaults: jsonb("operationalDefaults").notNull().default({
+      defaultLcdWelcomeSeconds: 10,
+      defaultTicketExpiresHoursAfterEnd: 12,
+      maintenanceMode: false,
+    }),
+    systemEmailTemplates: jsonb("systemEmailTemplates").notNull().default({}),
+    updatedBy: uuid("updatedBy").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [index("platform_settings_updated_by_idx").on(table.updatedBy)]
+);
+
 // -----------------------------------------------------------------------------
 // Relations
 // -----------------------------------------------------------------------------

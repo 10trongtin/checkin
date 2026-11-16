@@ -1,17 +1,27 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { and, eq, inArray, isNull, like } from "drizzle-orm";
-import { middleware } from "@/middleware";
+import { middleware, invalidateEdgeHostCache } from "@/middleware";
 import { getAdminContext } from "@/lib/auth/context";
 import {
   extractSubdomainSlug,
   getEffectiveEventUrls,
   invalidateHostCache,
+  isOwnedRootDomain,
   normalizeHost,
   resolveHostTarget,
 } from "@/lib/saas/host";
+import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
+import {
+  updateSystemSettings,
+  invalidateSystemSettingsCache,
+} from "@/lib/super/system-settings";
+import { buildQrPayload } from "@/lib/ticket/qr";
+import { GET as publicResolveHostGet } from "@/app/api/public/resolve-host/route";
+import { GET as superGetSettings, PATCH as superPatchSettings } from "@/app/api/super/settings/route";
+import { GET as adminEmbedGet } from "@/app/api/admin/events/[id]/embed/route";
 import { createAdminEvent, updateAdminEvent } from "@/lib/admin/events";
 import { registerAttendee } from "@/lib/registration/service";
 import { assertNotLastActiveSuperAdmin } from "@/lib/super/tenants";
@@ -84,6 +94,8 @@ describe("SaaS Tier 1 & Multi-Tenant Super Admin — Task T9 (§10.6, §11, §12
   const origSaasEnabled = process.env.SAAS_ENABLED;
   const origRootDomain = process.env.SAAS_ROOT_DOMAIN;
   const origAdminHosts = process.env.SAAS_ADMIN_HOSTS;
+  const origAppBaseUrl = process.env.APP_BASE_URL;
+  const origWildcardConfigured = process.env.SAAS_WILDCARD_CONFIGURED;
 
   async function cleanupTenantsByIds(tenantIds: string[]) {
     if (tenantIds.length === 0) return;
@@ -196,23 +208,34 @@ describe("SaaS Tier 1 & Multi-Tenant Super Admin — Task T9 (§10.6, §11, §12
       .returning();
     superAdminId = su.id;
     createdUserIds.push(su.id);
+
+    await updateSystemSettings(superAdminId, {
+      saas: { wildcardSubdomainConfigured: true },
+    });
   });
 
   beforeEach(() => {
     process.env.SAAS_ENABLED = "true";
     process.env.SAAS_ROOT_DOMAIN = "saas-test.picity.vn";
     process.env.SAAS_ADMIN_HOSTS = "admin.saas-test.picity.vn";
+    process.env.SAAS_WILDCARD_CONFIGURED = "true";
     invalidateHostCache();
+    invalidateEdgeHostCache();
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     invalidateHostCache();
+    invalidateEdgeHostCache();
   });
 
   afterAll(async () => {
     process.env.SAAS_ENABLED = origSaasEnabled;
     process.env.SAAS_ROOT_DOMAIN = origRootDomain;
     process.env.SAAS_ADMIN_HOSTS = origAdminHosts;
+    process.env.APP_BASE_URL = origAppBaseUrl;
+    process.env.SAAS_WILDCARD_CONFIGURED = origWildcardConfigured;
+    invalidateSystemSettingsCache();
 
     // Clean up all test rows safely in FK order
     await cleanupTenantsByIds(createdTenantIds);
@@ -805,5 +828,132 @@ describe("SaaS Tier 1 & Multi-Tenant Super Admin — Task T9 (§10.6, §11, §12
         assertNotLastActiveSuperAdmin(activeSupers[0].id, { isActive: false })
       ).rejects.toMatchObject({ code: "LAST_SUPER_ADMIN_PROTECTED" });
     }
+  });
+
+  it("enforces §17.4/§17.6 subdomain feasibility: uses <APP_BASE_URL>/e/[slug] and 301 redirects when unowned or wildcard not configured", async () => {
+    expect(isOwnedRootDomain("checkin-one-beta.vercel.app")).toBe(false);
+    expect(isOwnedRootDomain("demo.netlify.app")).toBe(false);
+    expect(isOwnedRootDomain("checkin.picity.vn")).toBe(true);
+    expect(isOwnedRootDomain("saas-test.picity.vn")).toBe(true);
+
+    // 1. API #33 settings GET/PATCH & env readonly guard
+    const resSettingsGet = await superGetSettings(
+      makeReq("http://admin.saas-test.picity.vn/api/super/settings", {
+        headers: { "x-user-id": superAdminId },
+      })
+    );
+    expect(resSettingsGet.status).toBe(200);
+
+    const resEnvEditAttempt = await superPatchSettings(
+      makeReq("http://admin.saas-test.picity.vn/api/super/settings", {
+        method: "PATCH",
+        headers: { "x-user-id": superAdminId },
+        body: { saas: { rootDomain: "hacked.com" } },
+      })
+    );
+    expect(resEnvEditAttempt.status).toBe(422);
+
+    // Disable wildcard DNS/SSL via API #33
+    const resWildcardOff = await superPatchSettings(
+      makeReq("http://admin.saas-test.picity.vn/api/super/settings", {
+        method: "PATCH",
+        headers: { "x-user-id": superAdminId },
+        body: { saas: { wildcardSubdomainConfigured: false } },
+      })
+    );
+    expect(resWildcardOff.status).toBe(200);
+    const patchData = await resWildcardOff.json();
+    expect(patchData.settings.saas.wildcardSubdomainConfigured).toBe(false);
+    expect(patchData.settings.saas.subdomainActive).toBe(false);
+
+    // Non-SuperAdmin hidden with 404 on /api/super/settings (per repo getSuperAdminContext §10.6/§12.6)
+    const resForbidden = await superGetSettings(
+      makeReq("http://admin.saas-test.picity.vn/api/super/settings", {
+        headers: { "x-user-id": adminAId, "x-tenant-id": tenantAId },
+      })
+    );
+    expect(resForbidden.status).toBe(404);
+
+    process.env.APP_BASE_URL = "https://checkin-one-beta.vercel.app";
+    process.env.SAAS_ROOT_DOMAIN = "checkin-one-beta.vercel.app";
+    process.env.SAAS_ADMIN_HOSTS = "checkin-one-beta.vercel.app";
+    process.env.SAAS_WILDCARD_CONFIGURED = "false";
+    invalidateHostCache();
+    invalidateEdgeHostCache();
+
+    // Even if wildcardSubdomainConfigured is toggled true, unowned *.vercel.app stays infeasible!
+    await updateSystemSettings(superAdminId, {
+      saas: { wildcardSubdomainConfigured: true },
+    });
+    const effVercel = await getEffectiveEventDomainInfo(eventAId, eventASlug);
+    expect(effVercel.usesSubdomain).toBe(false);
+    expect(effVercel.baseUrl).toBe("https://checkin-one-beta.vercel.app");
+    expect(effVercel.landingUrl).toBe(`https://checkin-one-beta.vercel.app/e/${eventASlug}`);
+    expect(effVercel.embedUrl).toBe(`https://checkin-one-beta.vercel.app/e/${eventASlug}/embed`);
+    expect(effVercel.scriptSrc).toBe("https://checkin-one-beta.vercel.app/embed.js");
+
+    // Sync helper also refuses subdomain on unowned domain
+    const syncUrlsVercel = getEffectiveEventUrls(eventASlug);
+    expect(syncUrlsVercel.usesSubdomain).toBe(false);
+    expect(syncUrlsVercel.landingUrl).toBe(`https://checkin-one-beta.vercel.app/e/${eventASlug}`);
+
+    // QR payload & Embed snippets use APP_BASE_URL path instead of dead subdomain
+    const qrPayload = buildQrPayload({
+      ticketCode: ticketCodeA,
+      signature: "test-sig-hmac",
+      domain: effVercel.baseUrl,
+    });
+    expect(qrPayload.startsWith("https://checkin-one-beta.vercel.app/checkin/verify?")).toBe(true);
+
+    const embedRes = await adminEmbedGet(
+      makeReq(`https://checkin-one-beta.vercel.app/api/admin/events/${eventAId}/embed`, {
+        headers: { "x-user-id": adminAId, "x-tenant-id": tenantAId },
+      }),
+      { params: Promise.resolve({ id: eventAId }) }
+    );
+    expect(embedRes.status).toBe(200);
+    const embedJson = await embedRes.json();
+    expect(embedJson.usesSubdomain).toBe(false);
+    expect(embedJson.embedUrl).toBe(`https://checkin-one-beta.vercel.app/e/${eventASlug}/embed`);
+    expect(embedJson.iframeSnippet).toContain(
+      `https://checkin-one-beta.vercel.app/e/${eventASlug}/embed`
+    );
+    expect(embedJson.scriptSnippet).toContain("https://checkin-one-beta.vercel.app/embed.js");
+
+    // Owned domain with wildcard=false -> also falls back to path link
+    process.env.SAAS_ROOT_DOMAIN = "saas-test.picity.vn";
+    await updateSystemSettings(superAdminId, {
+      saas: { wildcardSubdomainConfigured: false },
+    });
+    invalidateHostCache();
+    invalidateEdgeHostCache();
+
+    const effUnreadyOwned = await getEffectiveEventDomainInfo(eventAId, eventASlug);
+    expect(effUnreadyOwned.usesSubdomain).toBe(false);
+    expect(effUnreadyOwned.landingUrl).toBe(`https://checkin-one-beta.vercel.app/e/${eventASlug}`);
+
+    // Middleware 301 redirect when infeasible subdomain resolves an event, 404 when unknown slug
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr.includes("/api/public/resolve-host")) {
+        return await publicResolveHostGet(new NextRequest(urlStr, init as any));
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const redirectReq = makeReq(`https://${eventASlug}.saas-test.picity.vn/?utm_source=sale`, {
+      headers: { host: `${eventASlug}.saas-test.picity.vn` },
+    });
+    const redirectRes = await middleware(redirectReq);
+    expect(redirectRes.status).toBe(301);
+    expect(redirectRes.headers.get("location")).toBe(
+      `https://checkin-one-beta.vercel.app/e/${eventASlug}?utm_source=sale`
+    );
+
+    const unknownSubReq = makeReq("https://khong-ton-tai.saas-test.picity.vn/", {
+      headers: { host: "khong-ton-tai.saas-test.picity.vn" },
+    });
+    const unknownSubRes = await middleware(unknownSubReq);
+    expect(unknownSubRes.status).toBe(404);
   });
 });

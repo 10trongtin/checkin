@@ -8,6 +8,7 @@ import { encryptSecret } from "@/lib/crypto/encryption";
 import { sendEmailWithProvider, resolveEmailSettings } from "@/lib/email/service";
 import { escapeHtml } from "@/lib/email/composer";
 import { getPrimaryAdminBaseUrl, invalidateHostCache } from "@/lib/saas/host";
+import { invalidateSystemSettingsCache } from "@/lib/super/system-settings";
 import {
   DEFAULT_PLAN_LIMITS,
   getTenantPlanLimits,
@@ -78,6 +79,7 @@ export async function setAllowNewTenantCustomDomains(
 
 export function clearSystemCustomDomainToggleCache(): void {
   cachedAllowNewTenantCustomDomains = null;
+  invalidateSystemSettingsCache();
 }
 
 function createSuperError(message: string, statusCode: number, code: string): Error {

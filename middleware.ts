@@ -5,6 +5,7 @@ import {
   isAdminHost,
   normalizeHost,
   getPrimaryAdminBaseUrl,
+  getAppPathBaseUrl,
 } from "@/lib/saas/config";
 
 const ACCESS_TOKEN_COOKIE = "picity_sb_access_token";
@@ -13,6 +14,7 @@ interface EdgeResolvedHost {
   kind:
     | "ADMIN_HOST"
     | "EVENT_SUBDOMAIN"
+    | "INFEASIBLE_EVENT_SUBDOMAIN"
     | "EVENT_CUSTOM_DOMAIN"
     | "DOMAIN_CONFIGURING"
     | "UNKNOWN_HOST";
@@ -23,6 +25,7 @@ interface EdgeResolvedHost {
   tenantStatus: "ACTIVE" | "SUSPENDED" | null;
   eventId: string | null;
   eventSlug: string | null;
+  fallbackBaseUrl?: string | null;
 }
 
 const EDGE_HOST_CACHE_TTL_MS = 30_000; // <= 60s per §17.5
@@ -228,6 +231,30 @@ export async function middleware(request: NextRequest) {
 
     if (!resolved || resolved.kind === "UNKNOWN_HOST") {
       return unknownHostResponse(pathname);
+    }
+
+    // §17.4 / §17.6: Subdomain requested when infeasible (unowned domain or wildcard off) -> 301 to path link
+    if (resolved.kind === "INFEASIBLE_EVENT_SUBDOMAIN" && resolved.eventSlug) {
+      const targetBase = (
+        resolved.fallbackBaseUrl ||
+        getAppPathBaseUrl() ||
+        getPrimaryAdminBaseUrl()
+      ).replace(/\/+$/, "");
+
+      let targetPath = `/e/${encodeURIComponent(resolved.eventSlug)}${search}`;
+      if (pathname === "/embed" || pathname === "/embed/") {
+        targetPath = `/e/${encodeURIComponent(resolved.eventSlug)}/embed${search}`;
+      } else if (
+        pathname.startsWith("/e/") ||
+        pathname.startsWith("/t/") ||
+        pathname.startsWith("/admin") ||
+        pathname.startsWith("/checkin") ||
+        pathname.startsWith("/lcd")
+      ) {
+        targetPath = `${pathname}${search}`;
+      }
+
+      return NextResponse.redirect(new URL(`${targetBase}${targetPath}`), 301);
     }
 
     if (resolved.kind === "DOMAIN_CONFIGURING") {
