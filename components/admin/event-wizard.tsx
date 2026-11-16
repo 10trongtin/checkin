@@ -69,6 +69,10 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   const [step, setStep] = useState(1);
   const [highestReachedStep, setHighestReachedStep] = useState(1);
   const [returnToReview, setReturnToReview] = useState(false);
+  const [step2FocusTarget, setStep2FocusTarget] = useState<{
+    section?: string;
+    fieldKey?: string;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stepToast, setStepToast] = useState<string | null>(null);
@@ -172,13 +176,37 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     message: string;
     checks: { registration: boolean; email: boolean; checkin: boolean; lcd: boolean };
     stepStates?: {
-      registration: "PASS" | "FAIL" | "NOT_RUN";
-      email: "PASS" | "FAIL" | "NOT_RUN";
-      checkin: "PASS" | "FAIL" | "NOT_RUN";
-      lcd: "PASS" | "FAIL" | "NOT_RUN";
+      registration: "RUNNING" | "PASS" | "FAIL" | "NOT_RUN";
+      email: "RUNNING" | "PASS" | "FAIL" | "NOT_RUN";
+      checkin: "RUNNING" | "PASS" | "FAIL" | "NOT_RUN";
+      lcd: "RUNNING" | "PASS" | "FAIL" | "NOT_RUN";
     };
-    fixAction?: { label: string; step: number };
-    metrics?: { lcdElapsedMs?: number | null; emailLogStatus?: string | null };
+    errorPanel?: {
+      happened: string;
+      actionNeeded: string;
+      action: {
+        label: string;
+        kind?: "navigate" | "retry" | "link";
+        step?: number;
+        href?: string;
+        focusSection?: string;
+        focusFieldKey?: string;
+      };
+      isSystemOrDryRunError?: boolean;
+    };
+    fixAction?: {
+      label: string;
+      kind?: "navigate" | "retry" | "link";
+      step?: number;
+      href?: string;
+      focusSection?: string;
+      focusFieldKey?: string;
+    };
+    metrics?: {
+      lcdElapsedMs?: number | null;
+      emailLogStatus?: string | null;
+      retriedSteps?: string[];
+    };
     details?: string;
   } | null>(null);
   const [isPublished, setIsPublished] = useState(false);
@@ -1755,11 +1783,16 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           setInviteCount={setInviteCount}
           loading={loading}
           returnToReview={returnToReview}
+          focusTarget={step2FocusTarget}
           onPrev={() => {
+            setStep2FocusTarget(null);
             setReturnToReview(false);
             setStep(1);
           }}
-          onSaveAndNext={handleSaveStep2}
+          onSaveAndNext={() => {
+            setStep2FocusTarget(null);
+            void handleSaveStep2();
+          }}
         />
       )}
 
@@ -1997,35 +2030,87 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
 
         const hasAnyReviewIssue = card1Issue || card2Issue || card3Issue || card4Issue;
 
-        const goEditFromReview = (targetStep: number) => {
+        const goEditFromReview = (
+          targetStep: number,
+          focusSection?: string,
+          focusFieldKey?: string
+        ) => {
           setReturnToReview(true);
+          if (targetStep === 2 && focusSection) {
+            setStep2FocusTarget({ section: focusSection, fieldKey: focusFieldKey });
+          } else {
+            setStep2FocusTarget(null);
+          }
           setStep(targetStep);
         };
 
-        const stepStates = dryRunResult?.stepStates || {
-          registration: dryRunResult?.checks.registration ? "PASS" : "FAIL",
-          email: !dryRunResult?.checks.registration
-            ? "NOT_RUN"
-            : dryRunResult?.checks.email
-            ? "PASS"
-            : "FAIL",
-          checkin: !dryRunResult?.checks.registration
-            ? "NOT_RUN"
-            : dryRunResult?.checks.checkin
-            ? "PASS"
-            : "FAIL",
-          lcd:
-            !dryRunResult?.checks.registration || !dryRunResult?.checks.checkin
-              ? "NOT_RUN"
-              : dryRunResult?.checks.lcd
-              ? "PASS"
-              : "FAIL",
-        };
+        const stepStates = dryRunRunning
+          ? {
+              registration: "RUNNING" as const,
+              email: "NOT_RUN" as const,
+              checkin: "NOT_RUN" as const,
+              lcd: "NOT_RUN" as const,
+            }
+          : dryRunResult?.stepStates || {
+              registration: dryRunResult?.checks.registration ? ("PASS" as const) : ("FAIL" as const),
+              email: !dryRunResult?.checks.registration
+                ? ("NOT_RUN" as const)
+                : dryRunResult?.checks.email
+                ? ("PASS" as const)
+                : ("FAIL" as const),
+              checkin:
+                !dryRunResult?.checks.registration || !dryRunResult?.checks.email
+                  ? ("NOT_RUN" as const)
+                  : dryRunResult?.checks.checkin
+                  ? ("PASS" as const)
+                  : ("FAIL" as const),
+              lcd:
+                !dryRunResult?.checks.registration ||
+                !dryRunResult?.checks.email ||
+                !dryRunResult?.checks.checkin
+                  ? ("NOT_RUN" as const)
+                  : dryRunResult?.checks.lcd
+                  ? ("PASS" as const)
+                  : ("FAIL" as const),
+            };
 
-        const renderStepStateLabel = (st: "PASS" | "FAIL" | "NOT_RUN", extra?: string) => {
+        const renderStepStateLabel = (
+          st: "RUNNING" | "PASS" | "FAIL" | "NOT_RUN",
+          extra?: string
+        ) => {
+          if (st === "RUNNING") return "Đang chạy";
           if (st === "PASS") return `Đạt${extra || ""}`;
           if (st === "NOT_RUN") return "Chưa chạy";
           return "Chưa đạt";
+        };
+
+        const renderStepStatePill = (st: "RUNNING" | "PASS" | "FAIL" | "NOT_RUN") => {
+          if (st === "RUNNING") {
+            return (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
+                Đang chạy
+              </span>
+            );
+          }
+          if (st === "PASS") {
+            return (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                ✓ Đạt
+              </span>
+            );
+          }
+          if (st === "FAIL") {
+            return (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+                ✕ Chưa đạt
+              </span>
+            );
+          }
+          return (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500">
+              Chưa chạy
+            </span>
+          );
         };
 
         const templateDisplayName =
@@ -2181,7 +2266,11 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                       className="px-6 py-3 rounded-xl font-bold text-xs text-white shadow-sm hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       style={{ backgroundColor: "#0A2969" }}
                     >
-                      {dryRunRunning ? "Đang chạy thử 1 lượt…" : "⚡ Chạy thử 1 lượt"}
+                      {dryRunRunning
+                        ? "Đang chạy thử 1 lượt…"
+                        : dryRunResult && !dryRunResult.ready
+                        ? "Chạy thử lại"
+                        : "⚡ Chạy thử 1 lượt"}
                     </button>
                     {hasAnyReviewIssue && (
                       <p className="text-[11px] text-amber-800 mt-2">
@@ -2190,7 +2279,29 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                     )}
                   </div>
 
-                  {/* Dry Run Result Feedback (§18.8, §18.11, §18.15) */}
+                  {/* 4-step status pills while running or after run (strictly Đang chạy / Đạt / Chưa đạt / Chưa chạy) */}
+                  {(dryRunRunning || dryRunResult) && (
+                    <div className="max-w-lg mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 text-left">
+                      {[
+                        { key: "reg", label: "1. Tạo vé", state: stepStates.registration },
+                        { key: "email", label: "2. Gửi email", state: stepStates.email },
+                        { key: "checkin", label: "3. Quét vé", state: stepStates.checkin },
+                        { key: "lcd", label: "4. Màn chào", state: stepStates.lcd },
+                      ].map((item) => (
+                        <div
+                          key={item.key}
+                          className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 flex flex-col gap-1"
+                        >
+                          <span className="text-[11px] font-semibold text-slate-700">
+                            {item.label}
+                          </span>
+                          <div>{renderStepStatePill(item.state)}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Dry Run Result Feedback (§18.8 3-part error panel + collapsible technical details) */}
                   {dryRunResult && (
                     <div
                       role="status"
@@ -2201,58 +2312,126 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                           : "bg-rose-50 border-rose-200 text-rose-900"
                       }`}
                     >
-                      <div className="flex items-start gap-2 font-semibold leading-relaxed">
-                        <span className="text-base shrink-0">{dryRunResult.ready ? "✓" : "⚠"}</span>
-                        <span>{dryRunResult.message}</span>
-                      </div>
+                      {dryRunResult.ready ? (
+                        <div className="flex items-start gap-2 font-semibold leading-relaxed">
+                          <span className="text-base shrink-0">✓</span>
+                          <span>{dryRunResult.message}</span>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {/* Phần 1: 1 câu chuyện gì xảy ra */}
+                          <p className="font-semibold leading-relaxed text-rose-950">
+                            {dryRunResult.errorPanel?.happened || dryRunResult.message}
+                          </p>
 
-                      {!dryRunResult.ready && dryRunResult.fixAction && (
-                        <div>
-                          <button
-                            type="button"
-                            onClick={() => goEditFromReview(dryRunResult.fixAction!.step)}
-                            className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white cursor-pointer"
-                            style={{ backgroundColor: "#0A2969" }}
-                          >
-                            {dryRunResult.fixAction.label}
-                          </button>
+                          {/* Phần 2: 1 câu bạn cần làm gì */}
+                          {dryRunResult.errorPanel?.actionNeeded && (
+                            <p className="leading-relaxed text-rose-900">
+                              {dryRunResult.errorPanel.actionNeeded}
+                            </p>
+                          )}
+
+                          {/* Phần 3: Đúng 1 nút tới đúng chỗ sửa / Chạy thử lại */}
+                          {(() => {
+                            const action = dryRunResult.errorPanel?.action || dryRunResult.fixAction;
+                            if (!action) return null;
+                            if (action.kind === "retry") {
+                              return (
+                                <div>
+                                  <button
+                                    type="button"
+                                    onClick={handleDryRun}
+                                    disabled={dryRunRunning || loading}
+                                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                                    style={{ backgroundColor: "#0A2969" }}
+                                  >
+                                    {action.label}
+                                  </button>
+                                </div>
+                              );
+                            }
+                            if (action.kind === "link" && action.href) {
+                              return (
+                                <div>
+                                  <Link
+                                    href={action.href}
+                                    target="_blank"
+                                    className="inline-block px-3.5 py-1.5 rounded-lg text-xs font-bold text-white"
+                                    style={{ backgroundColor: "#0A2969" }}
+                                  >
+                                    {action.label}
+                                  </Link>
+                                </div>
+                              );
+                            }
+                            if (action.step) {
+                              return (
+                                <div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      goEditFromReview(
+                                        action.step!,
+                                        action.focusSection,
+                                        action.focusFieldKey
+                                      )
+                                    }
+                                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white cursor-pointer"
+                                    style={{ backgroundColor: "#0A2969" }}
+                                  >
+                                    {action.label}
+                                  </button>
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
                       )}
 
-                      {/* Collapsible Technical Detail (§10.3, §18.8) */}
+                      {/* Mục thu gọn dành riêng cho mã lỗi & thông số kỹ thuật (§18.8 Luật 2) */}
                       <details className="pt-2 border-t border-slate-200/70 text-[11px]">
                         <summary className="cursor-pointer font-semibold text-slate-700">
-                          Chi tiết kiểm tra (dành cho người vận hành kỹ thuật)
+                          Chi tiết kỹ thuật
                         </summary>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-2 text-slate-700">
-                          <div>
-                            1. Tạo vé đăng ký thử: <strong>{renderStepStateLabel(stepStates.registration)}</strong>
+                        <div className="space-y-1.5 mt-2 text-slate-700">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                            <div>
+                              1. Tạo vé đăng ký thử:{" "}
+                              <strong>{renderStepStateLabel(stepStates.registration)}</strong>
+                            </div>
+                            <div>
+                              2. Gửi email thử:{" "}
+                              <strong>
+                                {renderStepStateLabel(
+                                  stepStates.email,
+                                  dryRunResult.metrics?.emailLogStatus
+                                    ? ` (${dryRunResult.metrics.emailLogStatus})`
+                                    : ""
+                                )}
+                              </strong>
+                            </div>
+                            <div>
+                              3. Quét vé tại quầy:{" "}
+                              <strong>{renderStepStateLabel(stepStates.checkin)}</strong>
+                            </div>
+                            <div>
+                              4. Màn hình chào ≤2s:{" "}
+                              <strong>
+                                {renderStepStateLabel(
+                                  stepStates.lcd,
+                                  dryRunResult.metrics?.lcdElapsedMs != null
+                                    ? ` (${dryRunResult.metrics.lcdElapsedMs}ms)`
+                                    : ""
+                                )}
+                              </strong>
+                            </div>
                           </div>
-                          <div>
-                            2. Gửi email thử:{" "}
-                            <strong>
-                              {renderStepStateLabel(
-                                stepStates.email,
-                                dryRunResult.metrics?.emailLogStatus
-                                  ? ` (${dryRunResult.metrics.emailLogStatus})`
-                                  : ""
-                              )}
-                            </strong>
-                          </div>
-                          <div>
-                            3. Quét vé tại quầy: <strong>{renderStepStateLabel(stepStates.checkin)}</strong>
-                          </div>
-                          <div>
-                            4. Màn hình chào ≤2s:{" "}
-                            <strong>
-                              {renderStepStateLabel(
-                                stepStates.lcd,
-                                dryRunResult.metrics?.lcdElapsedMs != null
-                                  ? ` (${dryRunResult.metrics.lcdElapsedMs}ms)`
-                                  : ""
-                              )}
-                            </strong>
-                          </div>
+                          {dryRunResult.details && (
+                            <div className="font-mono text-[10px] text-slate-600 bg-white/80 rounded p-2 border border-slate-200 break-all">
+                              {dryRunResult.details}
+                            </div>
+                          )}
                         </div>
                       </details>
                     </div>

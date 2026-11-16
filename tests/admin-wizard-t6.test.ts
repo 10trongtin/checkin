@@ -656,17 +656,37 @@ describe("Task T6: Admin Wizard, Dashboard, Excel Import/Export, and Settings (�
   // 9. Dry Run "Chạy thử 1 lượt" (§10.3, §18.8, §15)
   // =========================================================================
   describe("9. Dry Run 'Chạy thử 1 lượt' (§10.3, §18.8, §15)", () => {
-    it("executes the 4 internal automated checks and cleans up test data", async () => {
+    it("picks publicSelectable attendeeType even when VIP has lower sortOrder, handles INVITE_ONLY + required customFields, and cleans up test data", async () => {
       const startsAt = new Date(Date.now() + 86400000).toISOString();
       const endsAt = new Date(Date.now() + 86400000 + 7200000).toISOString();
 
       const ev = await createAdminEvent(tenantId, adminUserId, {
         name: "Sự Kiện Chạy Thử 1 Lượt",
-        presetKey: "SU_KIEN_MO",
+        presetKey: "LE_MO_BAN",
+        registrationMode: "INVITE_ONLY",
         startsAt,
         endsAt,
         location: "Picity Sky Park",
+        formConfig: {
+          requireSaleCode: true,
+          requireAgency: true,
+          customFields: [
+            { key: "cong_ty", label: "Công ty", type: "text", required: true },
+            { key: "so_khach", label: "Số lượng", type: "number", required: true },
+            { key: "nguon", label: "Nguồn", type: "select", required: true, options: ["Facebook", "Zalo"] },
+          ],
+        },
       });
+
+      // Force VIP attendee type to have lowest sortOrder (0) so naive query would pick VIP!
+      await db
+        .update(schema.attendeeTypes)
+        .set({ sortOrder: 0 })
+        .where(and(eq(schema.attendeeTypes.eventId, ev.id), eq(schema.attendeeTypes.code, "VIP")));
+      await db
+        .update(schema.attendeeTypes)
+        .set({ sortOrder: 5 })
+        .where(and(eq(schema.attendeeTypes.eventId, ev.id), eq(schema.attendeeTypes.publicSelectable, true)));
 
       const dryRun = await runEventDryRun(tenantId, ev.id, "admin@picity.vn");
 
@@ -676,21 +696,27 @@ describe("Task T6: Admin Wizard, Dashboard, Excel Import/Export, and Settings (�
       expect(dryRun.checks.email).toBe(true);
       expect(dryRun.checks.checkin).toBe(true);
       expect(dryRun.checks.lcd).toBe(true);
+      expect(dryRun.stepStates).toEqual({
+        registration: "PASS",
+        email: "PASS",
+        checkin: "PASS",
+        lcd: "PASS",
+      });
 
-      // Verify automatic cleanup: no test registration leftover in DB
+      // Verify automatic cleanup: no test registration or temporary invite leftover in DB
       const testRegs = await db
         .select()
         .from(schema.registrations)
-        .where(
-          and(
-            eq(schema.registrations.eventId, ev.id),
-            eq(schema.registrations.fullName, "Nguyễn Văn Test (Chạy thử)")
-          )
-        );
+        .where(eq(schema.registrations.eventId, ev.id));
       expect(testRegs.length).toBe(0);
+      const testInvites = await db
+        .select()
+        .from(schema.inviteListEntries)
+        .where(eq(schema.inviteListEntries.eventId, ev.id));
+      expect(testInvites.length).toBe(0);
     });
 
-    it("reports NOT_RUN for subsequent steps and actionable §18.11 consequence when Step 1 fails", async () => {
+    it("reports Situation #2 exact wording & focus target for missing required select field, keeping later steps NOT_RUN", async () => {
       const startsAt = new Date(Date.now() + 86400000).toISOString();
       const endsAt = new Date(Date.now() + 86400000 + 7200000).toISOString();
 
@@ -717,13 +743,163 @@ describe("Task T6: Admin Wizard, Dashboard, Excel Import/Export, and Settings (�
 
       const dryRun = await runEventDryRun(tenantId, ev.id, "admin@picity.vn");
       expect(dryRun.ready).toBe(false);
-      expect(dryRun.message).toContain("Mã sale");
-      expect(dryRun.message).toContain("chưa có lựa chọn");
-      expect(dryRun.stepStates.registration).toBe("FAIL");
-      expect(dryRun.stepStates.email).toBe("NOT_RUN");
-      expect(dryRun.stepStates.checkin).toBe("NOT_RUN");
-      expect(dryRun.stepStates.lcd).toBe("NOT_RUN");
-      expect(dryRun.fixAction?.step).toBe(2);
+      expect(dryRun.errorPanel?.happened).toBe(
+        "Chạy thử dừng ở bước 1 vì thiếu trường bắt buộc 'Mã sale'."
+      );
+      expect(dryRun.errorPanel?.actionNeeded).toBeTruthy();
+      expect(dryRun.errorPanel?.action.label).toBe("Xem trường 'Mã sale'");
+      expect(dryRun.errorPanel?.action.step).toBe(2);
+      expect(dryRun.errorPanel?.action.focusFieldKey).toBe("ma_sale_chon");
+      expect(dryRun.stepStates).toEqual({
+        registration: "FAIL",
+        email: "NOT_RUN",
+        checkin: "NOT_RUN",
+        lcd: "NOT_RUN",
+      });
+    });
+
+    it("implements all remaining §18.8 error table situations (#1, #3, #4, #5, #6, #7, #8), auto-retry (Luật 3), and Wizard UI structure", async () => {
+      const startsAt = new Date(Date.now() + 86400000).toISOString();
+      const endsAt = new Date(Date.now() + 86400000 + 7200000).toISOString();
+
+      const baseEv = await createAdminEvent(tenantId, adminUserId, {
+        name: "Sự Kiện Test 8 Tình Huống",
+        presetKey: "SU_KIEN_MO",
+        startsAt,
+        endsAt,
+        location: "Picity",
+      });
+
+      // Situation #1: Auto-retry 1x on ATTENDEE_TYPE_NOT_SELECTABLE, then report system error without blaming user config
+      let regAttempts = 0;
+      const sit1 = await runEventDryRun(tenantId, baseEv.id, "admin@picity.vn", {
+        registerFn: async () => {
+          regAttempts++;
+          return {
+            success: false,
+            statusCode: 400,
+            code: "ATTENDEE_TYPE_NOT_SELECTABLE",
+            message: "Loại không được tự chọn",
+          };
+        },
+      });
+      expect(regAttempts).toBe(2);
+      expect(sit1.errorPanel?.isSystemOrDryRunError).toBe(true);
+      expect(sit1.errorPanel?.happened).toContain("không cho khách tự đăng ký");
+      expect(sit1.errorPanel?.actionNeeded).toBe(
+        "Sự kiện của bạn không sai gì, bạn không cần sửa gì."
+      );
+      expect(sit1.errorPanel?.action.label).toBe("Chạy thử lại bằng loại 'Khách'");
+      expect(sit1.errorPanel?.action.kind).toBe("retry");
+      expect(sit1.errorPanel?.happened).not.toContain("ATTENDEE_TYPE_NOT_SELECTABLE");
+      expect(sit1.details).toContain("ATTENDEE_TYPE_NOT_SELECTABLE");
+
+      // Situation #6: Step 2 Email fails after 1x auto-retry -> stops before Steps 3 & 4
+      let emailAttempts = 0;
+      const sit6 = await runEventDryRun(tenantId, baseEv.id, "admin@picity.vn", {
+        sendEmailFn: async () => {
+          emailAttempts++;
+          throw new Error("SMTP timeout");
+        },
+      });
+      expect(emailAttempts).toBe(2);
+      expect(sit6.stepStates).toEqual({
+        registration: "PASS",
+        email: "FAIL",
+        checkin: "NOT_RUN",
+        lcd: "NOT_RUN",
+      });
+      expect(sit6.errorPanel?.happened).toBe("Tạo vé xong nhưng chưa gửi được email thử.");
+      expect(sit6.errorPanel?.actionNeeded).toBe("Kiểm tra lại email dùng để gửi thư.");
+      expect(sit6.errorPanel?.action.label).toBe("Mở Tích hợp Email");
+      expect(sit6.errorPanel?.action.href).toBe("/admin/settings/email");
+
+      // Situation #7: Step 3 Check-in fails after 1x auto-retry -> Step 4 remains NOT_RUN
+      let checkinAttempts = 0;
+      const sit7 = await runEventDryRun(tenantId, baseEv.id, "admin@picity.vn", {
+        verifyCheckinFn: async () => {
+          checkinAttempts++;
+          return { result: "INVALID", message: "Simulated checkin error" } as any;
+        },
+      });
+      expect(checkinAttempts).toBe(2);
+      expect(sit7.stepStates).toEqual({
+        registration: "PASS",
+        email: "PASS",
+        checkin: "FAIL",
+        lcd: "NOT_RUN",
+      });
+      expect(sit7.errorPanel?.happened).toBe("Vé đã tạo xong nhưng quét thử chưa được.");
+      expect(sit7.errorPanel?.actionNeeded).toBe("Đây là lỗi hệ thống, bạn không cần sửa gì.");
+      expect(sit7.errorPanel?.action.label).toBe("Chạy thử lại");
+
+      // Situation #8: Step 4 LCD fails/slow > 2s after 1x auto-retry
+      const sit8 = await runEventDryRun(tenantId, baseEv.id, "admin@picity.vn", {
+        getLcdStateFn: async () => null,
+        lcdTimeoutMs: 50,
+        lcdEmitFallbackOnRetry: false,
+      });
+      expect(sit8.stepStates).toEqual({
+        registration: "PASS",
+        email: "PASS",
+        checkin: "PASS",
+        lcd: "FAIL",
+      });
+      expect(sit8.errorPanel?.happened).toContain("Màn chào mở chậm hơn 2 giây (");
+      expect(sit8.errorPanel?.actionNeeded).toBe("Đây là lỗi hệ thống, bạn không cần sửa gì.");
+      expect(sit8.errorPanel?.action.label).toBe("Chạy thử lại");
+
+      // Situation #4 & #5: Expired deadline & Full capacity
+      const expiredEv = await createAdminEvent(tenantId, adminUserId, {
+        name: "Sự Kiện Hết Hạn",
+        presetKey: "SU_KIEN_MO",
+        startsAt,
+        endsAt,
+        registrationDeadline: new Date(Date.now() - 3600000).toISOString(),
+        location: "Picity",
+      });
+      const sit4 = await runEventDryRun(tenantId, expiredEv.id, "admin@picity.vn");
+      expect(sit4.errorPanel?.happened).toContain("Sự kiện đã hết hạn đăng ký (hạn ngày ");
+      expect(sit4.errorPanel?.action.label).toBe("Đổi hạn đăng ký");
+      expect(sit4.errorPanel?.action.step).toBe(1);
+
+      const sit5 = await runEventDryRun(tenantId, baseEv.id, "admin@picity.vn", {
+        registerFn: async () => ({
+          success: false,
+          statusCode: 409,
+          code: "EVENT_FULL",
+          message: "Full",
+        }),
+      });
+      expect(sit5.errorPanel?.happened).toContain("Sự kiện đã đủ số người (");
+      expect(sit5.errorPanel?.action.label).toBe("Tăng sức chứa");
+      expect(sit5.errorPanel?.action.step).toBe(1);
+
+      // Situation #3: No active agencies
+      await db
+        .update(schema.agencies)
+        .set({ isActive: false })
+        .where(eq(schema.agencies.eventId, baseEv.id));
+      const sit3 = await runEventDryRun(tenantId, baseEv.id, "admin@picity.vn");
+      expect(sit3.errorPanel?.happened).toBe("Chạy thử dừng ở bước 1 vì chưa có Sàn nào đang hoạt động.");
+      expect(sit3.errorPanel?.actionNeeded).toBe(
+        "Khách đăng ký phải chọn Sàn nên cần ít nhất 1 Sàn."
+      );
+      expect(sit3.errorPanel?.action.label).toBe("Chọn Sàn");
+      expect(sit3.errorPanel?.action.step).toBe(2);
+
+      // Wizard UI structure check (§18.8)
+      const wizardSrc = fs.readFileSync(
+        path.join(process.cwd(), "components", "admin", "event-wizard.tsx"),
+        "utf8"
+      );
+      expect(wizardSrc).toContain("Đang chạy");
+      expect(wizardSrc).toContain("✓ Đạt");
+      expect(wizardSrc).toContain("✕ Chưa đạt");
+      expect(wizardSrc).toContain("Chưa chạy");
+      expect(wizardSrc).toContain("Chi tiết kỹ thuật");
+      expect(wizardSrc).toContain("errorPanel?.happened");
+      expect(wizardSrc).toContain("errorPanel?.actionNeeded");
     });
   });
 

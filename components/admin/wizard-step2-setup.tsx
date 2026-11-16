@@ -79,6 +79,7 @@ interface WizardStep2SetupProps {
   setInviteCount: (val: number) => void;
   loading: boolean;
   returnToReview?: boolean;
+  focusTarget?: { section?: string; fieldKey?: string } | null;
   onPrev: () => void;
   onSaveAndNext: () => void;
 }
@@ -107,12 +108,31 @@ export function WizardStep2Setup({
   setInviteCount,
   loading,
   returnToReview = false,
+  focusTarget = null,
   onPrev,
   onSaveAndNext,
 }: WizardStep2SetupProps) {
   const [sectionError, setSectionError] = useState<string | null>(null);
   const [sectionNotice, setSectionNotice] = useState<string | null>(null);
   const [busyItem, setBusyItem] = useState(false);
+
+  useEffect(() => {
+    if (!focusTarget?.section || typeof document === "undefined") return;
+    const idMap: Record<string, string> = {
+      agencies: "wizard-step2-agencies",
+      timeSlots: "wizard-step2-timeslots",
+      customFields: focusTarget.fieldKey
+        ? `wizard-step2-field-${focusTarget.fieldKey}`
+        : "wizard-step2-customfields",
+    };
+    const elId = idMap[focusTarget.section];
+    const el =
+      (elId ? document.getElementById(elId) : null) ||
+      document.getElementById(`wizard-step2-${focusTarget.section.toLowerCase()}`);
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [focusTarget]);
 
   // Agency form
   const [newAgencyName, setNewAgencyName] = useState("");
@@ -517,7 +537,14 @@ export function WizardStep2Setup({
       </div>
 
       {/* 3. Time Slots CRUD (#26) */}
-      <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+      <div
+        id="wizard-step2-timeslots"
+        className={`border rounded-xl p-4 space-y-3 ${
+          focusTarget?.section === "timeSlots"
+            ? "border-amber-400 ring-2 ring-amber-200"
+            : "border-slate-200"
+        }`}
+      >
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-xs font-bold text-slate-900">
@@ -630,7 +657,14 @@ export function WizardStep2Setup({
       </div>
 
       {/* 4. Agencies & Quotas CRUD */}
-      <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+      <div
+        id="wizard-step2-agencies"
+        className={`border rounded-xl p-4 space-y-3 ${
+          focusTarget?.section === "agencies"
+            ? "border-amber-400 ring-2 ring-amber-200"
+            : "border-slate-200"
+        }`}
+      >
         <div>
           <h3 className="text-xs font-bold text-slate-900">
             Sàn phân phối & Hạn mức từng Sàn ({agencies.filter((a) => a.isActive).length})
@@ -848,7 +882,14 @@ export function WizardStep2Setup({
       </div>
 
       {/* 6. Custom Registration Fields (§10.4) */}
-      <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+      <div
+        id="wizard-step2-customfields"
+        className={`border rounded-xl p-4 space-y-3 ${
+          focusTarget?.section === "customFields"
+            ? "border-amber-400 ring-2 ring-amber-200"
+            : "border-slate-200"
+        }`}
+      >
         <div>
           <h3 className="text-xs font-bold text-slate-900">
             Trường biểu mẫu đăng ký
@@ -879,28 +920,37 @@ export function WizardStep2Setup({
 
         {(formConfig.customFields || []).length > 0 && (
           <div className="space-y-1.5">
-            {formConfig.customFields.map((cf, idx) => (
-              <div
-                key={`${cf.key}-${idx}`}
-                className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100 text-xs"
-              >
-                <div>
-                  <strong>{cf.label}</strong>{" "}
-                  <span className="text-[11px] text-slate-400">
-                    ({cf.type}
-                    {cf.required ? " • Bắt buộc" : ""}
-                    {cf.options?.length ? ` • [${cf.options.join(", ")}]` : ""})
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveCustomField(idx)}
-                  className="text-rose-600 text-[11px] font-bold hover:underline cursor-pointer"
+            {formConfig.customFields.map((cf, idx) => {
+              const isFocused =
+                focusTarget?.section === "customFields" && focusTarget?.fieldKey === cf.key;
+              return (
+                <div
+                  key={`${cf.key}-${idx}`}
+                  id={`wizard-step2-field-${cf.key}`}
+                  className={`flex items-center justify-between p-2 rounded-lg text-xs ${
+                    isFocused
+                      ? "bg-amber-50 border-2 border-amber-400"
+                      : "bg-slate-50 border border-slate-100"
+                  }`}
                 >
-                  Xoá
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <strong>{cf.label}</strong>{" "}
+                    <span className="text-[11px] text-slate-400">
+                      ({cf.type}
+                      {cf.required ? " • Bắt buộc" : ""}
+                      {cf.options?.length ? ` • [${cf.options.join(", ")}]` : ""})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCustomField(idx)}
+                    className="text-rose-600 text-[11px] font-bold hover:underline cursor-pointer"
+                  >
+                    Xoá
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
 
