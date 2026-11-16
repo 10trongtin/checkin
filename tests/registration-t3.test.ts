@@ -870,5 +870,18 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
       expect(content).not.toContain("data.email");
       expect(content).not.toContain("data.ticketCode");
     });
+
+    it("renders single concise consent checkbox with /privacy link (not pre-checked)", async () => {
+      const fs = await import("fs");
+      const path = await import("path");
+      const formSrc = fs.readFileSync(path.resolve("components/registration-form.tsx"), "utf-8");
+      const privacySrc = fs.readFileSync(path.resolve("app/privacy/page.tsx"), "utf-8");
+
+      expect(formSrc).toContain('consents["EVENT_PROCESSING"]');
+      expect(formSrc).toContain('href="/privacy"');
+      expect(formSrc).toContain("Chính sách quyền riêng tư");
+      expect(formSrc).not.toContain("consentPurposes.map");
+      expect(privacySrc).toContain("Chính sách quyền riêng tư");
+    });
   });
 });

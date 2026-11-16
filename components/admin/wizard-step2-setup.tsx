@@ -895,7 +895,7 @@ export function WizardStep2Setup({
             Trường biểu mẫu đăng ký
           </h3>
           <p className="text-[11px] text-slate-500">
-            Họ tên, Số điện thoại, Email, Ảnh đại diện và 3 ô đồng ý dữ liệu cá nhân là cố định.
+            Họ tên, Số điện thoại, Email, Ảnh đại diện và ô đồng ý xử lý dữ liệu cá nhân là cố định.
           </p>
         </div>
 

@@ -49,6 +49,8 @@ function emitEmbedMessage(
 
 export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFormProps) {
   const { event, branding, agencies, attendeeTypes, timeSlots, consentPurposes } = eventData;
+  const primaryConsentRequired =
+    consentPurposes.find((p) => p.key === "EVENT_PROCESSING")?.required ?? true;
 
   // Self-selectable attendee types only (Sale / Khách / Đối tác; hide VIP / Nhân sự)
   const selectableAttendeeTypes = attendeeTypes.filter(
@@ -896,32 +898,29 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             </div>
           </details>
 
-          {/* 3 Ô đồng ý dữ liệu cá nhân riêng biệt (KHÔNG tích sẵn ô nào) */}
-          <div className="pt-2 border-t border-slate-200 space-y-2.5">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Đồng ý xử lý dữ liệu cá nhân
-            </h4>
-
-            {consentPurposes.map((purpose) => {
-              const isChecked = Boolean(consents[purpose.key]);
-              return (
-                <label
-                  key={purpose.key}
-                  className="flex items-start space-x-2.5 text-xs text-slate-700 cursor-pointer select-none leading-relaxed"
+          {/* 1 Ô đồng ý xử lý dữ liệu cá nhân ngắn gọn + link quyền riêng tư (KHÔNG tích sẵn) */}
+          <div className="pt-2 border-t border-slate-200 space-y-2">
+            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none leading-relaxed">
+              <input
+                type="checkbox"
+                checked={Boolean(consents["EVENT_PROCESSING"])}
+                onChange={() => handleConsentToggle("EVENT_PROCESSING")}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer flex-shrink-0"
+              />
+              <span>
+                Tôi đồng ý xử lý dữ liệu cá nhân để tham dự sự kiện theo{" "}
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold underline hover:opacity-80"
+                  style={{ color: primaryColor }}
                 >
-                  <input
-                    type="checkbox"
-                    checked={isChecked}
-                    onChange={() => handleConsentToggle(purpose.key)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer flex-shrink-0"
-                  />
-                  <span>
-                    <strong className="text-slate-900">{purpose.label}:</strong> {purpose.text}{" "}
-                    {purpose.required && <span className="text-rose-500 font-bold">*</span>}
-                  </span>
-                </label>
-              );
-            })}
+                  Chính sách quyền riêng tư
+                </a>
+                .{primaryConsentRequired && <span className="text-rose-500 font-bold"> *</span>}
+              </span>
+            </label>
 
             {errors.consents && (
               <p className="text-xs font-semibold text-rose-600">{errors.consents}</p>
