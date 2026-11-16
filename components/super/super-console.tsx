@@ -9,6 +9,13 @@ import { OpsSection, ComplianceSection } from "./ops-compliance-sections";
 import { CommsSection, BreakGlassSection } from "./comms-breakglass-sections";
 import { SystemTemplatesSection } from "./templates-branding-section";
 import { EventsSection } from "./events-section";
+import {
+  buildSuperBellAlerts,
+  markAlertAsRead,
+  markAllAlertsAsRead,
+  SUPER_READ_ALERTS_STORAGE_KEY,
+  type SuperBellAlertItem,
+} from "@/lib/super/bell-alerts";
 
 interface TenantItem {
   id: string;
@@ -159,6 +166,9 @@ export function SuperConsole() {
   const [accountsSubTab, setAccountsSubTab] = useState<"users" | "admins">("users");
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [alertsDropdownOpen, setAlertsDropdownOpen] = useState(false);
+  const [readAlertIds, setReadAlertIds] = useState<string[]>([]);
+  const alertsBellRef = useRef<HTMLDivElement | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [globalQuery, setGlobalQuery] = useState("");
   const [globalResults, setGlobalResults] = useState<any[]>([]);
@@ -289,17 +299,46 @@ export function SuperConsole() {
     if (activeTab === "compliance") loadAuditLogs();
   }, [activeTab, loadOverview, loadSystemSettings, loadSuperAdmins, loadAuditLogs]);
 
+  // Hydrate persisted read alert IDs from localStorage
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SUPER_READ_ALERTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setReadAlertIds(parsed.filter((v) => typeof v === "string"));
+        }
+      }
+    } catch {
+      // ignore storage failure
+    }
+  }, []);
+
+  // Close bell dropdown when clicking outside
+  useEffect(() => {
+    if (!alertsDropdownOpen) return;
+    function onPointerDown(e: MouseEvent) {
+      if (alertsBellRef.current && !alertsBellRef.current.contains(e.target as Node)) {
+        setAlertsDropdownOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [alertsDropdownOpen]);
+
   // Ctrl+K / Cmd+K global search shortcut (§18.17)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setGlobalSearchOpen(true);
+        setAlertsDropdownOpen(false);
         setTimeout(() => globalInputRef.current?.focus(), 20);
       } else if (e.key === "Escape") {
         setGlobalSearchOpen(false);
         setHelpOpen(false);
         setMobileMoreOpen(false);
+        setAlertsDropdownOpen(false);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -618,7 +657,44 @@ export function SuperConsole() {
     system:
       (overview?.alerts?.emailErrors24h ?? 0) + (overview?.alerts?.queueIssueCount ?? 0),
   };
-  const totalBellAlerts = alertCounts.tenants + alertCounts.accounts + alertCounts.system;
+
+  const bellAlerts = buildSuperBellAlerts(overview);
+  const unreadBellCount = bellAlerts.filter((item) => !readAlertIds.includes(item.id)).length;
+
+  function persistReadAlertIds(nextIds: string[]) {
+    setReadAlertIds(nextIds);
+    try {
+      window.localStorage.setItem(SUPER_READ_ALERTS_STORAGE_KEY, JSON.stringify(nextIds));
+    } catch {
+      // ignore storage failure
+    }
+  }
+
+  function handleMarkAlertRead(item: SuperBellAlertItem) {
+    persistReadAlertIds(markAlertAsRead(readAlertIds, item.id));
+    setAlertsDropdownOpen(false);
+    if (item.action.kind === "tab") {
+      if (item.action.tab === "accounts") {
+        setAccountsSubTab("users");
+      }
+      setActiveTab(item.action.tab);
+    }
+  }
+
+  function handleMarkAllAlertsRead() {
+    persistReadAlertIds(markAllAlertsAsRead(readAlertIds, bellAlerts));
+  }
+
+  function handleViewAllAlerts() {
+    setAlertsDropdownOpen(false);
+    setActiveTab("overview");
+    setTimeout(() => {
+      document.getElementById("super-alerts-panel")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 60);
+  }
 
   const activeGroup: "overview" | "tenants" | "events" | "accounts" | "system" =
     activeTab === "overview"
@@ -917,19 +993,144 @@ export function SuperConsole() {
                 ?
               </button>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab("overview")}
-                title="Cảnh báo vận hành"
-                className="relative h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <span aria-hidden>🔔</span>
-                {totalBellAlerts > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
-                    {totalBellAlerts}
-                  </span>
+              <div ref={alertsBellRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setAlertsDropdownOpen((prev) => !prev)}
+                  aria-expanded={alertsDropdownOpen}
+                  aria-haspopup="menu"
+                  aria-label="Cảnh báo vận hành"
+                  title="Cảnh báo vận hành"
+                  className="relative h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span aria-hidden>🔔</span>
+                  {unreadBellCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums">
+                      {unreadBellCount}
+                    </span>
+                  )}
+                </button>
+
+                {alertsDropdownOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Danh sách cảnh báo cần xử lý"
+                    className="absolute right-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-2xl shadow-xl z-50 overflow-hidden"
+                  >
+                    <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
+                      <span className="text-xs font-bold text-slate-900">
+                        Cảnh báo cần xử lý
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {unreadBellCount > 0
+                          ? `${unreadBellCount} chưa đọc`
+                          : bellAlerts.length > 0
+                          ? "Đã đọc hết"
+                          : ""}
+                      </span>
+                    </div>
+
+                    {bellAlerts.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-xs text-slate-500">
+                        Không có cảnh báo nào
+                      </div>
+                    ) : (
+                      <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                        {bellAlerts.map((item) => {
+                          const isRead = readAlertIds.includes(item.id);
+                          const isError = item.severity === "error";
+                          const rowContent = (
+                            <div
+                              className={`flex items-start gap-2.5 px-4 py-3 text-left transition-colors ${
+                                isRead
+                                  ? "bg-white hover:bg-slate-50 opacity-75"
+                                  : isError
+                                  ? "bg-rose-50/50 hover:bg-rose-50"
+                                  : "bg-amber-50/50 hover:bg-amber-50"
+                              }`}
+                            >
+                              <span
+                                aria-hidden
+                                className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${
+                                  isError ? "bg-rose-600" : "bg-amber-500"
+                                }`}
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-start justify-between gap-2">
+                                  <span
+                                    className={`text-xs leading-snug ${
+                                      isRead
+                                        ? "font-medium text-slate-600"
+                                        : isError
+                                        ? "font-bold text-rose-950"
+                                        : "font-bold text-amber-950"
+                                    }`}
+                                  >
+                                    {item.title}
+                                  </span>
+                                  {!isRead && (
+                                    <span
+                                      aria-label="Chưa đọc"
+                                      className="mt-1 w-2 h-2 rounded-full bg-blue-600 shrink-0"
+                                    />
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {item.timeLabel}
+                                </div>
+                              </div>
+                            </div>
+                          );
+
+                          if (item.action.kind === "link") {
+                            return (
+                              <Link
+                                key={item.id}
+                                role="menuitem"
+                                href={item.action.href}
+                                onClick={() => handleMarkAlertRead(item)}
+                                className="block"
+                              >
+                                {rowContent}
+                              </Link>
+                            );
+                          }
+
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => handleMarkAlertRead(item)}
+                              className="w-full cursor-pointer"
+                            >
+                              {rowContent}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        disabled={unreadBellCount === 0}
+                        onClick={handleMarkAllAlertsRead}
+                        className="font-bold text-blue-900 hover:underline cursor-pointer disabled:opacity-45 disabled:no-underline disabled:cursor-not-allowed"
+                      >
+                        Đánh dấu đã đọc tất cả
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleViewAllAlerts}
+                        className="font-bold text-slate-700 hover:text-slate-900 hover:underline cursor-pointer"
+                      >
+                        Xem tất cả cảnh báo
+                      </button>
+                    </div>
+                  </div>
                 )}
-              </button>
+              </div>
 
               <button
                 type="button"

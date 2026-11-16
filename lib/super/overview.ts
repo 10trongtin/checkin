@@ -156,6 +156,7 @@ export async function getPlatformOverview() {
   const sysSettings = await getSystemSettings();
 
   return {
+    generatedAt: nowIso,
     metrics: {
       tenantsTotal: tenantAgg?.total ?? 0,
       tenantsActive: tenantAgg?.active ?? 0,
