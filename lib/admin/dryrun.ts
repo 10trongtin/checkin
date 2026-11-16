@@ -768,6 +768,11 @@ export async function runEventDryRun(
       typeof (event.lcdConfig as any)?.token === "string"
         ? ((event.lcdConfig as any).token as string).trim()
         : "";
+    const hasLcdConfigured = Boolean(
+      lcdToken ||
+        (typeof (event.lcdConfig as any)?.tokenHash === "string" &&
+          ((event.lcdConfig as any).tokenHash as string).trim())
+    );
 
     const measureLcd = async (reemitWelcome: boolean) => {
       const targetRegId = testRegId!;
@@ -778,7 +783,9 @@ export async function runEventDryRun(
       // Fast-path check: checkIn in step 3 already emitted welcome onto lcdBus synchronously!
       if (!reemitWelcome) {
         try {
-          const immediateState = lcdToken ? await getLcdStateFn(eventId, lcdToken) : null;
+          const immediateState = hasLcdConfigured
+            ? await getLcdStateFn(eventId, lcdToken || "internal-dryrun", event)
+            : null;
           const alreadyVisible =
             immediateState?.activeWelcome?.registrationId === targetRegId ||
             Boolean(immediateState?.recentCheckins.some((c) => c.id === targetRegId));
@@ -837,13 +844,17 @@ export async function runEventDryRun(
         return;
       }
 
-      if (!lcdToken) {
+      if (!hasLcdConfigured) {
         checkLcd = false;
-        lcdErrorDetail = "Thiếu mã màn hình chào (lcdConfig.token)";
+        lcdErrorDetail = "Chưa có mã màn hình chào đang hoạt động";
         return;
       }
 
-      const lcdState = await getLcdStateFn(eventId, lcdToken);
+      const lcdState = await getLcdStateFn(
+        eventId,
+        lcdToken || "internal-dryrun",
+        event
+      );
       const totalElapsedMs = Math.round((performance.now() - startLcd) * 100) / 100;
       lcdElapsedMs = totalElapsedMs;
       const matchesWelcome =

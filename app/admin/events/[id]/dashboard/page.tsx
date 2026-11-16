@@ -302,12 +302,7 @@ export default function EventDashboardPage() {
             📱 Màn hình Quét QR
           </Link>
           <Link
-            href={
-              event.lcdConfig?.token
-                ? `/lcd/${eventId}?token=${encodeURIComponent(event.lcdConfig.token)}`
-                : `/lcd/${eventId}`
-            }
-            target="_blank"
+            href={`/admin/events/${eventId}/wizard?step=4`}
             className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow-xs"
             style={{ backgroundColor: "#0A2969" }}
           >

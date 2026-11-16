@@ -8,6 +8,7 @@ import { checkOpenEventsLimit } from "@/lib/saas/limits";
 import { invalidateHostCache } from "@/lib/saas/host";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { logAudit } from "@/lib/audit/log";
+import { generateAndHashLcdToken } from "@/lib/lcd/service";
 import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import { enqueueJob } from "@/lib/jobs/queue";
 import {
@@ -78,9 +79,27 @@ export interface UpdateEventInput {
   confirmImportLater?: boolean;
 }
 
-/** Generates a random secret token for LCD display URL access (§10.2). */
-function generateLcdToken(): string {
-  return randomBytes(16).toString("hex");
+/** Strips sensitive LCD token fields before returning event objects to client UI (§10.2, API #38). */
+function sanitizeLcdConfigForResponse(rawLcd: any) {
+  const lcd = rawLcd && typeof rawLcd === "object" ? { ...rawLcd } : {};
+  const hasToken = Boolean(lcd.tokenHash || lcd.token);
+  delete lcd.token;
+  delete lcd.tokenHash;
+  return {
+    ...lcd,
+    hasToken,
+  };
+}
+
+/** Generates a random secret token + SHA-256 hash pair for LCD display (§10.2, API #38). */
+function createInitialLcdConfig(welcomeDurationSeconds: number, standbyMessage: string) {
+  const { tokenHash } = generateAndHashLcdToken();
+  return {
+    tokenHash,
+    tokenRotatedAt: new Date().toISOString(),
+    welcomeDurationSeconds,
+    standbyMessage,
+  };
 }
 
 /**
@@ -316,7 +335,10 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
   ).length;
 
   return {
-    event,
+    event: {
+      ...event,
+      lcdConfig: sanitizeLcdConfigForResponse(event.lcdConfig),
+    },
     branding,
     invitationTemplateKey,
     agencies: agencyList,
@@ -472,11 +494,10 @@ export async function createAdminEvent(
           mapEmbedUrl: "",
         },
         brandOverride: normalizedBrandOverride,
-        lcdConfig: {
-          token: generateLcdToken(),
-          welcomeDurationSeconds: 10,
-          standbyMessage: `Chào mừng Quý khách đến với ${input.name}`,
-        },
+        lcdConfig: createInitialLcdConfig(
+          10,
+          `Chào mừng Quý khách đến với ${input.name}`
+        ),
       })
       .returning();
 
@@ -668,10 +689,22 @@ export async function cloneAdminEvent(
         invitationConfig: src.invitationConfig,
         landingConfig: src.landingConfig,
         brandOverride: src.brandOverride,
-        lcdConfig: {
-          ...(typeof src.lcdConfig === "object" && src.lcdConfig ? (src.lcdConfig as any) : {}),
-          token: generateLcdToken(),
-        },
+        lcdConfig: (() => {
+          const baseLcd =
+            typeof src.lcdConfig === "object" && src.lcdConfig
+              ? { ...(src.lcdConfig as any) }
+              : {};
+          delete baseLcd.token;
+          return {
+            ...baseLcd,
+            ...createInitialLcdConfig(
+              typeof baseLcd.welcomeDurationSeconds === "number"
+                ? baseLcd.welcomeDurationSeconds
+                : 10,
+              baseLcd.standbyMessage || `Chào mừng Quý khách đến với ${input.name}`
+            ),
+          };
+        })(),
         registrationMode: src.registrationMode,
         slotsEnabled: src.slotsEnabled,
         companionsEnabled: src.companionsEnabled,
@@ -990,12 +1023,24 @@ export async function updateAdminEvent(
     const prevLcd =
       typeof existing.lcdConfig === "object" && existing.lcdConfig ? (existing.lcdConfig as any) : {};
     const nextLcd =
-      typeof input.lcdConfig === "object" && input.lcdConfig ? (input.lcdConfig as any) : {};
-    updateData.lcdConfig = {
+      typeof input.lcdConfig === "object" && input.lcdConfig ? { ...(input.lcdConfig as any) } : {};
+    delete nextLcd.token;
+    delete nextLcd.tokenHash;
+    const mergedLcd: Record<string, any> = {
       ...prevLcd,
       ...nextLcd,
-      token: nextLcd.token || prevLcd.token || generateLcdToken(),
     };
+    if (!mergedLcd.tokenHash && !mergedLcd.token && !mergedLcd.tokenRevokedAt) {
+      const initLcd = createInitialLcdConfig(
+        typeof mergedLcd.welcomeDurationSeconds === "number"
+          ? mergedLcd.welcomeDurationSeconds
+          : 10,
+        mergedLcd.standbyMessage || ""
+      );
+      mergedLcd.tokenHash = initLcd.tokenHash;
+      mergedLcd.tokenRotatedAt = initLcd.tokenRotatedAt;
+    }
+    updateData.lcdConfig = mergedLcd;
   }
   if (input.status !== undefined) updateData.status = input.status;
   if (input.registrationMode !== undefined) updateData.registrationMode = input.registrationMode;

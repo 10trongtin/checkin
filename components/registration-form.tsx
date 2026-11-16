@@ -235,6 +235,10 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       clientErrors.timeSlotId = "Vui lòng chọn khung giờ tham dự";
     }
 
+    if (isPartyOverCapacity) {
+      clientErrors.plannedGuestCount = `Không đủ chỗ: chỉ còn ${effectiveSeatsLeft} chỗ, bạn đang chọn tổng ${partySize} người (bao gồm người đi cùng).`;
+    }
+
     for (const cf of customFieldsConfig) {
       if (cf.required && !(customFieldValues[cf.key] || "").trim()) {
         clientErrors[`customFields.${cf.key}`] = `Vui lòng nhập ${cf.label || cf.key}`;
@@ -381,6 +385,26 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   const isFullCapacity = event.capacityLeft !== null && event.capacityLeft <= 0;
   const isDeadlinePassed = new Date() > new Date(event.registrationDeadline);
   const isClosed = event.status !== "OPEN" || isDeadlinePassed || isFullCapacity;
+
+  // Sức chứa tính theo tổng số người = 1 + người đi cùng (§6.6, §25.5)
+  const partySize = 1 + (eventData.companionsEnabled ? plannedGuestCount : 0);
+  const selectedSlot = timeSlots.find((s) => s.id === timeSlotId) || null;
+  const eventSeatsLeft = event.capacityLeft;
+  const slotSeatsLeft =
+    eventData.slotsEnabled && selectedSlot ? selectedSlot.capacityLeft : null;
+  const eventOverCapacity = eventSeatsLeft !== null && partySize > eventSeatsLeft;
+  const slotOverCapacity = slotSeatsLeft !== null && partySize > slotSeatsLeft;
+  const isPartyOverCapacity = eventOverCapacity || slotOverCapacity;
+  const effectiveSeatsLeft =
+    eventSeatsLeft !== null && slotSeatsLeft !== null
+      ? Math.min(eventSeatsLeft, slotSeatsLeft)
+      : eventSeatsLeft !== null
+      ? eventSeatsLeft
+      : slotSeatsLeft;
+  const maxAllowedCompanions =
+    effectiveSeatsLeft !== null
+      ? Math.min(10, Math.max(0, effectiveSeatsLeft - 1))
+      : 10;
 
   return (
     <div
@@ -774,13 +798,28 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                     <button
                       type="button"
                       aria-label="Tăng số người đi cùng dự kiến"
-                      onClick={() => setPlannedGuestCount((prev) => Math.min(10, prev + 1))}
-                      className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center"
+                      disabled={plannedGuestCount >= maxAllowedCompanions}
+                      onClick={() =>
+                        setPlannedGuestCount((prev) =>
+                          Math.min(maxAllowedCompanions, prev + 1)
+                        )
+                      }
+                      className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       +
                     </button>
-                    <span className="text-xs text-slate-500">(Tối đa 10 người)</span>
+                    <span className="text-xs text-slate-500">
+                      {effectiveSeatsLeft !== null
+                        ? `(Tổng ${partySize} người • còn ${effectiveSeatsLeft} chỗ)`
+                        : "(Tối đa 10 người)"}
+                    </span>
                   </div>
+                  {(isPartyOverCapacity || errors.plannedGuestCount) && (
+                    <p className="mt-1.5 text-xs font-semibold text-rose-600">
+                      {errors.plannedGuestCount ||
+                        `Không đủ chỗ: chỉ còn ${effectiveSeatsLeft} chỗ, bạn đang chọn tổng ${partySize} người (gồm người đi cùng). Vui lòng giảm số người đi cùng.`}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -935,10 +974,15 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 : "pt-2"
             } sm:static sm:mx-0 sm:px-0 sm:py-1 sm:bg-transparent sm:border-0`}
           >
+            {isPartyOverCapacity && (
+              <div className="mb-2 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs font-semibold text-rose-800">
+                Chỉ còn {effectiveSeatsLeft} chỗ, bạn đang chọn tổng {partySize} người (bao gồm người đi cùng). Vui lòng giảm số người đi cùng hoặc chọn khung giờ khác.
+              </div>
+            )}
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="w-full h-14 flex items-center justify-center rounded-xl text-white font-bold text-base shadow-lg transition-opacity hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={isSubmitting || isPartyOverCapacity}
+              className="w-full h-14 flex items-center justify-center rounded-xl text-white font-bold text-base shadow-lg transition-opacity hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               style={{ backgroundColor: primaryColor }}
             >
               {isSubmitting ? (

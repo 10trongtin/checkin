@@ -1,7 +1,7 @@
 import { eq, and, sql, desc, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { timingSafeEqual } from "crypto";
+import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { getSignedAvatarUrl } from "@/lib/storage";
 import { lcdBus, LcdWelcomeMessage } from "./events";
 
@@ -46,8 +46,31 @@ export interface LcdStateResponse {
 }
 
 /**
- * Validates the LCD token for an event (§10.2).
- * Admin sets token in event.lcdConfig.token; token is compared safely.
+ * Hashes an LCD display token using SHA-256 (§10.2, API #38).
+ * Plaintext token is returned once on issuance/rotation; DB stores only tokenHash.
+ */
+export function hashLcdToken(token: string): string {
+  return createHash("sha256").update(token.trim()).digest("hex");
+}
+
+/**
+ * Generates a fresh random LCD token + its SHA-256 hash.
+ */
+export function generateAndHashLcdToken(): {
+  plainToken: string;
+  tokenHash: string;
+} {
+  const plainToken = randomBytes(24).toString("hex");
+  return {
+    plainToken,
+    tokenHash: hashLcdToken(plainToken),
+  };
+}
+
+/**
+ * Validates the LCD token for an event (§10.2, API #38).
+ * Compares SHA-256 hash against event.lcdConfig.tokenHash using timingSafeEqual
+ * (with safe timingSafeEqual fallback to legacy plaintext lcdConfig.token if not yet rotated).
  */
 export async function validateLcdToken(eventId: string, token?: string): Promise<{
   valid: boolean;
@@ -64,14 +87,39 @@ export async function validateLcdToken(eventId: string, token?: string): Promise
   if (eventList.length === 0) return { valid: false };
   const event = eventList[0];
 
-  const lcdConfig = (event.lcdConfig as any) || {};
-  const expectedToken: string =
-    typeof lcdConfig.token === "string" ? lcdConfig.token.trim() : "";
+  if (event.status === "DELETED" || event.status === "CANCELLED") {
+    return { valid: false, event };
+  }
 
-  if (!token || !expectedToken) return { valid: false, event };
+  const lcdConfig = (event.lcdConfig as any) || {};
+  if (lcdConfig.tokenExpiresAt) {
+    const expMs = Date.parse(String(lcdConfig.tokenExpiresAt));
+    if (!Number.isNaN(expMs) && Date.now() > expMs) {
+      return { valid: false, event };
+    }
+  }
+
+  if (!token || !token.trim()) {
+    return { valid: false, event };
+  }
+
+  const expectedHash: string =
+    typeof lcdConfig.tokenHash === "string" ? lcdConfig.tokenHash.trim() : "";
 
   try {
-    const bufA = Buffer.from(token);
+    if (expectedHash) {
+      const incomingHash = hashLcdToken(token);
+      const bufA = Buffer.from(incomingHash);
+      const bufB = Buffer.from(expectedHash);
+      if (bufA.length !== bufB.length) return { valid: false, event };
+      return { valid: timingSafeEqual(bufA, bufB), event };
+    }
+
+    const expectedToken: string =
+      typeof lcdConfig.token === "string" ? lcdConfig.token.trim() : "";
+    if (!expectedToken) return { valid: false, event };
+
+    const bufA = Buffer.from(token.trim());
     const bufB = Buffer.from(expectedToken);
     if (bufA.length !== bufB.length) return { valid: false, event };
     const match = timingSafeEqual(bufA, bufB);

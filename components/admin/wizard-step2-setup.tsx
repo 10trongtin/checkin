@@ -263,6 +263,29 @@ export function WizardStep2Setup({
     }
   }
 
+  async function handleDeleteAgency(agencyId: string) {
+    try {
+      setBusyItem(true);
+      setSectionError(null);
+      const res = await fetch(
+        `/api/admin/events/${eventId}/agencies?agencyId=${encodeURIComponent(agencyId)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi xoá Sàn");
+      await refreshAllLists();
+      setSectionNotice(
+        data.deactivated
+          ? "Sàn đã có dữ liệu đăng ký nên được chuyển sang trạng thái Đã ẩn."
+          : "Đã xoá Sàn khỏi sự kiện."
+      );
+    } catch (err: any) {
+      setSectionError(err.message);
+    } finally {
+      setBusyItem(false);
+    }
+  }
+
   async function handleAddAttendeeType() {
     if (!newTypeCode.trim() || !newTypeName.trim()) {
       setSectionError("Vui lòng nhập mã loại và tên loại người tham dự");
@@ -741,6 +764,14 @@ export function WizardStep2Setup({
                   }`}
                 >
                   {ag.isActive ? "Hoạt động" : "Đã ẩn"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyItem}
+                  onClick={() => handleDeleteAgency(ag.id)}
+                  className="px-2 py-1 rounded text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 cursor-pointer"
+                >
+                  Xoá
                 </button>
               </div>
             </div>

@@ -169,6 +169,10 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   const [standbyMessage, setStandbyMessage] = useState("Chào mừng Quý khách đến với sự kiện");
   const [assignedReceptionistsCount, setAssignedReceptionistsCount] = useState(0);
   const [confirmAssignReceptionistLater, setConfirmAssignReceptionistLater] = useState(false);
+  const [hasLcdToken, setHasLcdToken] = useState(true);
+  const [issuedLcdUrl, setIssuedLcdUrl] = useState<string | null>(null);
+  const [copiedLcdUrl, setCopiedLcdUrl] = useState(false);
+  const [lcdBusy, setLcdBusy] = useState(false);
 
   // Step 5 State (Dry Run & Open)
   const [dryRunRunning, setDryRunRunning] = useState(false);
@@ -357,6 +361,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     const lcd = typeof ev.lcdConfig === "object" && ev.lcdConfig ? (ev.lcdConfig as any) : {};
     if (lcd.welcomeDurationSeconds) setWelcomeDuration(Number(lcd.welcomeDurationSeconds));
     if (lcd.standbyMessage) setStandbyMessage(String(lcd.standbyMessage));
+    setHasLcdToken(Boolean(lcd.hasToken));
 
     const recepCount = Number(data.assignedReceptionistsCount ?? 0);
     setAssignedReceptionistsCount(recepCount);
@@ -1965,6 +1970,130 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                 </label>
               )}
             </div>
+
+            {/* Mã mở màn hình chào (§10.2, API #38 — token chỉ hiện 1 lần lúc tạo/xoay) */}
+            {eventId && (
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Mã mở màn hình chào tại sảnh
+                    </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      {hasLcdToken
+                        ? "Đã có đường dẫn mở màn hình chào đang hoạt động (mã chỉ hiện 1 lần lúc cấp mới)."
+                        : "Chưa có mã hoặc đã ngắt kết nối — cấp mã mới để mở màn hình TV."}
+                    </div>
+                  </div>
+                  {userRole === "ADMIN" && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={lcdBusy}
+                        onClick={async () => {
+                          try {
+                            setLcdBusy(true);
+                            setError(null);
+                            const res = await fetch(
+                              `/api/admin/events/${eventId}/lcd-token`,
+                              {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ rotate: hasLcdToken }),
+                              }
+                            );
+                            const json = await res.json();
+                            if (!res.ok) {
+                              throw new Error(
+                                json.error?.message || "Chưa tạo được link màn chào mới"
+                              );
+                            }
+                            setHasLcdToken(true);
+                            setIssuedLcdUrl(json.lcdUrl || null);
+                          } catch (err: any) {
+                            setError(err.message || "Chưa tạo được link màn chào");
+                          } finally {
+                            setLcdBusy(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                        style={{ backgroundColor: "#0A2969" }}
+                      >
+                        {lcdBusy
+                          ? "Đang tạo..."
+                          : hasLcdToken
+                          ? "Tạo link màn chào mới"
+                          : "Cấp link màn chào"}
+                      </button>
+                      {hasLcdToken && (
+                        <button
+                          type="button"
+                          disabled={lcdBusy}
+                          onClick={async () => {
+                            try {
+                              setLcdBusy(true);
+                              setError(null);
+                              const res = await fetch(
+                                `/api/admin/events/${eventId}/lcd-token`,
+                                { method: "DELETE" }
+                              );
+                              const json = await res.json();
+                              if (!res.ok) {
+                                throw new Error(
+                                  json.error?.message || "Chưa ngắt được kết nối màn chào"
+                                );
+                              }
+                              setHasLcdToken(false);
+                              setIssuedLcdUrl(null);
+                            } catch (err: any) {
+                              setError(err.message || "Chưa ngắt được kết nối màn chào");
+                            } finally {
+                              setLcdBusy(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg text-xs font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-50"
+                        >
+                          Ngắt kết nối
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {issuedLcdUrl && (
+                  <div className="bg-white border border-emerald-200 rounded-xl p-3 space-y-2">
+                    <div className="text-[11px] font-bold text-emerald-800">
+                      Link mở màn hình chào mới (chỉ hiển thị 1 lần lúc tạo — hãy sao chép hoặc mở trên TV ngay):
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="flex-1 min-w-0 truncate font-mono text-[11px] text-slate-800 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                        {issuedLcdUrl}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(issuedLcdUrl);
+                          setCopiedLcdUrl(true);
+                          setTimeout(() => setCopiedLcdUrl(false), 2500);
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-white cursor-pointer shrink-0"
+                      >
+                        {copiedLcdUrl ? "✓ Đã sao chép" : "Sao chép"}
+                      </button>
+                      <a
+                        href={issuedLcdUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-white shrink-0"
+                        style={{ backgroundColor: "#0A2969" }}
+                      >
+                        Mở màn chào ↗
+                      </a>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Backup Offline Guidance (§25.10) */}
             <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/50 space-y-2">

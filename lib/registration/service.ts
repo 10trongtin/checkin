@@ -4,7 +4,10 @@ import * as schema from "@/db/schema";
 import { generateTicketCode } from "@/lib/ticket/code";
 import { signTicket } from "@/lib/ticket/crypto";
 import { resolveEventTemplateKey } from "@/lib/ticket/render-service";
-import { computeEffectiveEventCapacity } from "@/lib/saas/limits";
+import {
+  computeEffectiveEventCapacity,
+  getEffectiveEventCapacity,
+} from "@/lib/saas/limits";
 import {
   RegistrationInput,
   PublicEventData,
@@ -115,9 +118,13 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
     )
     .orderBy(schema.attendeeTypes.sortOrder);
 
-  // Calculate overall capacity left
+  // Calculate overall capacity left by headcount = SUM(1 + plannedGuestCount) (§6.6, §25.5)
   let capacityLeft: number | null = null;
-  if (event.capacity !== null && event.capacity !== undefined) {
+  const effectiveCapacity = await getEffectiveEventCapacity(
+    event.tenantId,
+    event.capacity
+  );
+  if (effectiveCapacity !== null && effectiveCapacity !== undefined && Number.isFinite(effectiveCapacity)) {
     const bookedQuery = await db
       .select({
         totalPeople: sql<number>`COALESCE(SUM(1 + ${schema.registrations.plannedGuestCount}), 0)::int`,
@@ -131,7 +138,7 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
       );
 
     const booked = bookedQuery[0]?.totalPeople || 0;
-    capacityLeft = Math.max(0, event.capacity - booked);
+    capacityLeft = Math.max(0, effectiveCapacity - booked);
   }
 
   // Fetch time slots if enabled (§25.3)
