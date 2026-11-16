@@ -13,6 +13,7 @@ import { runEventDryRun } from "@/lib/admin/dryrun";
 import { registerAttendee, getPublicEventData } from "@/lib/registration/service";
 import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import { getLcdState } from "@/lib/lcd/service";
+import { POST as postLcdTokenApi } from "@/app/api/admin/events/[id]/lcd-token/route";
 import { lcdBus } from "@/lib/lcd/events";
 
 // HTTP Route Handlers to verify RBAC, masking & API contracts end-to-end
@@ -177,7 +178,15 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
       });
       eventId = ev.id;
       eventSlug = ev.slug;
-      eventLcdToken = (ev.lcdConfig as any).token;
+      const lcdTokRes = await postLcdTokenApi(
+        new NextRequest(`http://localhost:3000/api/admin/events/${eventId}/lcd-token`, {
+          method: "POST",
+          headers: authHeaders(adminUserId),
+          body: JSON.stringify({ rotate: true }),
+        }),
+        { params: Promise.resolve({ id: eventId }) }
+      );
+      eventLcdToken = (await lcdTokRes.json()).lcdToken;
       await updateAdminEvent(tenantId, adminUserId, eventId, { status: "OPEN" });
 
       await db.insert(schema.eventAssignments).values([
@@ -940,7 +949,8 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
         .where(eq(schema.registrations.eventId, ev.id));
       expect(leftRegs.length).toBe(0);
 
-      const lcdAfter = await getLcdState(ev.id, (ev.lcdConfig as any).token);
+      const lcdAfter = await getLcdState(ev.id, undefined, ev);
+      expect(lcdAfter).not.toBeNull();
       expect(lcdAfter?.activeWelcome).toBeNull();
     });
 

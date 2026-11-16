@@ -116,7 +116,7 @@ describe("Blocker ★ Regression Checks", () => {
     ]);
   });
 
-  it("generates and preserves lcdConfig.token on create, update, and clone", async () => {
+  it("generates and preserves lcdConfig.tokenHash (without plaintext token) on create, update, and clone", async () => {
     const ev = await createAdminEvent(tenantId, adminUserId, {
       name: "Sự kiện LCD Token",
       slug: `lcd-tok-${Date.now()}`,
@@ -127,21 +127,23 @@ describe("Blocker ★ Regression Checks", () => {
     });
     createdEventIds.push(ev.id);
 
-    const token1 = (ev.lcdConfig as any)?.token;
-    expect(typeof token1).toBe("string");
-    expect(token1.length).toBeGreaterThanOrEqual(16);
+    const hash1 = (ev.lcdConfig as any)?.tokenHash;
+    expect((ev.lcdConfig as any)?.token).toBeUndefined();
+    expect(typeof hash1).toBe("string");
+    expect(hash1.length).toBe(64);
 
-    // Wizard Step 4 partial update omitting token must NOT overwrite existing token
+    // Wizard Step 4 partial update omitting tokenHash must NOT overwrite existing tokenHash
     const updated = await updateAdminEvent(tenantId, adminUserId, ev.id, {
       lcdConfig: {
         welcomeDurationSeconds: 15,
         standbyMessage: "Chào mừng mới",
       },
     });
-    expect((updated.lcdConfig as any)?.token).toBe(token1);
+    expect((updated.lcdConfig as any)?.token).toBeUndefined();
+    expect((updated.lcdConfig as any)?.tokenHash).toBe(hash1);
     expect((updated.lcdConfig as any)?.welcomeDurationSeconds).toBe(15);
 
-    // Cloning must issue a distinct token
+    // Cloning must issue a distinct tokenHash
     const cloned = await cloneAdminEvent(tenantId, adminUserId, ev.id, {
       name: "Bản sao LCD Token",
       slug: `lcd-tok-clone-${Date.now()}`,
@@ -151,9 +153,10 @@ describe("Blocker ★ Regression Checks", () => {
     });
     createdEventIds.push(cloned.id);
 
-    const token2 = (cloned.lcdConfig as any)?.token;
-    expect(typeof token2).toBe("string");
-    expect(token2.length).toBeGreaterThanOrEqual(16);
-    expect(token2).not.toBe(token1);
+    const hash2 = (cloned.lcdConfig as any)?.tokenHash;
+    expect((cloned.lcdConfig as any)?.token).toBeUndefined();
+    expect(typeof hash2).toBe("string");
+    expect(hash2.length).toBe(64);
+    expect(hash2).not.toBe(hash1);
   });
 });

@@ -7,6 +7,7 @@ import { createAdminEvent } from "@/lib/admin/events";
 import { registerAttendee } from "@/lib/registration/service";
 import { verifyAndCheckIn } from "@/lib/checkin/service";
 import { getLatestLcdWelcomeSnapshot, getLcdState } from "@/lib/lcd/service";
+import { POST as postLcdTokenApi } from "@/app/api/admin/events/[id]/lcd-token/route";
 import {
   GET as getEmbedApi,
   PATCH as patchEmbedApi,
@@ -96,7 +97,15 @@ describe("Segment 3 Fixes (#9 Embed 403/Max10/UI + #8 Perf & LCD Signed Avatar)"
     });
     eventId = created.id;
     eventSlug = created.slug;
-    lcdToken = (created.lcdConfig as any)?.token;
+    const lcdTokRes = await postLcdTokenApi(
+      new NextRequest(`http://localhost:3000/api/admin/events/${eventId}/lcd-token`, {
+        method: "POST",
+        headers: authHeaders(adminUserId),
+        body: JSON.stringify({ rotate: true }),
+      }),
+      { params: Promise.resolve({ id: eventId }) }
+    );
+    lcdToken = (await lcdTokRes.json()).lcdToken;
 
     await db.insert(schema.eventAssignments).values({
       tenantId,
