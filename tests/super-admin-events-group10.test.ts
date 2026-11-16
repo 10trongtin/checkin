@@ -14,6 +14,7 @@ import {
   DELETE as deleteSuperEventRoute,
 } from "@/app/api/super/events/[id]/route";
 import { POST as postSuperEventAction } from "@/app/api/super/events/[id]/action/route";
+import { POST as postSuperEventRestore } from "@/app/api/super/events/[id]/restore/route";
 import { DELETE as hardDeleteSuperEventRoute } from "@/app/api/super/events/[id]/hard-delete/route";
 import { GET as getSuperRegDetailRoute } from "@/app/api/super/events/[id]/registrations/[regId]/route";
 
@@ -497,17 +498,53 @@ describe("Super Admin Event Management Group 10 (§10.8, §10.6, §10.7)", () =>
       .where(eq(schema.registrations.id, regCancelId));
     expect(regAfterCancel.status).toBe("CANCELLED");
 
-    // 8. Expired 30d restore window -> 422 RESTORE_WINDOW_EXPIRED, and manual 2-step hard-delete removes event while keeping audit (§21)
-    const restoreExpired = await postSuperEventAction(
-      makeReq(`http://admin.g10.picity.vn/api/super/events/${eventToPurgeId}/action`, {
+    // 8. Expired 30d restore window -> 422 RESTORE_WINDOW_EXPIRED via dedicated #47 /restore route,
+    // and also verify dedicated /restore succeeds for a soft-deleted event within 30d (§9.3 #47, FIX-05)
+    const restoreExpiredViaRestoreRoute = await postSuperEventRestore(
+      makeReq(`http://admin.g10.picity.vn/api/super/events/${eventToPurgeId}/restore`, {
         method: "POST",
         headers: { "x-user-id": superAdminId },
-        body: { action: "RESTORE", reason: "Thử khôi phục quá hạn" },
+        body: { reason: "Thử khôi phục quá hạn qua /restore" },
       }),
       { params: Promise.resolve({ id: eventToPurgeId }) }
     );
-    expect(restoreExpired.status).toBe(422);
-    expect((await restoreExpired.json()).error.code).toBe("RESTORE_WINDOW_EXPIRED");
+    expect(restoreExpiredViaRestoreRoute.status).toBe(422);
+    expect((await restoreExpiredViaRestoreRoute.json()).error.code).toBe("RESTORE_WINDOW_EXPIRED");
+
+    // Non-super-admin rejected (404 per §10.6 getSuperAdminContext hiding)
+    const restoreForbidden = await postSuperEventRestore(
+      makeReq(`http://admin.g10.picity.vn/api/super/events/${eventOpenId}/restore`, {
+        method: "POST",
+        headers: { "x-user-id": tenantAdminAId },
+        body: { reason: "Thử vượt quyền" },
+      }),
+      { params: Promise.resolve({ id: eventOpenId }) }
+    );
+    expect(restoreForbidden.status).toBe(404);
+
+    // Delete & restore eventOpenId using dedicated /restore endpoint cleanly
+    const delAgain = await deleteSuperEventRoute(
+      makeReq(`http://admin.g10.picity.vn/api/super/events/${eventOpenId}`, {
+        method: "DELETE",
+        headers: { "x-user-id": superAdminId },
+        body: {
+          reason: "Xoá tạm để kiểm tra /restore",
+          confirmName: eventOpenName,
+        },
+      }),
+      { params: Promise.resolve({ id: eventOpenId }) }
+    );
+    expect(delAgain.status).toBe(200);
+    const restoreViaEndpoint = await postSuperEventRestore(
+      makeReq(`http://admin.g10.picity.vn/api/super/events/${eventOpenId}/restore`, {
+        method: "POST",
+        headers: { "x-user-id": superAdminId },
+        body: { reason: "Khôi phục qua POST /restore (§9.3 #47)" },
+      }),
+      { params: Promise.resolve({ id: eventOpenId }) }
+    );
+    expect(restoreViaEndpoint.status).toBe(200);
+    expect((await restoreViaEndpoint.json()).event.status).toBe("CLOSED");
 
     const hardRes = await hardDeleteSuperEventRoute(
       makeReq(`http://admin.g10.picity.vn/api/super/events/${eventToPurgeId}/hard-delete`, {
