@@ -1536,6 +1536,7 @@ Chạy toàn bộ trên bản build ứng viên. Ghi PASS/FAIL từng mục; cò
 - [ ] Lễ tân mở trang quét là quét được ngay sau đăng nhập; kết quả quét chỉ là 3 trạng thái màu + chữ lớn §18.9, không hiện mã kết quả nội bộ cho lễ tân.
 - [ ] Dashboard hiện 3 số lớn + nút “Xuất Excel” 1 chạm ở màn hình đầu (§18.10); cấu hình rủi ro cao có xem trước + hoàn tác trong phiên (§18.12).
 - [ ] ★ Hướng dẫn và thông báo khi tạo sự kiện (§18.15): Wizard luôn hiện thanh tiến trình "Bước x/5"; mỗi bước có đúng 1 dòng hướng dẫn bằng câu thường; mỗi trường có gợi ý + ví dụ, trường sai báo lỗi ngay dưới ô; bản nháp tự lưu kèm dòng "Đã lưu nháp lúc HH:mm" và banner tiếp tục bản nháp dở; bước 5 có màn "Kiểm tra lại tất cả" với nút Sửa về đúng bước; lỗi chạy thử báo đúng 1 câu hậu quả + việc cần làm + nút đi thẳng tới chỗ sửa; sau khi mở đăng ký chỉ hiện link + QR + 2 việc tiếp theo; 1 ngày trước sự kiện Dashboard hiện banner kiểm tra vận hành. Không có tour hướng dẫn che màn hình, không toast thừa.
+- [ ] ★ Người không chuyên tự làm được, không cần ai hướng dẫn (§18.16): câu hướng dẫn, câu báo lỗi và câu thông báo thành công dùng đúng chữ trong bảng §18.16; mỗi bước có nút "Điền ví dụ sẵn" (có hỏi lại trước khi ghi đè dữ liệu đã nhập); Admin có trang "Hướng dẫn nhanh" đúng 6 việc, mỗi việc 1 dòng + nút mở thẳng màn hình; kiểm thử nghiệm thu: 1 người chưa từng dùng hệ thống tạo được sự kiện mẫu và mở đăng ký trong 15 phút, không hỏi ai, không mở tài liệu ngoài — hỏi/kẹt ở bước nào thì bước đó FAIL.
 
 ## 16. Quyết định đã chốt (xem bảng khoá F.3)
 
@@ -1914,6 +1915,27 @@ Quy tắc chung cho mọi trạng thái: mỗi trạng thái chỉ trả lời 3
 - **Thông báo sau khi mở đăng ký:** màn thành công chỉ có 3 thứ, theo thứ tự: (1) "Sự kiện đã mở đăng ký" + link đăng ký kèm nút **Sao chép link** và mã QR của link; (2) 2 việc nên làm tiếp, mỗi việc 1 nút: "Gửi link cho sale" (mở ô sao chép/gửi) và "Xem trang đăng ký như sale thấy" (mở landing ở tab mới); (3) 1 dòng nhắc "Nhớ tải danh sách dự phòng trước ngày sự kiện" kèm nút tải. Không hiện thêm bảng số liệu, không hiện thêm nút cấu hình ở màn này.
 - **Thông báo khi sự kiện sắp diễn ra (nhắc vận hành, không spam):** 1 ngày trước giờ bắt đầu, Dashboard của sự kiện hiện banner "Ngày mai sự kiện diễn ra — kiểm tra: [ ] đã tải danh sách dự phòng [ ] đã gán đủ lễ tân [ ] link đăng ký đã gửi cho sale" (mỗi mục tick được khi xong, trạng thái lấy từ hệ thống, không bắt tick tay cho mục hệ thống đã biết). Không gửi email nhắc vận hành ở Phase 1 — chỉ banner trong Admin.
 - **Không thông báo thừa:** không toast cho việc hệ thống tự làm xong trong nền (render thiệp, đồng bộ), không banner quảng cáo tính năng, không popup hỏi đánh giá. Thông báo chỉ xuất hiện khi người dùng cần biết để làm tiếp hoặc khi có lỗi cần sửa.
+
+### 18.16. Quy tắc 15 — Người không chuyên tự làm được, không cần ai hướng dẫn
+
+> Mục tiêu đo được: người chưa từng dùng hệ thống, không đọc tài liệu, không hỏi ai, vẫn tạo được sự kiện và mở đăng ký trong 15 phút. Hướng dẫn phải **cụ thể tới từng câu chữ** — không được viết chung chung kiểu "điền thông tin sự kiện" rồi để người dùng tự đoán.
+
+- **Câu hướng dẫn từng bước — dùng đúng chữ sau, không tự chế chữ khác** (chữ trong bảng là chữ bắt buộc phải hiện trên màn hình):
+
+| Bước | Dòng hướng dẫn hiện ở đầu bước | Cuối bước hiện dòng "Tiếp theo" |
+|---|---|---|
+| 1. Thông tin sự kiện | "Điền tên, ngày giờ, địa điểm của sự kiện. Sale sẽ thấy đúng những thông tin này trên trang đăng ký." | "Tiếp theo: chọn những thông tin sale phải điền." |
+| 2. Trường đăng ký | "Chọn những thông tin sale phải điền. Càng ít trường, sale đăng ký càng nhanh. Chỉ nên bắt buộc: Họ tên, Số điện thoại." | "Tiếp theo: chọn mẫu thiệp sale sẽ nhận." |
+| 3. Mẫu thiệp | "Chọn mẫu thiệp sale sẽ nhận. Bấm vào mẫu để xem trước thiệp thật với tên của bạn." | "Tiếp theo: chọn màn chào và lễ tân." |
+| 4. Màn chào + lễ tân | "Chọn ảnh chào và những gì lễ tân thấy khi quét. Chưa chắc thì cứ để mặc định — vẫn chạy tốt." | "Tiếp theo: kiểm tra lại tất cả rồi mở đăng ký." |
+| 5. Kiểm tra lại + Mở đăng ký | "Xem lại tất cả 1 lượt rồi bấm Mở đăng ký. Sai chỗ nào bấm Sửa ngay tại đó." | — |
+
+- **Nút "Điền ví dụ sẵn" ở mỗi bước:** bấm 1 lần là bước đó tự điền đầy bằng dữ liệu sự kiện mẫu (bước 1: tên "Lễ mở bán Picity Sky Park", ngày 20/12/2026 08:00–11:00, địa điểm "Sales Gallery Picity Sky Park"; bước 2: chỉ bắt buộc Họ tên + Số điện thoại; bước 3: mẫu mặc định; bước 4: mặc định) — người dùng chỉ việc sửa lại thành của mình, không phải nghĩ từ số 0. Nút này không ghi đè dữ liệu người dùng đã nhập mà không hỏi: nếu bước đã có dữ liệu thì hiện "Bước này đã có dữ liệu — điền ví dụ sẽ thay hết, bạn có chắc không? [Điền ví dụ] [Giữ nguyên]".
+- **Gợi ý từng trường — ví dụ bắt buộc (không được để ô trống không gợi ý):** ô tên sự kiện placeholder "VD: Lễ mở bán Picity Sky Park"; ô sức chứa gợi ý "VD: 300. Để trống nếu không giới hạn."; ô mã sale gợi ý "Sale nhập mã này khi đăng ký — dùng để biết khách của sale nào."; ô ngày giờ hiện lịch chọn ngày, không bắt gõ tay định dạng ngày. Trường nào khó hiểu thì có dấu "?" bên cạnh, bấm vào hiện đúng 1 câu giải thích, không mở trang tài liệu.
+- **Câu báo lỗi — dùng đúng chữ sau (nói rõ thiếu gì + sửa ở đâu, không nói mã lỗi):** "Chưa điền tên sự kiện — điền tên rồi bấm Tiếp tục." / "Ngày kết thúc phải sau ngày bắt đầu." / "Chưa chọn Sàn nào — chọn ít nhất 1 Sàn đang hoạt động." / "Số điện thoại phải có 10 chữ số." / "Chưa chọn mẫu thiệp — bấm vào 1 mẫu để chọn." / "Chưa chọn khung giờ — chọn ít nhất 1 khung giờ, hoặc tắt chia khung giờ."
+- **Câu thông báo thành công — dùng đúng chữ sau:** lưu nháp: "Đã lưu nháp lúc HH:mm"; xong 1 bước: "Xong bước 1 — đã có tên, ngày giờ, địa điểm."; mở đăng ký xong: "Sự kiện đã mở đăng ký — gửi link này cho sale nhé."; sao chép link: "Đã sao chép link đăng ký."
+- **Trang "Hướng dẫn nhanh" trong Admin (1 trang, không phải tài liệu ngoài):** menu Admin có mục "Hướng dẫn nhanh" mở 1 trang duy nhất gồm 6 việc theo thứ tự, mỗi việc 1 dòng + nút mở thẳng màn hình đó: (1) Tạo sự kiện mới [Mở Wizard] (2) Xem sự kiện đã mở [Mở danh sách sự kiện] (3) Duyệt đăng ký chờ duyệt [Mở danh sách chờ duyệt] (4) Gửi link cho sale [Mở sự kiện → Sao chép link] (5) Ngày sự kiện: quét QR và xem màn chào [Mở trang lễ tân] (6) Sau sự kiện: xem 3 số và xuất Excel [Mở Dashboard]. Không có mục 7, không link ra tài liệu dài.
+- **Nguyên tắc "không cần ai hướng dẫn" là tiêu chí nghiệm thu, không phải khẩu hiệu (§15 ★):** khi nghiệm thu, 1 người chưa từng dùng hệ thống (không phải dev, không đọc spec) làm đúng 1 việc: tạo sự kiện mẫu và mở đăng ký, trong 15 phút, không hỏi ai, không mở tài liệu ngoài. Người test hỏi câu nào, hoặc làm sai/kẹt ở bước nào, thì bước đó FAIL — sửa hướng dẫn trên màn hình, không được giải thích miệng rồi cho qua.
 
 > Khi wireframe mâu thuẫn với mục này thì mục này thắng. §19 gồm 3 hệ thống dùng chung một nguyên tắc: **nội dung do người mua quyết định, hình thức do hệ thống dựng từ cấu hình — không có sự kiện nào cần code riêng, mẫu riêng ngoài thư viện, hay file thiệp làm tay.**
 >
