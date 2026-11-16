@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, Suspense } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
 
 interface ConsentHistoryItem {
@@ -73,8 +73,9 @@ const PURPOSE_LABELS: Record<string, string> = {
   MARKETING: "Nhận thông tin & ưu đãi",
 };
 
-export default function EventRegistrationsPage() {
+function EventRegistrationsInner() {
   const params = useParams();
+  const searchParams = useSearchParams();
   const eventId = params.id as string;
 
   const [eventName, setEventName] = useState("Danh sách đăng ký");
@@ -86,10 +87,11 @@ export default function EventRegistrationsPage() {
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
-  const [searchInput, setSearchInput] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [agencyFilter, setAgencyFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const initialSearch = searchParams.get("search") || "";
+  const [searchInput, setSearchInput] = useState(initialSearch);
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [agencyFilter, setAgencyFilter] = useState(searchParams.get("agencyId") || "");
+  const [statusFilter, setStatusFilter] = useState(searchParams.get("status") || "");
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -302,7 +304,8 @@ export default function EventRegistrationsPage() {
           className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
         >
           <option value="">Tất cả trạng thái</option>
-          <option value="REGISTERED">Đã có vé</option>
+          <option value="VALID">Hợp lệ (Đã đăng ký + Đã đến)</option>
+          <option value="REGISTERED">Đã có vé (Chưa đến)</option>
           <option value="CHECKED_IN">Đã check-in</option>
           <option value="PENDING_APPROVAL">Chờ duyệt</option>
           <option value="CANCELLED">Đã huỷ</option>
@@ -794,5 +797,13 @@ export default function EventRegistrationsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function EventRegistrationsPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Đang tải…</div>}>
+      <EventRegistrationsInner />
+    </Suspense>
   );
 }

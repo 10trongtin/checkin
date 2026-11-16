@@ -457,18 +457,24 @@ export default function EventDashboardPage() {
       {/* TOP SECTION: 3 BIG NUMBERS (§18.10) & 1 INSTANT EXCEL EXPORT BUTTON */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {/* Number 1: Đã đăng ký */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs text-center flex flex-col justify-center">
+        <Link
+          href={`/admin/events/${eventId}/registrations?status=VALID`}
+          className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs text-center flex flex-col justify-center hover:border-blue-400 transition-colors"
+        >
           <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
             Đã đăng ký
           </span>
           <div className="text-5xl font-black text-slate-900 mt-2 tracking-tight">
             {stats.registered}
           </div>
-          <span className="text-[11px] text-slate-400 mt-1">khách hợp lệ</span>
-        </div>
+          <span className="text-[11px] text-slate-400 mt-1">khách hợp lệ (bấm xem)</span>
+        </Link>
 
         {/* Number 2: Đã đến */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs text-center flex flex-col justify-center">
+        <Link
+          href={`/admin/events/${eventId}/registrations?status=CHECKED_IN`}
+          className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs text-center flex flex-col justify-center hover:border-cyan-400 transition-colors"
+        >
           <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
             Đã đến
           </span>
@@ -481,20 +487,23 @@ export default function EventDashboardPage() {
           <span className="text-[11px] text-slate-400 mt-1">
             {stats.checkedIn > 0
               ? `Tổng người dự kiến đã đến: ${stats.checkedInPeople}`
-              : "đã check-in tại quầy"}
+              : "đã check-in tại quầy (bấm xem)"}
           </span>
-        </div>
+        </Link>
 
         {/* Number 3: Chưa đến */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs text-center flex flex-col justify-center">
+        <Link
+          href={`/admin/events/${eventId}/registrations?status=REGISTERED`}
+          className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs text-center flex flex-col justify-center hover:border-amber-400 transition-colors"
+        >
           <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
             Chưa đến
           </span>
           <div className="text-5xl font-black text-amber-500 mt-2 tracking-tight">
             {stats.notArrived}
           </div>
-          <span className="text-[11px] text-slate-400 mt-1">chưa quét vé</span>
-        </div>
+          <span className="text-[11px] text-slate-400 mt-1">chưa quét vé (bấm xem)</span>
+        </Link>
 
         {/* 1 Instant Excel Export Button (§18.10, §10.4) */}
         <div className="bg-blue-900 rounded-2xl p-6 text-white shadow-xs flex flex-col justify-between text-center md:text-left">
@@ -581,12 +590,29 @@ export default function EventDashboardPage() {
             <tbody className="divide-y divide-slate-100">
               {stats.byAgency.map((item) => (
                 <tr key={item.agencyId} className="hover:bg-slate-50/60">
-                  <td className="py-3 px-4 font-bold text-slate-900">{item.agencyName}</td>
+                  <td className="py-3 px-4 font-bold text-slate-900">
+                    <Link
+                      href={`/admin/events/${eventId}/registrations?agencyId=${item.agencyId}&status=VALID`}
+                      className="text-blue-900 hover:underline"
+                    >
+                      {item.agencyName}
+                    </Link>
+                  </td>
                   <td className="py-3 px-4 text-center font-semibold text-slate-700">
-                    {item.registered}
+                    <Link
+                      href={`/admin/events/${eventId}/registrations?agencyId=${item.agencyId}&status=VALID`}
+                      className="hover:underline"
+                    >
+                      {item.registered}
+                    </Link>
                   </td>
                   <td className="py-3 px-4 text-center font-semibold" style={{ color: "#00D2D3" }}>
-                    {item.checkedIn}
+                    <Link
+                      href={`/admin/events/${eventId}/registrations?agencyId=${item.agencyId}&status=CHECKED_IN`}
+                      className="hover:underline"
+                    >
+                      {item.checkedIn}
+                    </Link>
                   </td>
                   <td className="py-3 px-4 text-center font-bold text-slate-800">
                     {item.attendanceRatePct !== null ? `${item.attendanceRatePct}%` : "—"}
@@ -633,11 +659,14 @@ export default function EventDashboardPage() {
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">trên tổng số đã đăng ký</div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+        <Link
+          href={`/admin/events/${eventId}/approvals`}
+          className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-amber-400 transition-colors block"
+        >
           <div className="text-[11px] font-bold text-slate-500">Chờ duyệt</div>
           <div className="text-2xl font-black text-amber-600 mt-1">{stats.pendingApprovals}</div>
-          <div className="text-[11px] text-slate-400 mt-0.5">hồ sơ chưa cấp vé</div>
-        </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">hồ sơ chưa cấp vé (bấm duyệt)</div>
+        </Link>
       </div>
 
       {/* THIRD SECTION: CHI TIẾT THEO LOẠI KHÁCH & KHUNG GIỜ */}

@@ -208,7 +208,9 @@ export async function listEventRegistrations(params: {
   if (agencyId) {
     conditions.push(eq(schema.registrations.agencyId, agencyId));
   }
-  if (status) {
+  if (status === "VALID") {
+    conditions.push(inArray(schema.registrations.status, ["REGISTERED", "CHECKED_IN"]));
+  } else if (status) {
     conditions.push(eq(schema.registrations.status, status as any));
   }
   if (search && search.trim()) {
