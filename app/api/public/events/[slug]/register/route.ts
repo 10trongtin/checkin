@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getEventRegistrationContextBySlug, registerAttendee } from "@/lib/registration/service";
 import { RegistrationInput } from "@/lib/registration/types";
 import { uploadAvatarImage } from "@/lib/storage";
-import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
+import {
+  checkRateLimit,
+  getClientIp,
+  isRateLimitAllowlistedIp,
+} from "@/lib/security/rate-limit";
 import { normalizePhone } from "@/lib/registration/validation";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
 import { computeEffectiveEventCapacity } from "@/lib/saas/limits";
@@ -14,9 +18,12 @@ export async function POST(
 ) {
   try {
     const ip = getClientIp(request);
+    const allowlisted = isRateLimitAllowlistedIp(ip);
 
     // Rate limit per SPEC v3 §12.3: max 5 submits / 10 minutes / IP -> 429
-    const ipLimitCheck = checkRateLimit(`register:ip:${ip}`, 5, 600);
+    const ipLimitCheck = allowlisted
+      ? { allowed: true, remaining: 5, resetAt: Date.now() + 600_000 }
+      : checkRateLimit(`register:ip:${ip}`, 5, 600);
     if (!ipLimitCheck.allowed) {
       return NextResponse.json(
         {
@@ -96,7 +103,9 @@ export async function POST(
 
     // Tiered anti-spam rate limit (§12.2): strict per-IP+phone spam limit (5/10min) + invalid-payload limit (10/1min)
     const phoneCheck = normalizePhone(String(body.phone || ""));
-    const spamLimit = phoneCheck.valid
+    const spamLimit = allowlisted
+      ? { allowed: true, remaining: 5, resetAt: Date.now() + 600_000 }
+      : phoneCheck.valid
       ? checkRateLimit(`register:ip-phone:${ip}:${phoneCheck.normalized}`, 5, 600)
       : checkRateLimit(`register:bad:${ip}`, 10, 60);
 

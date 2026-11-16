@@ -1,4 +1,4 @@
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, sql, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { enqueueJob } from "./queue";
@@ -93,5 +93,51 @@ export async function scanAndScheduleReminders(now: Date = new Date()): Promise<
     eventsScanned: openEvents.length,
     remindersTriggered,
     details,
+  };
+}
+
+/**
+ * Transitions PENDING_APPROVAL registrations to EXPIRED once their event's startsAt has passed (§4.2, §25.4).
+ * Never auto-approves or generates QR/tickets; automatically frees held event/slot capacity.
+ */
+export async function expirePendingApprovalsAfterEventStart(
+  now: Date = new Date()
+): Promise<{ expiredCount: number; eventIds: string[] }> {
+  const nowIso = now.toISOString();
+  const startedEvents = await db
+    .select({ id: schema.events.id })
+    .from(schema.events)
+    .where(
+      and(
+        inArray(schema.events.status, ["OPEN", "CLOSED"]),
+        sql`${schema.events.startsAt} <= ${nowIso}`
+      )
+    );
+
+  if (startedEvents.length === 0) {
+    return { expiredCount: 0, eventIds: [] };
+  }
+
+  const startedEventIds = startedEvents.map((e) => e.id);
+  const expiredRows = await db
+    .update(schema.registrations)
+    .set({
+      status: "EXPIRED",
+      updatedAt: nowIso,
+    })
+    .where(
+      and(
+        inArray(schema.registrations.eventId, startedEventIds),
+        eq(schema.registrations.status, "PENDING_APPROVAL")
+      )
+    )
+    .returning({
+      id: schema.registrations.id,
+      eventId: schema.registrations.eventId,
+    });
+
+  return {
+    expiredCount: expiredRows.length,
+    eventIds: Array.from(new Set(expiredRows.map((r) => r.eventId))),
   };
 }

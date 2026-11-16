@@ -562,7 +562,11 @@ export default function ReceptionCheckinPage() {
           });
           setTorchOn(nextState);
         } else {
-          alert("Thiết bị này không hỗ trợ bật đèn flash từ trình duyệt.");
+          setLastResult({
+            result: "INVALID",
+            message: "Thiết bị này không hỗ trợ bật đèn flash từ trình duyệt.",
+          });
+          scheduleResultAutoHide();
         }
       } catch {
         // Ignore
@@ -783,6 +787,7 @@ export default function ReceptionCheckinPage() {
 
       const data = await res.json();
       if (res.ok) {
+        const submittedName = walkInForm.fullName.trim();
         setShowWalkInModal(false);
         setWalkInCapacityBlocked(false);
         setWalkInError(null);
@@ -806,7 +811,13 @@ export default function ReceptionCheckinPage() {
           scheduleResultAutoHide();
           playSound("success");
         } else {
-          alert(`Đã tạo vé thành công! Mã vé: ${data.ticketCode}`);
+          setLastResult({
+            result: "SUCCESS",
+            message: `Đã tạo vé thành công! Mã vé: ${data.ticketCode || "—"}`,
+            fullName: submittedName,
+          });
+          scheduleResultAutoHide();
+          playSound("success");
         }
       } else {
         const errCode = data.error?.code || "";

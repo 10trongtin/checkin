@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { processNextJobs } from "@/lib/jobs/worker";
-import { scanAndScheduleReminders } from "@/lib/jobs/reminder";
+import {
+  scanAndScheduleReminders,
+  expirePendingApprovalsAfterEventStart,
+} from "@/lib/jobs/reminder";
 import { runBackgroundDomainHealthChecks } from "@/lib/saas/domains";
 import { recordCronHealth } from "@/lib/super/system-settings";
 import { pruneOldLoginHistory } from "@/lib/super/compliance";
@@ -29,6 +32,9 @@ async function handleCron(request: NextRequest) {
   }
 
   try {
+    // 0. Expire unreviewed PENDING_APPROVAL registrations once event has started (§4.2, §25.4)
+    const expiredPendingApprovals = await expirePendingApprovalsAfterEventStart();
+
     // 1. Scan and schedule reminders (§25.7)
     const reminderResult = await scanAndScheduleReminders();
 
@@ -76,6 +82,7 @@ async function handleCron(request: NextRequest) {
     return NextResponse.json({
       success: true,
       timestamp: new Date().toISOString(),
+      expiredPendingApprovals,
       reminders: reminderResult,
       worker: workerResult,
       domains: domainChecks,

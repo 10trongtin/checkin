@@ -76,6 +76,20 @@ export function getClientIp(request: Request): string {
   return "127.0.0.1";
 }
 
+/**
+ * Checks whether the IP is explicitly allowlisted via RATE_LIMIT_ALLOWLIST (Staging load tests only).
+ * Empty by default -> strict rate limiting everywhere in production (§15).
+ */
+export function isRateLimitAllowlistedIp(ip: string): boolean {
+  const raw = (process.env.RATE_LIMIT_ALLOWLIST || "").trim();
+  if (!raw || !ip) return false;
+  const allowlist = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return allowlist.includes(ip.trim());
+}
+
 // -----------------------------------------------------------------------------
 // Brute-force Login Protection (§12.3)
 // 5 failed login attempts locks account temporarily for 15 minutes.

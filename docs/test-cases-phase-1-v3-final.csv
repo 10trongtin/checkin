@@ -1,0 +1,247 @@
+﻿Bộ test case chuẩn · Website check-in sự kiện · Phase 1 (SPEC FINAL v3 — cập nhật sau Gói 1–8),,,,,,,,,
+"Dữ liệu dùng chung (PRE): SK-MO = Sự kiện mở (OPEN, có vé ngay, sức chứa 300, 3 Sàn) · SK-DUYET = Tham quan nhà mẫu (APPROVAL, 2 khung giờ 20 chỗ/khung, bật người đi cùng) · SK-MOI = Lễ mở bán (INVITE_ONLY, danh sách mời có 0912000001) · Lưu ý: ở Gói 1–8, mọi link mặc định dùng đường dẫn <APP_BASE_URL>/e/[slug] nếu chưa có domain sở hữu + wildcard SSL.",,,,,,,,,
+"Kết quả điền: Passed / Failed / NotRun / Blocked (nếu thiếu cấu hình ngoài như ESP thật / SERVICE_ROLE_KEY / VERCEL_API_TOKEN). Mỗi ca chỉ đổi 1 điều kiện so với ca hợp lệ. Cột ""Mục spec"" ghi đúng điều khoản SPEC v3.",,,,,,,,,
+,,,,,,,,,
+Nhóm,Mã test case,Test suite,Test suite Desc,Test Case (PRE + bước),Priority,Expected Result,Mục spec,Result,Note
+1,CK-Sale-TC1.1,Form đăng ký (landing),Màn theo thiết kế,"PRE: SK-MO đang mở
+1. Mở link đăng ký (/e/<slug-SK-MO>) trên điện thoại
+2. Cuộn từ trên xuống",P2,"Hiển thị 6 phần theo thứ tự: Hero (tên sự kiện, ngày giờ, địa điểm, nút ""Đăng ký ngay""), đếm ngược, giới thiệu/agenda, địa điểm/bản đồ, form đăng ký, chân trang. Form 1 cột, ô cao >= 48px, nút chính ""Đăng ký ngay"" cuối form (navy #0A2969 hoặc màu brand)","§19.4.2, §6.2",,
+,CK-Sale-TC1.2,Form đăng ký (landing),Nút Đăng ký ngay,"PRE: SK-MO đang mở
+1. Mở link đăng ký SK-MO trên điện thoại
+2. Bấm ""Đăng ký ngay"" ở phần đầu trang",P3,Trang cuộn mượt xuống đúng form đăng ký (#dang-ky),§19.4.2,,
+,CK-Sale-TC1.3,Form đăng ký (landing),Đăng ký hợp lệ,"PRE: SK-MO đang mở, SĐT 0912345678 chưa đăng ký
+1. Mở link SK-MO trên điện thoại
+2. Điền Họ tên ""Nguyễn Thị Thuý Hằng"", SĐT ""0912345678"", Email ""hang@gmail.com"", Sàn đầu tiên, tick ô đồng ý bắt buộc
+3. Bấm ""Đăng ký ngay""",P1,"Chuyển sang màn ""Đăng ký thành công!"", hiện mã vé dạng PCT-XXXXXX + ảnh thiệp QR + 2 nút ""Tải thiệp về"" và ""Gửi qua Email""; nếu đã cấu hình ESP thật, trong 1 phút hộp thư nhận được email thiệp (nếu lỗi ESP thì báo nút gửi lại, không treo request)","§6, §8.1",,
+,CK-Sale-TC1.4,Form đăng ký (landing),Validate Họ tên trống,"PRE: SK-MO đang mở
+1. Điền đủ thông tin hợp lệ, riêng Họ tên bỏ trống
+2. Bấm ""Đăng ký ngay""",P2,"Báo lỗi ""Vui lòng nhập họ và tên (tối thiểu 2 ký tự)"" ngay dưới ô Họ tên, không nộp được","§6.1, §6.2, §12.1",,
+,CK-Sale-TC1.5,Form đăng ký (landing),Validate Họ tên < 2 ký tự,"PRE: SK-MO đang mở
+1. Điền đủ thông tin hợp lệ, riêng Họ tên nhập ""A""
+2. Bấm ""Đăng ký ngay""",P3,"Báo lỗi ngay dưới ô Họ tên (tối thiểu 2 ký tự), không nộp được","§6.1, §6.2, §12.1",,
+,CK-Sale-TC1.6,Form đăng ký (landing),Validate Họ tên > 80 ký tự,"PRE: SK-MO đang mở
+1. Điền đủ thông tin hợp lệ, riêng Họ tên nhập 81 ký tự
+2. Bấm ""Đăng ký ngay""",P4,"Báo lỗi dưới ô Họ tên (tối đa 80 ký tự), không tạo vé","§6.1, §6.2, §12.1",,
+,CK-Sale-TC1.7,Form đăng ký (landing),Chống XSS Họ tên,"PRE: SK-MO đang mở
+1. Điền đủ thông tin hợp lệ, riêng Họ tên nhập ""<script>alert(1)</script>""
+2. Bấm ""Đăng ký ngay""",P1,"Bị từ chối hoặc loại bỏ thẻ HTML; không bao giờ chạy hộp thoại alert() ở trang thiệp, lễ tân, LCD hay Admin","§6.1, §6.2, §12.1",,
+,CK-Sale-TC1.8,Form đăng ký (landing),Họ tên tiếng Việt có dấu,"PRE: SK-MO đang mở
+1. Đăng ký hợp lệ với Họ tên ""Nguyễn Thị Thuý Hằng""",P2,"Lưu DB chính xác, ảnh PNG thiệp mời in đúng dấu tiếng Việt không lỗi font","§6.1, §6.2, §8.2",,
+,CK-Sale-TC1.9,Form đăng ký (landing),Validate SĐT trống,"PRE: SK-MO đang mở
+1. Điền đủ thông tin hợp lệ, riêng SĐT bỏ trống
+2. Bấm ""Đăng ký ngay""",P2,"Báo lỗi dưới ô SĐT, không nộp được","§6.1, §6.2, §12.1",,
+,CK-Sale-TC1.10,Form đăng ký (landing),Chuẩn hoá SĐT +84,"PRE: SK-MO đang mở
+1. Nhập SĐT ""+84 912 345 678"", các trường khác hợp lệ
+2. Bấm ""Đăng ký ngay""",P2,"Nộp thành công, chuẩn hoá lưu về dạng 0912345678","§6.1, §6.2",,
+,CK-Sale-TC1.11,Form đăng ký (landing),Chuẩn hoá SĐT có khoảng trắng,"PRE: SK-MO đang mở
+1. Nhập SĐT ""0912 34 56 78"", các trường khác hợp lệ
+2. Bấm ""Đăng ký ngay""",P3,"Nộp thành công, chuẩn hoá lưu về 0912345678","§6.1, §6.2",,
+,CK-Sale-TC1.12,Form đăng ký (landing),Validate SĐT sai độ dài,"PRE: SK-MO đang mở
+1. Nhập SĐT 9 số ""091234567""
+2. Bấm ""Đăng ký ngay""",P2,"Báo lỗi ""Số điện thoại chưa đúng định dạng 10 số (ví dụ: 0901234567)"" ngay dưới ô SĐT","§6.1, §6.2",,
+,CK-Sale-TC1.13,Form đăng ký (landing),Validate SĐT chứa chữ,"PRE: SK-MO đang mở
+1. Nhập SĐT ""09123abc78""
+2. Bấm ""Đăng ký ngay""",P3,"Báo lỗi định dạng SĐT 10 số, không nộp được","§6.1, §6.2",,
+,CK-Sale-TC1.14,Form đăng ký (landing),Validate Email trống,"PRE: SK-MO đang mở
+1. Điền đủ, riêng Email bỏ trống
+2. Bấm ""Đăng ký ngay""",P2,"Báo lỗi ngay dưới ô Email, không nộp được (Email luôn bắt buộc ở form công khai)","§6.1, §6.2",,
+,CK-Sale-TC1.15,Form đăng ký (landing),Validate Email sai định dạng,"PRE: SK-MO đang mở
+1. Nhập Email ""hang@gmail""
+2. Bấm ""Đăng ký ngay""",P2,"Báo lỗi định dạng email hợp lệ dưới ô Email","§6.1, §6.2",,
+,CK-Sale-TC1.16,Form đăng ký (landing),Validate Email > 120 ký tự,"PRE: SK-MO đang mở
+1. Nhập Email 121 ký tự
+2. Bấm ""Đăng ký ngay""",P4,"Báo lỗi độ dài email ở cả client/server (422 VALIDATION_ERROR)","§6.1, §6.2",,
+,CK-Sale-TC1.17,Form đăng ký (landing),Validate Sàn / Đại lý,"PRE: SK-MO bật bắt buộc chọn Sàn
+1. Điền đủ, không chọn Sàn / Đại lý
+2. Bấm ""Đăng ký ngay""",P2,"Báo ""Vui lòng chọn Sàn / Đại lý"" dưới ô chọn Sàn","§6.1, §6.2",,
+,CK-Sale-TC1.18,Form đăng ký (landing),Ẩn Sàn đã tắt (API #37),"PRE: SK-MO có 3 Sàn đang hoạt động và 1 Sàn đã ẩn (isActive=false)
+1. Mở danh sách Sàn trên form công khai SK-MO",P2,"Chỉ hiện đúng 3 Sàn đang hoạt động đúng sortOrder; không có Sàn đã ẩn; không cho gõ tay tuỳ ý","§6.1, §25.5, API #37",,
+,CK-Sale-TC1.19,Form đăng ký (landing),Loại người tham dự công khai,"PRE: SK-MO dùng 5 loại mặc định (Khách/Sale/Đối tác/VIP/Nhân sự)
+1. Mở mục ""Thêm thông tin"" > Loại người tham dự",P1,"Chỉ hiện Sale, Khách, Đối tác (publicSelectable=true); mặc định chọn sẵn ""Khách""; tuyệt đối không hiện VIP, Nhân sự (gửi API chọn VIP -> bị 422)",§25.2,,
+,CK-Sale-TC1.20,Form đăng ký (landing),Upload ảnh đại diện hợp lệ,"PRE: SK-MO đang mở
+1. Mở ""Thêm thông tin"", chọn ảnh JPG/PNG 3 MB
+2. Điền đủ thông tin và bấm ""Đăng ký ngay""",P2,"Đăng ký thành công; ảnh lưu ở bucket private avatars và tải qua proxy; thiệp mời hiện ảnh tròn cân đối không méo",§6.3,,
+,CK-Sale-TC1.21,Form đăng ký (landing),Ảnh quá 5 MB,"PRE: SK-MO đang mở
+1. Chọn tệp ảnh 6 MB trong mục Ảnh đại diện",P2,"Báo lỗi quá dung lượng tối đa 5 MB; dữ liệu các ô khác giữ nguyên không bị mất",§6.3,,
+,CK-Sale-TC1.22,Form đăng ký (landing),Tệp giả mạo ảnh,"PRE: SK-MO đang mở
+1. Tải tệp PDF đổi đuôi thành .jpg",P2,"Server kiểm tra magic bytes từ chối tệp không phải ảnh hợp lệ (422)",§6.3,,
+,CK-Sale-TC1.23,Form đăng ký (landing),Không tải ảnh đại diện,"PRE: SK-MO đang mở
+1. Đăng ký hợp lệ không chọn ảnh đại diện",P2,"Đăng ký thành công; thiệp mời hiển thị ảnh chữ cái đầu (initials) trên nền nhận diện sự kiện",§6.3,,
+,CK-Sale-TC1.24,Form đăng ký (landing),Ô đồng ý dữ liệu cá nhân,"PRE: SK-MO đang mở
+1. Xem 3 ô đồng ý dữ liệu cá nhân trước khi thao tác",P1,"Đủ 3 ô tách biệt (tổ chức sự kiện * / hiện ảnh màn chào / nhận ưu đãi); không ô nào được tích sẵn; có trích Luật 91/2025 & link Chính sách quyền riêng tư",§25.9,,
+,CK-Sale-TC1.25,Form đăng ký (landing),Bắt buộc đồng ý mục đích chính,"PRE: SK-MO đang mở
+1. Điền đủ thông tin, KHÔNG tick ô đồng ý bắt buộc
+2. Bấm ""Đăng ký ngay"" (và thử gọi API thẳng)",P1,"Client chặn submit và báo lỗi; gọi API #2 trực tiếp không có EVENT_PROCESSING granted=true trả 422 CONSENT_REQUIRED",§25.9,,
+,CK-Sale-TC1.26,Form đăng ký (landing),Chống bấm gửi nhiều lần,"PRE: SK-MO đang mở
+1. Điền hợp lệ, bấm nút ""Đăng ký ngay"" 3 lần liên tiếp thật nhanh",P1,"Nút mờ + vòng xoay ""Đang xử lý đăng ký…"" ngay sau lần bấm 1; DB chỉ tạo đúng 1 bản ghi",§6.2,,
+,CK-Sale-TC1.27,Form đăng ký (landing),Trùng SĐT,"PRE: 0912345678 đã đăng ký SK-MO
+1. Điền thông tin mới với cùng SĐT 0912345678
+2. Bấm ""Đăng ký ngay""",P1,"Hiện ""Số điện thoại này đã đăng ký cho sự kiện"", tên che bớt (VD: Nguyễn T** T*** H***), nút ""Tải thiệp về"" và ""Gửi qua Email""; không tạo vé thứ 2 (API 409 DUPLICATE_PHONE)",§6.5,,
+,CK-Sale-TC1.28,Form đăng ký (landing),Đăng ký lại sau khi huỷ,"PRE: đăng ký cũ của 0912345678 đã bị Admin/Super Admin huỷ (CANCELLED)
+1. Đăng ký lại SK-MO bằng SĐT 0912345678",P2,"Đăng ký thành công, sinh mã vé mới khác mã vé cũ",§6.5,,
+,CK-Sale-TC1.29,Form đăng ký (landing),Sự kiện đã hết chỗ,"PRE: SK-MO đặt sức chứa 2, đã có tổng 2 người giữ chỗ
+1. Mở link SK-MO trên trình duyệt",P1,"Form thay bằng màn ""Sự kiện đã hết chỗ""; gọi API #2 trực tiếp bị chặn 409 EVENT_FULL","§6.6, §25.5",,
+,CK-Sale-TC1.30,Form đăng ký (landing),Sức chứa tính theo người (Client & Server),"PRE: SK-DUYET (hoặc SK thử) sức chứa tổng = 4 (hoặc còn 2 chỗ trống)
+1. Chọn 2 người đi cùng (tổng = 3 người) -> thử bấm ""+"" và submit
+2. Đổi lại 1 người đi cùng (tổng = 2 người) -> submit
+3. Thử gọi API #2 vượt sức chứa còn lại",P1,"Client khóa nút ""+"", hiện cảnh báo ""Chỉ còn X chỗ, bạn đang chọn tổng Y người..."", khóa nút ""Đăng ký ngay""; giảm xuống vừa đủ chỗ thì submit được; gọi API vượt chỗ bị 409 EVENT_FULL; hạn mức Sàn/Loại vẫn đếm theo số đăng ký (không nhân người)","§6.6, §25.5 (Gói 7)",,
+,CK-Sale-TC1.31,Form đăng ký (landing),Quá hạn đăng ký,"PRE: registrationDeadline của SK-MO đã qua
+1. Mở link SK-MO trên điện thoại",P1,"Form thay bằng ""Đăng ký đã đóng"" + vẫn xem được thông tin sự kiện; gọi API #2 trả 400 REGISTRATION_CLOSED",§6.6,,
+,CK-Sale-TC1.32,Form đăng ký (landing),Slug không tồn tại,1. Mở /e/khong-co-su-kien-nay,P3,Hiển thị trang 404 thân thiện bằng tiếng Việt theo nhận diện Picity,"§6.2, §18.2",,
+,CK-Sale-TC1.33,Form đăng ký (landing),Giới hạn gửi form theo IP (SPEC v3),"PRE: SK-MO đang mở, từ cùng 1 IP
+1. Nộp 5 lượt đăng ký khác SĐT trong vòng 10 phút
+2. Nộp tiếp lượt thứ 6 từ cùng IP",P1,"5 lượt đầu xử lý bình thường; lượt thứ 6 trong 10 phút bị chặn HTTP 429 RATE_LIMITED (""Bạn đã gửi quá 5 lượt đăng ký trong 10 phút..."")","§12.3 (Gói 3)",,
+,CK-Sale-TC1.34,Form đăng ký (landing),Giới hạn gửi form theo IP + SĐT,"PRE: SK-MO đang mở, cùng IP và cùng SĐT 0912999999
+1. Gửi quá 5 lần trong 10 phút",P2,"Từ lần thứ 6 bị chặn HTTP 429","§12.2, §12.3",,
+2,CK-Sale-TC2.1,"Khung giờ, chờ duyệt, danh sách mời",Hiển thị sức chứa khung giờ,"PRE: SK-DUYET có khung 1 (20 chỗ, đã đủ 20 người = VD 10 khách + 10 đi cùng) và khung 2 còn chỗ
+1. Mở form SK-DUYET, mở danh sách Khung giờ",P1,"Khung 1 hiện ""Đã hết chỗ"" và bị vô hiệu hóa (disabled); khung 2 hiện ""Còn X chỗ"" và chọn được; chọn sai hoặc hết chỗ -> server trả 409 SLOT_FULL","§25.3, §25.5",,
+,CK-Sale-TC2.2,"Khung giờ, chờ duyệt, danh sách mời",Bắt buộc chọn khung giờ,"PRE: SK-DUYET bật slotsEnabled=true
+1. Điền đủ thông tin, bỏ trống khung giờ, bấm ""Đăng ký ngay""",P2,"Báo lỗi ""Vui lòng chọn khung giờ tham dự"", không nộp được",§25.3,,
+,CK-Sale-TC2.3,"Khung giờ, chờ duyệt, danh sách mời",Đăng ký chế độ chờ duyệt (APPROVAL),"PRE: SK-DUYET đang mở
+1. Điền đủ thông tin, chọn khung còn chỗ, bấm ""Đăng ký ngay""",P1,"Màn kết quả hiện ""Đăng ký đang chờ duyệt"" + nhắc thiệp QR sẽ gửi sau khi BTC xác nhận; DB có status = PENDING_APPROVAL, ticketCode = NULL, không sinh ảnh thiệp hay gửi email vé",§25.4,,
+,CK-BTC-TC2.1,"Khung giờ, chờ duyệt, danh sách mời",Duyệt đăng ký chờ duyệt,"PRE: có 1 đăng ký PENDING_APPROVAL ở SK-DUYET
+1. Đăng nhập tài khoản ADMIN hoặc BTC được gán SK-DUYET
+2. Vào Sự kiện > SK-DUYET > tab Đăng ký > Chờ duyệt
+3. Bấm Duyệt (và thử bấm Duyệt lại lần 2)",P1,"Chuyển sang REGISTERED, cấp mã vé PCT-XXXXXX + chữ ký HMAC + tạo job render thiệp & gửi email; bấm lần 2 không sinh vé trùng",§25.4,,
+,CK-BTC-TC2.2,"Khung giờ, chờ duyệt, danh sách mời",Từ chối đăng ký chờ duyệt,"PRE: có 1 đăng ký PENDING_APPROVAL giữ chỗ khung giờ ở SK-DUYET
+1. Vào tab Chờ duyệt, bấm Từ chối, nhập lý do ""Hết suất""",P1,"Chuyển sang REJECTED, chỗ (1 + plannedGuestCount) ở sự kiện & khung giờ được giải phóng ngay; nếu notifyOnRejection=true gửi email thông báo; cùng SĐT đăng ký lại được",§25.4,,
+,CK-Hệthống-TC2.1,"Khung giờ, chờ duyệt, danh sách mời",Hết hạn chờ duyệt sau giờ sự kiện,"PRE: SK-DUYET đã qua giờ bắt đầu, còn đăng ký PENDING_APPROVAL
+1. Chạy cron / đợi worker xử lý quá hạn",P2,"Đăng ký chờ duyệt tự chuyển EXPIRED, giải phóng chỗ, không cấp vé QR","§4.2, §25.4",,
+,CK-Sale-TC2.4,"Khung giờ, chờ duyệt, danh sách mời",Chặn SĐT không có trong danh sách mời,"PRE: SK-MOI (INVITE_ONLY), SĐT 0912000002 không có trong invite_list_entries
+1. Mở link SK-MOI, điền form với SĐT 0912000002",P1,"Từ chối (422 NOT_INVITED): ""Thông tin chưa có trong danh sách khách mời của sự kiện, vui lòng liên hệ BTC""; không lộ bất kỳ SĐT nào đang có trong danh sách",§25.4,,
+,CK-Sale-TC2.5,"Khung giờ, chờ duyệt, danh sách mời",Khớp danh sách mời hợp lệ,"PRE: SK-MOI, SĐT 0912000001 có trong danh sách mời (status INVITED)
+1. Mở link SK-MOI, đăng ký với SĐT 0912000001",P1,"Đăng ký được tiếp nhận (hiện chờ duyệt theo rule hiện tại — giữ nguyên theo Quy tắc 4); dòng trong invite_list_entries chuyển sang CLAIMED",§25.4,,
+,CK-BTC-TC2.3,"Khung giờ, chờ duyệt, danh sách mời",Nhập danh sách mời bằng Excel,"PRE: tệp .xlsx theo file mẫu có 10 dòng (7 hợp lệ, 2 trùng SĐT, 1 SĐT sai)
+1. Vào Wizard bước 2 (hoặc quản lý mời) SK-MOI > Tải file mẫu > Nhập file Excel",P1,"Báo tổng 10 dòng, nhập mới 7, trùng 2, lỗi 1 kèm số dòng + lý do; DB lưu đúng 7 dòng INVITED","§25.4, API #27",,
+3,CK-Sale-TC3.1,Thiệp và email,Tải thiệp PNG,"PRE: vừa đăng ký SK-MO thành công
+1. Bấm ""Tải thiệp về"" -> mở trang /t/<ticketCode>
+2. Bấm ""Tải thiệp mời về máy (.PNG)""",P1,"Tải tệp Thiep-moi-<ticketCode>.png kích thước 1080x1350; QR quét được; tên tiếng Việt đúng dấu; không in SĐT/email lên ảnh thiệp","§8.2, §8.3",,
+,CK-Sale-TC3.2,Thiệp và email,Tải thiệp trên iPhone Safari,"PRE: mở màn thành công / trang thiệp trên iOS Safari
+1. Bấm ""Tải thiệp mời về máy (.PNG)"" hoặc ""Tải thiệp về""",P2,"Mở tab mới hiển thị ảnh PNG hoặc tải trực tiếp được; nếu mở trong iframe embed thì bấm ""Tải thiệp về"" mở tab mới không bị kẹt trong iframe",§8.3,,
+,CK-Sale-TC3.3,Thiệp và email,Gửi qua Email đủ 3 phần MIME,"PRE: đã cấu hình ESP thật, vừa đăng ký thành công
+1. Bấm ""Gửi qua Email"" (hoặc kiểm tra hộp thư sau khi đăng ký)",P1,"Không gọi mailto:; trong vòng 1 phút nhận được email có đủ 3 phần: thân chữ tiếng Việt, ảnh thiệp hiển thị trong thân thư và tệp PNG đính kèm Thiep-moi-<ticketCode>.png","§8.3, §19.1",,
+,CK-Sale-TC3.4,Thiệp và email,Giới hạn gửi lại thiệp 5 lần/ngày/vé,"PRE: vé PCT-XXXXXX đã tự gửi lại 5 lần trong 24 giờ qua (sentBy=USER_SELF)
+1. Mở /t/PCT-XXXXXX bấm ""Gửi lại thiệp qua Email"" lần thứ 6",P3,"Bị chặn 429, thông báo đã vượt quá giới hạn gửi lại trong ngày","§8.4, §12.3",,
+,CK-Hệthống-TC3.1,Thiệp và email,Lỗi gửi Email không làm mất đăng ký,"PRE: cấu hình ESP sai mật khẩu / ngắt kết nối
+1. Đăng ký mới ở SK-MO",P1,"Đăng ký & vé QR vẫn tạo thành công; email_logs ghi status=FAILED (không báo gửi thành công giả); người dùng vẫn xem/tải được thiệp và bấm gửi lại được",§8.4,,
+,CK-Sale-TC3.5,Thiệp và email,Xem trang thiệp /t/[ticketCode],"PRE: có vé PCT-8K2F9A
+1. Mở /t/PCT-8K2F9A",P2,"Hiển thị tên sự kiện, ngày giờ VN, địa điểm, tên khách, mã vé, chip loại khách, ảnh thiệp, nút tải PNG và gửi lại email; email hiển thị dạng che bớt",§8.1,,
+,CK-Hệthống-TC3.2,Thiệp và email,Nhắc lịch tự động 24h & 3h,"PRE: SK-DUYET bật nhắc 24h + 3h, có khách REGISTERED, PENDING_APPROVAL, CANCELLED và CHECKED_IN
+1. Chạy /api/cron/jobs ở mốc trước giờ sự kiện 24h và 3h",P1,"Chỉ khách REGISTERED (chưa check-in) nhận đúng 2 email nhắc (24h và 3h); PENDING_APPROVAL / CANCELLED / CHECKED_IN không nhận; chạy lại cron không gửi trùng mốc nhờ dedupeKey",§25.7,,
+4,CK-Lễtân-TC4.1,Lễ tân quét QR,Màn hình quét mặc định,"PRE: tài khoản RECEPTIONIST được gán vào SK-MO
+1. Đăng nhập & mở /checkin/<eventId-SK-MO>",P2,"Mở thẳng giao diện quét camera (không qua bước cấu hình phức tạp), có đèn pin, bộ đếm ""Đã check-in / Tổng đăng ký"", tab ""Tra cứu tay"", ""Đăng ký tại quầy"" và hướng dẫn ""Khi mất mạng""","§10.1, §18.9",,
+,CK-Lễtân-TC4.2,Lễ tân quét QR,Quét QR hợp lệ + Tự tính party size (Gói 4),"PRE: vé hợp lệ REGISTERED, loại VIP (có receptionNote), plannedGuestCount = 2
+1. Lễ tân quét QR vé đó",P1,"Hiện panel xanh ""Đã check-in"" kèm tên, Sàn, chip màu VIP + ghi chú VIP + ""Đi cùng: 2 người""; KHÔNG có ô nhập actualGuestCount; DB tự gán checkedInPartySize = 3 (= 1 + 2); panel tự ẩn sau ~2s; LCD hiện màn chào <= 2s","§10.1, §25.2, §25.6 (Gói 4)",,
+,CK-Lễtân-TC4.3,Lễ tân quét QR,Quét lại vé đã check-in,"PRE: vé vừa check-in lúc 08:12
+1. Lễ tân quét lại cùng mã QR đó",P1,"Hiện panel vàng ""Đã check-in rồi"" kèm giờ check-in lần đầu (08:12); giữ panel tới khi lễ tân chạm đóng; không ghi đè giờ cũ; LCD không phát lại màn chào","§7.4, §18.9",,
+,CK-Lễtân-TC4.4,Lễ tân quét QR,QR sai chữ ký HMAC,"PRE: sửa 1 ký tự trong ?s= của payload QR
+1. Quét mã QR giả mạo",P1,"Panel đỏ ""Mã không hợp lệ"" (không lộ chi tiết chữ ký kỹ thuật trên UI lễ tân)","§7.2, §18.9",,
+,CK-Lễtân-TC4.5,Lễ tân quét QR,QR cũ sau khi cấp lại vé,"PRE: BTC/Admin vừa bấm Cấp lại vé cho khách
+1. Quét QR của vé cũ -> Quét QR của vé mới",P1,"QR cũ báo đỏ ""Mã không hợp lệ""; QR mới quét xanh thành công",§7.3,,
+,CK-Lễtân-TC4.6,Lễ tân quét QR,Vé của sự kiện khác,"PRE: đưa QR của SK-DUYET vào quét tại màn hình /checkin/<SK-MO>",P2,"Panel đỏ ""Mã không hợp lệ"" (mã lý do WRONG_EVENT chỉ ghi log nội bộ)",§7.4,,
+,CK-Lễtân-TC4.7,Lễ tân quét QR,2 máy lễ tân quét đồng thời 1 vé,"PRE: 2 máy đăng nhập Lễ tân cùng mở SK-MO
+1. Cùng 1 thời điểm gửi API verify cùng 1 vé",P1,"Atomic SQL check-in đảm bảo đúng 1 máy SUCCESS (xanh), máy còn lại nhận ALREADY_CHECKED_IN (vàng) kèm giờ của lần đầu",§7.3,,
+,CK-Lễtân-TC4.8,Lễ tân quét QR,Tra cứu tay 2 bước,"PRE: khách quên QR
+1. Tab Tra cứu tay, nhập SĐT hoặc mã vé
+2. Kiểm tra SĐT che bớt, bấm ""Xác nhận check-in""",P1,"Hiện tên, Sàn, chip loại, trạng thái, SĐT che 4 số giữa; xác nhận xong chuyển CHECKED_IN với checkinMethod=MANUAL và checkedInPartySize = 1 + plannedGuestCount; không có ô nhập actualGuestCount","§10.1, §25.6",,
+,CK-Lễtân-TC4.9,Lễ tân quét QR,Đăng ký tại quầy (Walk-in),"PRE: SK-DUYET đã qua hạn đăng ký công khai
+1. Vào tab ""Đăng ký tại quầy"", khách tự tick đồng ý, nhập Họ tên + SĐT + Sàn + loại (cho phép bỏ trống email)
+2. Bấm đăng ký + check-in luôn",P1,"Tạo vé ngay không qua chờ duyệt/danh sách mời, check-in luôn (checkedInPartySize = 1 + plannedGuestCount); nếu hết chỗ phải tick xác nhận vượt sức chứa + lý do và ghi audit; form công khai vẫn báo đóng","§25.6, API #29",,
+,CK-Lễtân-TC4.10,Lễ tân quét QR,Chặn Lễ tân xem sự kiện không được gán,"PRE: Lễ tân không có dòng trong event_assignments cho SK-MO
+1. Truy cập /checkin/<SK-MO> hoặc API check-in SK-MO",P2,"Bị chặn 403/404, không quét và không xem được danh sách khách SK-MO",§11,,
+,CK-BTC-TC4.1,Lễ tân quét QR,Sửa số người đã check-in sau quét (Gói 4),"PRE: khách đã CHECKED_IN với checkedInPartySize = 3
+1. BTC/Admin mở chi tiết khách > bấm sửa số người thực tế (/update-party-size)
+2. Thử gửi không nhập lý do -> nhập lý do hợp lệ và số = 4",P1,"Thiếu lý do hoặc số < 1 bị chặn 422; hợp lệ thì cập nhật checkedInPartySize = 4 và ghi audit registration.party_size.change kèm giá trị cũ/mới + lý do; truyền actualGuestCount trong body #6/#7/#29 bị server bỏ qua","§25.6, API #12 (Gói 4)",,
+5,CK-LCD-TC5.1,Màn hình chào LCD,Cấp link màn chào 1 lần & lưu hash (Gói 7),"PRE: Admin đăng nhập sự kiện SK-MO
+1. Mở Wizard Bước 4 (hoặc gọi POST /api/admin/events/<id>/lcd-token)
+2. Kiểm tra DB bảng events.lcdConfig và mở link vừa cấp trên TV",P1,"API trả { lcdToken, lcdUrl, expiresAt } đúng 1 lần; DB chỉ lưu SHA-256 tokenHash (không có token plaintext); GET chi tiết sự kiện không lộ token/hash; TV hiện màn chờ đúng tên, giờ, địa điểm và bộ đếm","§10.2, API #38 (Gói 7)",,
+,CK-LCD-TC5.2,Màn hình chào LCD,Xoay & thu hồi mã màn chào ngay lập tức,"PRE: Admin xoay mã mới (POST {rotate: true}) hoặc bấm Ngắt kết nối (DELETE /lcd-token)
+1. Mở lại LCD với link/mã cũ",P1,"Màn LCD chuyển sang nền đen + thông báo ""Sai token hiển thị""; xoay mã mới ghi audit event.lcd_token.rotate; BTC gọi POST/DELETE bị chặn 403","§10.2, API #38 (Gói 7)",,
+,CK-LCD-TC5.3,Màn hình chào LCD,Màn chào có ảnh (đã đồng ý LCD),"PRE: khách đã tick đồng ý LCD_DISPLAY = true
+1. Lễ tân quét vé của khách",P1,"Trong <= 2 giây, LCD hiện ảnh lớn ở giữa, dòng ""Trân trọng chào mừng"", họ tên lớn, tên Sàn, chip loại khách, giờ check-in (KHÔNG SĐT/email); hết thời lượng đặt (mặc định 10s) tự về màn chờ",§10.2,,
+,CK-LCD-TC5.4,Màn hình chào LCD,Màn chào ẩn ảnh (chưa đồng ý LCD),"PRE: khách không tick đồng ý LCD_DISPLAY (hoặc Admin vừa rút quyền LCD_DISPLAY của khách)
+1. Lễ tân quét vé / kiểm tra API LCD",P1,"LCD hiện avatar initials (chữ cái đầu) thay cho ảnh đại diện thật; vẫn hiện họ tên trang trọng",§25.9,,
+,CK-LCD-TC5.5,Màn hình chào LCD,Hàng đợi đoàn đông 5 vé liên tiếp,"PRE: 5 vé hợp lệ chưa check-in
+1. Quét nhanh liên tiếp 5 vé trong vài giây",P3,"LCD hiển thị lần lượt tối đa 3 người rồi về màn chờ (tránh treo màn hình); bộ đếm tăng đủ 5","§10.2, §12.5",,
+,CK-LCD-TC5.6,Màn hình chào LCD,Chống XSS trên LCD,"PRE: khách có tên ""<img src=x onerror=alert(1)>""
+1. Quét vé check-in",P1,"Hiển thị dưới dạng chữ an toàn, tuyệt đối không thực thi script trên trình duyệt TV",§12.1,,
+6,CK-Admin-TC6.1,Wizard 5 bước + Chạy thử + Hướng dẫn,Bước 1 · Preset & sao chép cấu hình,"1. Đăng nhập Admin -> Sự kiện > Tạo sự kiện mới
+2. Chọn thẻ preset ""Tham quan nhà mẫu""",P1,"Preset tự điền sẵn cấu hình mặc định: phải duyệt, khung giờ bật, người đi cùng bật, nhắc 24h + 3h (chỉ chép giá trị mặc định, chỉnh sửa lại từng mục ở Bước 2–3 được bình thường)",§25.1,,
+,CK-Admin-TC6.2,Wizard 5 bước + Chạy thử + Hướng dẫn,Bước 1 · Câu hướng dẫn & lỗi verbatim (Gói 6),"1. Vào Bước 1, kiểm tra câu hướng dẫn đầu & ""Tiếp theo:"" cuối bước
+2. Bỏ trống tên sự kiện, bấm tiếp tục",P2,"Đầu bước hiện đúng chữ §18.16; cuối bước hiện ""Tiếp theo: chọn những thông tin sale phải điền.""; ô tên viền đỏ hiện ""Chưa điền tên sự kiện — điền tên rồi bấm Tiếp tục.""; nút tiếp tục bị khóa kèm ""Còn thiếu: ...""","§18.15, §18.16 (Gói 6)",,
+,CK-Admin-TC6.3,Wizard 5 bước + Chạy thử + Hướng dẫn,Bước 1 · Lỗi ngày giờ,"1. Chọn Thời gian kết thúc trước Thời gian bắt đầu",P2,"Ô ngày kết thúc viền đỏ kèm lỗi ""Ngày kết thúc phải sau ngày bắt đầu.""",§18.16,,
+,CK-Admin-TC6.4,Wizard 5 bước + Chạy thử + Hướng dẫn,Nút Điền ví dụ sẵn & hỏi ghi đè (Gói 6),"PRE: Bước 1 đang có sẵn tên sự kiện người dùng gõ
+1. Bấm ""Điền ví dụ sẵn"" ở Bước 1/2/3/4
+2. Bấm [Giữ nguyên] rồi thử lại bấm [Điền ví dụ]",P2,"Hiện hộp hỏi ""Bước này đã có dữ liệu — điền ví dụ sẽ thay hết, bạn có chắc không?"" với 2 nút [Điền ví dụ] và [Giữ nguyên]; bấm [Điền ví dụ] thì điền mẫu ""Lễ mở bán Picity Sky Park"", ""20/12/2026 08:00–11:00"", ""Sales Gallery Picity Sky Park"" (Bước 2 chỉ Họ tên + SĐT)","§18.16 (Gói 6)",,
+,CK-Admin-TC6.5,Wizard 5 bước + Chạy thử + Hướng dẫn,Bước 2 · Trường khoá & gợi ý mã sale,"1. Sang Bước 2, kiểm tra các trường biểu mẫu và phần Mã nhân viên Sale",P2,"Họ tên, SĐT, Email, ô đồng ý dữ liệu cá nhân cố định; dưới Yêu cầu Mã nhân viên Sale có dòng ""Sale nhập mã này khi đăng ký — dùng để biết khách của sale nào."" + nút ""?"" giải thích 1 câu; cuối bước có ""Tiếp theo: chọn mẫu thiệp sale sẽ nhận.""","§10.4, §18.16",,
+,CK-Admin-TC6.6,Wizard 5 bước + Chạy thử + Hướng dẫn,Bước 2 · Sàn trống & Xoá Sàn (API #37),"1. Ở Bước 2 thử ẩn hết Sàn / xoá Sàn đang có đăng ký / xoá Sàn chưa có đăng ký",P2,"Không cho tắt/xoá Sàn hoạt động cuối (422 LAST_AGENCY), chặn qua Bước 2 với ""Chưa chọn Sàn nào — chọn ít nhất 1 Sàn đang hoạt động.""; xoá Sàn chưa có đăng ký -> xoá khỏi DB; xoá Sàn đã có đăng ký -> tự chuyển sang Đã ẩn (isActive=false)","§10.3, §18.16, API #37 (Gói 7)",,
+,CK-Admin-TC6.7,Wizard 5 bước + Chạy thử + Hướng dẫn,Lưu nháp tự động & tiếp tục bản dở,"1. Điền Bước 1, kiểm tra góc màn hình rồi đóng tab
+2. Mở lại trang tạo sự kiện",P2,"Có dòng ""Đã lưu nháp lúc HH:mm"" (không có nút Lưu nháp riêng); khi mở lại hiện banner ""Bạn đang làm dở sự kiện ... — [Tiếp tục từ bước x] [Bỏ bản nháp]""",§18.15,,
+,CK-Admin-TC6.8,Wizard 5 bước + Chạy thử + Hướng dẫn,Bước 5 · Màn Kiểm tra lại tất cả,"PRE: đã qua bước 1–4
+1. Sang Bước 5, bấm nút Sửa ở thẻ Bước 2 -> sửa 1 mục -> bấm Lưu & Quay lại Kiểm tra",P2,"Hiện đúng 4 thẻ tóm tắt 4 bước, thẻ thiếu thông tin có viền vàng + ""Cần xem lại""; bấm Sửa về đúng bước và quay thẳng lại Bước 5 không mất dữ liệu; nút Mở đăng ký khóa tới khi chạy thử đạt",§18.15,,
+,CK-Admin-TC6.9,Wizard 5 bước + Chạy thử + Hướng dẫn,Chạy thử 1 lượt đạt + Rate limit (Gói 5),"PRE: cấu hình đầy đủ, ESP chạy được (hoặc mock ở test)
+1. Ở Bước 5 bấm ""Chạy thử 1 lượt""
+2. Kiểm tra API #39 trả steps[] và gọi quá 10 lần/giờ/sự kiện",P1,"4 bước (Đăng ký / Email / Check-in / Màn chào) lần lượt ✓ Đạt; API trả { steps: [...] }; hiện ""Đã sẵn sàng mở đăng ký""; dữ liệu test tự xóa sạch; vượt 10 lần/giờ trả 429","§18.8, §12.3, API #39 (Gói 5)",,
+,CK-Admin-TC6.10,Wizard 5 bước + Chạy thử + Hướng dẫn,Chạy thử lỗi thiếu lựa chọn trường tùy chỉnh,"PRE: tạo trường bắt buộc ""Mã sale"" kiểu Danh sách chọn nhưng chưa thêm lựa chọn
+1. Sang Bước 5 bấm ""Chạy thử 1 lượt""",P1,"Bước 1 ""✕ Chưa đạt"", bước 2–4 ""Chưa chạy""; hiện thông báo lỗi bằng câu thường + 1 nút ""Xem trường 'Mã sale'"" nhảy thẳng về đúng trường ở Bước 2","§18.8 (Gói 5)",,
+,CK-Admin-TC6.11,Wizard 5 bước + Chạy thử + Hướng dẫn,Chạy thử lỗi do dữ liệu bản thử (VIP),"PRE: kích hoạt tình huống #1 (loại VIP không cho tự chọn)
+1. Bấm ""Chạy thử 1 lượt""",P2,"Tự thử lại 1 lần; nếu vẫn lỗi báo rõ đây là lỗi của bản chạy thử (không đổ lỗi cấu hình sự kiện) và chỉ có nút ""Chạy thử lại bằng loại 'Khách'""","§18.8 (Gói 5)",,
+,CK-Admin-TC6.12,Wizard 5 bước + Chạy thử + Hướng dẫn,Đổi cấu hình sau khi chạy thử đạt,"PRE: vừa chạy thử đạt ở Bước 5
+1. Quay lại Bước 2 sửa trường đăng ký rồi về Bước 5",P2,"Kết quả chạy thử trước bị vô hiệu, yêu cầu bấm ""Chạy thử 1 lượt"" lại mới mở được nút Mở đăng ký","§10.3, API #39",,
+,CK-Admin-TC6.13,Wizard 5 bước + Chạy thử + Hướng dẫn,Mở đăng ký thành công & Đổi mẫu sau OPEN,"1. Chạy thử đạt -> bấm ""Mở đăng ký sự kiện""
+2. Thử đổi mẫu thiệp khi đã có >= 1 người đăng ký",P1,"Hiện ""Sự kiện đã mở đăng ký — gửi link này cho sale nhé."", link + nút ""Sao chép link"" (toast ""✓ Đã sao chép link đăng ký."") + QR + 2 nút tiếp theo + nhắc tải danh sách dự phòng; đổi mẫu trực tiếp bị chặn 422 TEMPLATE_LOCKED và đi qua luồng 4 bước có hoàn tác","§18.15, §18.16, §19.2",,
+,CK-Admin-TC6.14,Wizard 5 bước + Chạy thử + Hướng dẫn,Nhân bản sự kiện,"PRE: SK-MO đã có đăng ký và danh sách mời
+1. Sự kiện > SK-MO > Nhân bản, nhập tên và ngày mới",P1,"Tạo sự kiện mới ở DRAFT, giữ cấu hình + Sàn + loại khách + khung giờ + tokenHash LCD mới; 0 đăng ký, 0 danh sách mời, nhúng form tắt",§10.3,,
+,CK-Admin-TC6.15,Wizard 5 bước + Chạy thử + Hướng dẫn,Trang Hướng dẫn nhanh đúng 6 việc (Gói 6),"1. Bấm nút ""?"" trên header hoặc Cài đặt > Hướng dẫn nhanh (/admin/guide)",P1,"Chỉ có ĐÚNG 6 việc theo thứ tự kèm 6 nút mở thẳng màn hình ([Mở Wizard], [Mở danh sách sự kiện], [Mở danh sách chờ duyệt], [Mở sự kiện → Sao chép link], [Mở trang lễ tân], [Mở Dashboard]); không có mục 7, không link tài liệu dài","§18.16 (Gói 6)",,
+,CK-Admin-TC6.16,Wizard 5 bước + Chạy thử + Hướng dẫn,Menu gọn 5 mục + Ctrl+K + 4 Tab sự kiện (Gói 6),"1. Kiểm tra thanh bên trái Admin, thu gọn (220px <-> 64px), thanh dưới mobile (4 mục + Thêm)
+2. Bấm Ctrl+K gõ tên sự kiện / tên khách / mã vé
+3. Mở 1 sự kiện bất kỳ, kiểm tra 4 tab",P1,"Sidebar có đúng 5 mục chính (Tổng quan / Sự kiện + badge đỏ chờ duyệt / Người dùng / Cài đặt / Tài khoản); Ctrl+K hiện tối đa 8 kết quả đúng tenant hiện tại (không lộ tenant khác hay sự kiện DELETED); chi tiết sự kiện có 4 tab: Tổng quan / Đăng ký / Lễ tân & LCD / Cài đặt; Dashboard /admin có 3 số lớn + tối đa 3 nút nhanh; nghiệm thu tìm 5 việc mỗi việc <= 30s","§10.9, §18.17 (Gói 6)",,
+7,CK-BTC-TC7.1,"Dashboard, Excel, nhúng form, phân quyền",Dashboard 3 số lớn & Banner 1 ngày trước,"PRE: SK-MO 10 đăng ký, 6 đã đến, có 1 phiên chạy thử đã dọn; hoặc ngày bắt đầu còn ~24h
+1. Mở Dashboard SK-MO",P1,"Hiện 3 số lớn: Đã đăng ký 10 / Đã đến 6 / Chưa đến 4 + ""Tổng người dự kiến đã đến: X"" + ""Cập nhật gần nhất ..."" + 1 nút ""Xuất Excel""; nếu trước giờ sự kiện ~1 ngày hiện banner ""Ngày mai sự kiện diễn ra — kiểm tra: đã tải danh sách dự phòng / đã gán đủ lễ tân / link đăng ký đã gửi cho sale""","§10.4, §18.10, §18.15",,
+,CK-BTC-TC7.2,"Dashboard, Excel, nhúng form, phân quyền",Báo cáo theo Sàn,"PRE: Sàn A có 4 đăng ký hợp lệ và 3 đã đến (thêm 1 chờ duyệt); Sàn B 0 đăng ký
+1. Xem bảng Báo cáo theo Sàn trên Dashboard SK-MO",P1,"Sàn A: 4 / 3 / 75,0%; Sàn B: 0 / 0 / —; dòng Tổng cuối bảng; đơn PENDING_APPROVAL không tính vào cột Đã đăng ký",§10.4,,
+,CK-BTC-TC7.3,"Dashboard, Excel, nhúng form, phân quyền",Xuất Excel 2 trang tính & Dự phòng mất mạng,"PRE: SK-MO có dữ liệu đăng ký + trường tùy chỉnh + đồng ý
+1. Bấm ""Xuất Excel"" và thử tải danh sách dự phòng (print / xlsx)",P1,"Tải ngay dang-ky-<slug>-<ngày giờ>.xlsx gồm 2 sheet ""Đăng ký"" và ""Báo cáo theo Sàn"", đầy đủ cột tiếng Việt có dấu không lỗi font; bản dự phòng theo Sàn có cột ký giấy + thời điểm chốt số liệu","§10.4, §25.10, API #13/#31",,
+,CK-Admin-TC7.1,"Dashboard, Excel, nhúng form, phân quyền",Nhúng form đang tắt,"PRE: nhúng form mặc định tắt
+1. Mở trực tiếp /e/<slug>/embed",P1,"Hiện thông báo ""Form đăng ký này chưa được mở nhúng"", header CSP frame-ancestors 'none', không hiển thị form",§26.3,,
+,CK-Admin-TC7.2,"Dashboard, Excel, nhúng form, phân quyền",Nhúng form bật & chỉ cho phép origin khớp chính xác,"PRE: Admin bật nhúng cho phép origin ""https://skyzen.vn"" (tối đa 10 origin; nhập * bị từ chối)
+1. Nhúng bằng /embed.js trên https://skyzen.vn
+2. Nhúng trên https://www.skyzen.vn hoặc origin khác",P1,"Trên https://skyzen.vn: hiện form trong suốt đúng brand, tự co giãn chiều cao, gửi thành công phát postMessage chỉ chứa eventSlug + outcome (0 PII), trùng SĐT không phát; trên www.skyzen.vn bị CSP frame-ancestors chặn không hiển thị","§26, API #32",,
+,CK-Admin-TC7.3,"Dashboard, Excel, nhúng form, phân quyền",Chặn bật nhúng khi danh sách rỗng,"1. Admin bật cho phép nhúng nhưng để danh sách tên miền rỗng rồi lưu",P2,"Server từ chối 422 EMBED_ORIGIN_REQUIRED, giải thích rõ bằng câu thường",§26.1,,
+,CK-BTC-TC7.4,"Dashboard, Excel, nhúng form, phân quyền",Phân quyền Tích hợp Email & Branding,"1. Đăng nhập tài khoản EVENT_MANAGER (BTC) hoặc VIEWER
+2. Truy cập cấu hình Email hoặc sửa Thương hiệu tenant",P2,"BTC/VIEWER bị chặn 403 trên API /api/admin/settings/email và /api/admin/settings/brand (PATCH)",§11,,
+,CK-Lễtân-TC7.1,"Dashboard, Excel, nhúng form, phân quyền",Phân quyền Lễ tân gọi API quản trị,"1. Đăng nhập RECEPTIONIST
+2. Thử gọi POST /api/admin/events hoặc GET /api/admin/events/<id>/export.xlsx",P2,Server trả 403 FORBIDDEN,§11,,
+,CK-Admin-TC7.4,"Dashboard, Excel, nhúng form, phân quyền",Chặn tự khóa / khóa Admin cuối,"PRE: tenant chỉ còn 1 tài khoản ADMIN active
+1. Admin vào Người dùng thử khóa chính mình hoặc hạ quyền/khóa Admin cuối",P2,"Bị chặn 422 LAST_TENANT_ADMIN (hoặc tự khóa mình), đảm bảo luôn có >= 1 Admin active",§11.1,,
+,CK-Admin-TC7.5,"Dashboard, Excel, nhúng form, phân quyền",Xóa hẳn đăng ký & Cô lập đa tenant,"PRE: có đăng ký kèm avatar + thiệp PNG; tạo thêm Tenant B khác
+1. Admin mở chi tiết đăng ký > Xóa hẳn -> kiểm tra DB/Storage/audit
+2. Tenant A thử gọi API đọc/sửa ID sự kiện của Tenant B",P1,"Xóa mất đăng ký + file ảnh/thiệp, giữ tối thiểu bằng chứng đồng ý, ghi audit registration.delete; mọi truy cập chéo tenant đều trả 404/không lộ tồn tại","§12.4, §12.6, §21",,
+,CK-Hệthống-TC7.1,"Dashboard, Excel, nhúng form, phân quyền",Quét sạch từ cấm & không lộ secret,"1. Rà soát các trang người mua (Admin/Landing/Thiệp/Lễ tân/LCD) và API responses",P1,"Không có ""zalo"", ""mini app"", ""zns"", ""oa id""; không trả plaintext API key/SMTP password, signingSecret webhook, hay lcdToken hash ra UI/API","§12.2, §15, §18.2",,
+8,CK-IAM-TC8.1,"Tài khoản, Mời 48h & Rate Limit v3 (Gói 3)",Không có tự đăng ký tài khoản Phase 1,"1. Truy cập /signup, /api/auth/signup, /api/auth/register và kiểm tra màn /login",P1,"Không tồn tại route hay API tự đăng ký tài khoản người mua (trả 404); màn /login chỉ có Đăng nhập + Quên mật khẩu","§17.11, §18.4 (Gói 7)",,
+,CK-IAM-TC8.2,"Tài khoản, Mời 48h & Rate Limit v3 (Gói 3)",Tạo user bằng lời mời 48h & trạng thái FAILED,"PRE: Admin tạo user mới (hoặc gửi lại lời mời)
+1. Khi thiếu SERVICE_ROLE_KEY hoặc ESP lỗi
+2. Khi đủ cấu hình: mở link đặt mật khẩu mới (thử mật khẩu yếu -> mật khẩu mạnh -> link hết hạn/dùng lại)",P1,"Lỗi gửi -> đặt inviteState=FAILED và báo sent=false (tuyệt đối không báo thành công giả); link mời sống 48h; gửi lại vô hiệu hóa link cũ; mật khẩu yếu bị chặn (WEAK_PASSWORD); kích hoạt xong mới đăng nhập được","§11.1, API #16 (Gói 3)",,
+,CK-IAM-TC8.3,"Tài khoản, Mời 48h & Rate Limit v3 (Gói 3)",Khóa tạm 5 lần sai + Mở khóa + Giới hạn 20 lần/giờ/IP,"PRE: tài khoản active
+1. Đăng nhập sai mật khẩu 5 lần liên tiếp -> Admin bấm Mở khóa
+2. Dùng cùng 1 IP đăng nhập sai 20 lần trong 1 giờ -> thử lần thứ 21 với cả tài khoản đúng",P1,"Sai 5 lần khóa 15 phút, Admin mở khóa xong đăng nhập lại được; vượt 20 lần đăng nhập sai/1h/IP bị chặn 429 RATE_LIMITED trong 1 giờ; mọi lượt thành công/thất bại ghi đầy đủ vào login_history","§11.2, §12.3 (Gói 3)",,
+,CK-IAM-TC8.4,"Tài khoản, Mời 48h & Rate Limit v3 (Gói 3)","Quên mật khẩu, Đổi mật khẩu & Quản lý phiên","1. Gọi /api/auth/forgot-password với email tồn tại và email không tồn tại (và > 5 lần/giờ/email hoặc > 20/giờ/IP)
+2. Đặt lại mật khẩu bằng link 1 lần (1 giờ)
+3. Vào Tài khoản cá nhân: đổi mật khẩu, xem và thu hồi phiên thiết bị khác",P1,"Quên mật khẩu luôn trả thông báo chung (200) không lộ email; link dùng 1 lần/1h xong thu hồi mọi session cũ; vượt ngưỡng trả 429; đổi mật khẩu giữ phiên hiện tại và thu hồi phiên khác; không xem/xóa được phiên user khác","§11.2, API #35/#36 (Gói 3)",,
+9,CK-Super-TC9.1,"Super Admin 10 nhóm & SaaS (Gói 1 + Gói 2)",Cô lập 2 chiều /super và /admin,"1. User tenant gọi GET /super và GET /api/super/tenants
+2. SUPER_ADMIN gọi /admin hoặc /api/admin/events",P1,"User thường vào /super nhận 404, gọi /api/super/* nhận 403; SUPER_ADMIN gọi /api/admin/* nhận 403 SUPER_ADMIN_TENANT_FORBIDDEN và vào /admin bị điều hướng về /super","§10.6, §11 (Gói 2)",,
+,CK-Super-TC9.2,"Super Admin 10 nhóm & SaaS (Gói 1 + Gói 2)",Tổng quan 6 số & Quản lý Tenant (API #21/#22/#40),"1. Mở /super xem 6 số lớn + cảnh báo
+2. Tạo Tenant mới kèm Admin đầu tiên (thiếu contactPhone/contactEmail, trùng slug, trùng email, hợp lệ)
+3. Đổi gói trong 4 giá trị cố định; Tạm khóa (SUSPENDED) có/không lý do",P1,"6 số khớp DB thực tế; tạo thiếu SĐT/Email báo 422, trùng slug 409 TENANT_SLUG_TAKEN, trùng email 409 ADMIN_EMAIL_TAKEN; chỉ đổi trong INTERNAL/STANDARD/PREMIUM/CUSTOM + planLimits (không có tạo gói mới); SUSPENDED bắt buộc lý do, thu hồi session tenant ngay (403 TENANT_SUSPENDED) và trang công khai hiện ""Tạm dừng"" trung tính","§10.8, §17.8, §17.9, §17.11 (Gói 2)",,
+,CK-Super-TC9.3,"Super Admin 10 nhóm & SaaS (Gói 1 + Gói 2)",Vận hành 10 nhóm (#33/#34/#41–#46) & Break-glass,"1. Kiểm tra API #34 (chặn khóa Super Admin cuối 422 LAST_SUPER_ADMIN), #33 (System Email + Security Policy), #44 (Feature Flags), #41 (Thông báo banner tenant), #42 (Support tickets), #43 (Login history & cảnh báo IP lạ/5 fails), #46 (Yêu cầu xuất/xóa Luật 91/2025)
+2. Mở phiên Break-glass (#45) với lý do -> kiểm tra audit & mở trùng phiên",P1,"Đủ cả 10 nhóm §10.8; khóa Super Admin cuối trả 422; mở Break-glass tối đa 30 phút (không cho mở 2 phiên trùng -> 409 BREAK_GLASS_ALREADY_OPEN), tự ghi nhận cờ break_glass=true vào audit_logs và xếp hàng/gửi email báo Admin tenant; menu Super Admin đúng 5 mục chính + Ctrl+K tối đa 8 kết quả","§10.8, API #33/#34/#40–#46 (Gói 2)",,
+,CK-Super-TC9.4,"Super Admin 10 nhóm & SaaS (Gói 1 + Gói 2)",Quản lý sự kiện mọi Tenant Nhóm 10 (API #47),"1. Xem danh sách mọi sự kiện (20/trang), xem chi tiết kèm PII + Lịch sử can thiệp Super Admin
+2. Sửa sự kiện đang OPEN (chỉ áp dụng đăng ký mới)
+3. Đóng/Hủy (bắt buộc lý do) -> Thử xóa mềm khi đang OPEN -> Đóng xong rồi xóa mềm (gõ đúng tên + lý do) -> Khôi phục trong 30 ngày -> Thử nút Xóa cứng thủ công sau 30 ngày",P1,"Sửa không ảnh hưởng vé đã phát; hủy chuyển vé/đăng ký sang CANCELLED; xóa mềm sự kiện OPEN bị chặn 422 EVENT_MUST_CLOSE_FIRST; xóa mềm thành công -> ẩn khỏi Tenant/Public và khôi phục lại được trong 30 ngày; Xóa cứng là thao tác thủ công có xác nhận 2 bước + audit event.hard_delete; KHÔNG có job cron nào tự xóa sau 30 ngày","§10.8 nhóm 10, §21, API #47 (Gói 2)",,
+,CK-SaaS-TC9.5,"Super Admin 10 nhóm & SaaS (Gói 1 + Gói 2)",Link đường dẫn vs Subdomain & Tên miền riêng (§17.4–§17.7),"1. Khi SAAS_ROOT_DOMAIN là *.vercel.app (hoặc wildcardSubdomainConfigured=false): kiểm tra link Admin copy, QR, /t/[ticketCode], snippet nhúng và gọi vào <slug>.<root>
+2. Khi cấu hình root domain sở hữu + bật wildcardSubdomainConfigured=true (API #33)
+3. Thêm Tên miền riêng (/domains): xem hướng dẫn 2 dòng CNAME/TXT bằng câu thường (cấu hình thực cần VERCEL_API_TOKEN + domain thật)",P1,"Khi chưa có domain sở hữu/wildcard: mọi nơi sinh link đường dẫn <APP_BASE_URL>/e/<slug>, truy cập subdomain không khả thi trả 301 redirect về link đường dẫn; khi bật wildcard trên domain sở hữu thì subdomain kích hoạt ngay cho cả sự kiện cũ không cần tạo lại; tab Tên miền riêng hiển thị tối giản, luôn giữ link dự phòng khi DNS chưa xong","§17.4–§17.7, §18.6–§18.7 (Gói 1)",,
+10,CK-Load-TC10.1,Kiểm tra tải & Hiệu năng (Staging như Production),300 đăng ký đồng thời / 1 phút,"PRE: Staging nối Supabase Production/Staging Singapore (lưu ý tắt/allowlist IP thử để không chạm limit 5 lượt/10p/IP)
+1. Bắn 300 lượt đăng ký đồng thời trong 1 phút vào 1 sự kiện có capacity=250",P1,"Lỗi kỹ thuật (5xx) < 1%, p95 <= 3 giây, DB ghi đúng <= 250 đăng ký (50 lượt bị chặn 409 EVENT_FULL), không trùng SĐT, hàng đợi email/thiệp xả hết <= 15 phút","§15, §17.9",,
+,CK-Load-TC10.2,Kiểm tra tải & Hiệu năng (Staging như Production),200 lượt quét check-in / phút x 15 phút,"PRE: sự kiện có 3.500 vé hợp lệ ở trạng thái REGISTERED
+1. Gửi liên tục 200 lượt quét/phút trong 15 phút (tổng 3.000 lượt khác nhau)",P1,"5xx = 0%, p95 phản hồi <= 2 giây, LCD cập nhật <= 2 giây, đúng 3.000 vé chuyển CHECKED_IN (checkedInPartySize = 1 + plannedGuestCount), không vé nào check-in 2 lần, Dashboard khớp 100% DB",§15,,

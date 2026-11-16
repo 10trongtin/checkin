@@ -754,6 +754,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       }
 
       setShowInlineErrors(false);
+      setDryRunResult(null);
       triggerStepToast("Xong bước 1 — đã có tên, ngày giờ, địa điểm.");
       if (returnToReview) {
         setReturnToReview(false);
@@ -790,6 +791,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       if (!res.ok) throw new Error(data.error?.message || "Chưa lưu được cấu hình đăng ký");
 
       await hydrateEvent(eventId);
+      setDryRunResult(null);
       triggerStepToast("Xong bước 2 — đã cập nhật trường và khách mời");
       if (returnToReview) {
         setReturnToReview(false);
@@ -871,6 +873,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       }
 
       await hydrateEvent(eventId);
+      setDryRunResult(null);
       triggerStepToast("Xong bước 3 — đã lưu mẫu thiệp và lịch nhắc");
       if (returnToReview) {
         setReturnToReview(false);
@@ -911,6 +914,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       if (!res.ok) throw new Error(data.error?.message || "Chưa lưu được cấu hình màn hình chào");
 
       await hydrateEvent(eventId);
+      setDryRunResult(null);
       triggerStepToast("Xong bước 4 — sẵn sàng kiểm tra lại tất cả");
       setReturnToReview(false);
       setStep(5);
