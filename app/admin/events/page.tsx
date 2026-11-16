@@ -305,12 +305,12 @@ export default function AdminEventsPage() {
                       <span>⏰ {formattedDate}</span>
                       <span className="break-words">📍 {ev.location}</span>
                       <a
-                        href={ev.effectiveUrls?.usesSubdomain ? ev.effectiveUrls.landingUrl : `/e/${ev.slug}`}
+                        href={ev.effectiveUrls?.landingUrl || `/e/${ev.slug}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="font-mono text-[11px] text-blue-700 hover:underline truncate max-w-full sm:max-w-xs"
                       >
-                        {ev.effectiveUrls?.usesSubdomain ? ev.effectiveUrls.landingUrl : `/e/${ev.slug}`}
+                        {ev.effectiveUrls?.landingUrl || `/e/${ev.slug}`}
                       </a>
                     </div>
                   </div>

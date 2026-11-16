@@ -1017,9 +1017,27 @@ export function SuperConsole() {
           {/* Group 1: SaaS */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
             <h2 className="text-base font-bold text-slate-900">1. Cấu hình SaaS &amp; Subdomain</h2>
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
-              <strong>SAAS_ROOT_DOMAIN (biến môi trường):</strong>{" "}
-              <code>{sysSettings.saas.rootDomain || "(Chưa đặt)"}</code> — Chỉ đọc tại giao diện; muốn đổi domain gốc cần cập nhật env deploy và redeploy lại.
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
+              <div>
+                <strong>SAAS_ROOT_DOMAIN (biến môi trường):</strong>{" "}
+                <code>{sysSettings.saas.rootDomain || "(Chưa đặt)"}</code> — Chỉ đọc tại giao diện; muốn đổi domain gốc cần cập nhật env deploy và redeploy lại.
+              </div>
+              <div>
+                <strong>Trạng thái link subdomain (§17.4 / §17.6):</strong>{" "}
+                {sysSettings.saas.subdomainActive ? (
+                  <span className="font-bold text-emerald-700">
+                    Đang bật (`https://&lt;slug&gt;.{sysSettings.saas.rootDomain}`)
+                  </span>
+                ) : (
+                  <span className="font-bold text-amber-800">
+                    Đang tắt — mọi nơi dùng link đường dẫn{" "}
+                    <code>{sysSettings.saas.appBaseUrl}/e/[eventSlug]</code>
+                    {!sysSettings.saas.rootDomainOwned
+                      ? " (domain gốc chưa phải domain thuộc sở hữu)"
+                      : " (chưa bật Wildcard DNS & SSL)"}
+                  </span>
+                )}
+              </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
               <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
