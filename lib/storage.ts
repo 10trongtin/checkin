@@ -207,6 +207,14 @@ export async function uploadAvatarImage(
       // Private bucket "avatars" is served via our proxy route or short-lived signed URL for LCD
       return `/api/public/uploads/avatar?path=${encodeURIComponent(data.path)}`;
     }
+    console.error(
+      "[storage] uploadAvatarImage: Supabase Storage upload failed, falling back to data URL:",
+      error?.message || "Missing uploaded path"
+    );
+  } else {
+    console.warn(
+      "[storage] uploadAvatarImage: Supabase Storage client unavailable (check SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY), falling back to data URL"
+    );
   }
 
   // Fallback for local development/testing without live storage connectivity

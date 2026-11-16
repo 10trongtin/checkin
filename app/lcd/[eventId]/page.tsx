@@ -30,13 +30,41 @@ interface LcdWelcomeItem {
 }
 
 /**
- * Ensures avatar is loaded exclusively via the app's avatar proxy endpoint,
- * never exposing direct storage URLs.
+ * Validates that an image URL uses an allowed proxy endpoint or HTTPS Storage URL.
+ * Legacy fallback records using inline data:image/... continue returning null so LCD
+ * displays clean initials rather than bloated base64 payloads (see DECISIONS-LOG.md §14).
  */
-function resolveProxyAvatarUrl(rawUrl?: string | null): string | null {
+function resolveSafeImageUrl(rawUrl?: string | null): string | null {
   if (!rawUrl) return null;
   const trimmed = rawUrl.trim();
-  if (trimmed.startsWith("/api/public/uploads/avatar") || trimmed.startsWith("/api/uploads/avatar")) {
+  if (
+    trimmed.startsWith("/api/public/uploads/avatar") ||
+    trimmed.startsWith("/api/uploads/avatar") ||
+    trimmed.startsWith("https://")
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+/**
+ * Resolves avatar image for LCD welcome display:
+ * prioritizes short-lived Supabase Storage signed URL (`avatarSignedUrl`),
+ * then valid app Storage proxy URL (`avatarUrl`).
+ */
+function resolveLcdAvatarUrl(
+  item?: Pick<LcdWelcomeItem, "avatarUrl" | "avatarSignedUrl"> | null
+): string | null {
+  if (!item) return null;
+  const signed = resolveSafeImageUrl(item.avatarSignedUrl);
+  if (signed) return signed;
+  return resolveSafeImageUrl(item.avatarUrl);
+}
+
+function resolveSafeCoverUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if ((trimmed.startsWith("/") && !trimmed.startsWith("//")) || trimmed.startsWith("https://")) {
     return trimmed;
   }
   return null;
@@ -85,6 +113,7 @@ export default function LcdDisplayPage() {
   const seenWelcomeKeysRef = useRef<Set<string>>(new Set());
   const preloadedAvatarsRef = useRef<Map<string, Promise<void>>>(new Map());
   const [avatarFailedId, setAvatarFailedId] = useState<string>("");
+  const [failedCoverUrl, setFailedCoverUrl] = useState<string>("");
 
   // Live clock for idle screen
   useEffect(() => {
@@ -95,10 +124,14 @@ export default function LcdDisplayPage() {
     return () => clearInterval(timer);
   }, []);
 
-  // Preload high-res proxy avatar immediately upon broadcast so photo & text appear simultaneously
-  const preloadAvatar = useCallback((rawUrl?: string | null): Promise<void> => {
-    const url = resolveProxyAvatarUrl(rawUrl);
-    if (!url || typeof window === "undefined") return Promise.resolve();
+  // Preload high-res Storage avatar immediately upon broadcast so photo & text appear simultaneously
+  const preloadAvatar = useCallback(
+    (itemOrUrl?: Pick<LcdWelcomeItem, "avatarUrl" | "avatarSignedUrl"> | string | null): Promise<void> => {
+      const url =
+        typeof itemOrUrl === "string"
+          ? resolveSafeImageUrl(itemOrUrl)
+          : resolveLcdAvatarUrl(itemOrUrl);
+      if (!url || typeof window === "undefined") return Promise.resolve();
 
     const existing = preloadedAvatarsRef.current.get(url);
     if (existing) return existing;
@@ -138,8 +171,8 @@ export default function LcdDisplayPage() {
       if (seenWelcomeKeysRef.current.has(key)) return;
       seenWelcomeKeysRef.current.add(key);
 
-      // Start preloading proxy avatar immediately upon receiving check-in event
-      void preloadAvatar(item.avatarUrl);
+      // Start preloading avatar immediately upon receiving check-in event
+      void preloadAvatar(item);
 
       setWelcomeQueue((prev) => {
         const next = [...prev, item];
@@ -186,7 +219,7 @@ export default function LcdDisplayPage() {
 
         if (Array.isArray(data.recentCheckins)) {
           for (const rc of data.recentCheckins) {
-            if (rc?.avatarUrl) void preloadAvatar(rc.avatarUrl);
+            if (rc) void preloadAvatar(rc);
           }
         }
 
@@ -284,7 +317,7 @@ export default function LcdDisplayPage() {
 
     if (!currentWelcome && welcomeQueue.length > 0) {
       const next = welcomeQueue[0];
-      void preloadAvatar(next.avatarUrl).then(() => {
+      void preloadAvatar(next).then(() => {
         if (cancelled) return;
         welcomeShownAtRef.current = Date.now();
         setAvatarFailedId("");
@@ -386,9 +419,11 @@ export default function LcdDisplayPage() {
     );
   }
 
-  const proxyAvatarSrc = currentWelcome ? resolveProxyAvatarUrl(currentWelcome.avatarUrl) : null;
+  const lcdAvatarSrc = resolveLcdAvatarUrl(currentWelcome);
   const showRealAvatar =
-    Boolean(currentWelcome && proxyAvatarSrc) && avatarFailedId !== currentWelcome?.id;
+    Boolean(currentWelcome && lcdAvatarSrc) && avatarFailedId !== currentWelcome?.id;
+  const coverImageSrc = resolveSafeCoverUrl(eventInfo?.coverImageUrl);
+  const showCoverImage = Boolean(coverImageSrc) && failedCoverUrl !== coverImageSrc;
 
   return (
     <div
@@ -522,10 +557,10 @@ export default function LcdDisplayPage() {
                   alignItems: "center",
                 }}
               >
-                {showRealAvatar && proxyAvatarSrc ? (
+                {showRealAvatar && lcdAvatarSrc ? (
                   <img
                     key={currentWelcome.id}
-                    src={proxyAvatarSrc}
+                    src={lcdAvatarSrc}
                     alt={currentWelcome.fullName}
                     decoding="sync"
                     fetchPriority="high"
@@ -709,6 +744,36 @@ export default function LcdDisplayPage() {
             >
               {clockText}
             </div>
+
+            {showCoverImage && coverImageSrc ? (
+              <div
+                style={{
+                  marginBottom: "2.4vh",
+                  maxWidth: "min(68vw, 560px)",
+                  maxHeight: "30vh",
+                  borderRadius: "20px",
+                  overflow: "hidden",
+                  border: "2px solid rgba(0, 210, 211, 0.38)",
+                  boxShadow: "0 20px 56px rgba(0, 0, 0, 0.6)",
+                  backgroundColor: "#0A2969",
+                }}
+              >
+                <img
+                  key={coverImageSrc}
+                  data-testid="lcd-cover-image"
+                  src={coverImageSrc}
+                  alt={eventInfo?.name || "Ảnh bìa sự kiện"}
+                  onError={() => setFailedCoverUrl(coverImageSrc)}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    maxHeight: "30vh",
+                    objectFit: "cover",
+                    display: "block",
+                  }}
+                />
+              </div>
+            ) : null}
 
             <h1
               style={{

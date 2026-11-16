@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { eq, and, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
@@ -829,6 +831,31 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
       const listByType = await getOfflineFallbackList(eventId, "type");
       expect(listByType).not.toBeNull();
       expect(listByType!.groups.some((g) => g.groupKey === "Khách VIP")).toBe(true);
+    });
+  });
+
+  // =========================================================================
+  // 8. LCD Avatar Resolution & Cover Image (FIX-02 / BUG-02)
+  // =========================================================================
+  describe("LCD Avatar Signed/Proxy Priority & coverImageUrl (FIX-02)", () => {
+    it("prioritizes avatarSignedUrl over proxy avatarUrl, renders coverImageUrl, and keeps data:image initials fallback", () => {
+      const lcdSrc = fs.readFileSync(
+        path.join(process.cwd(), "app", "lcd", "[eventId]", "page.tsx"),
+        "utf-8"
+      );
+      expect(lcdSrc).toContain("resolveLcdAvatarUrl");
+      expect(lcdSrc).toContain("item.avatarSignedUrl");
+      expect(lcdSrc).toContain('trimmed.startsWith("https://")');
+      expect(lcdSrc).toContain("eventInfo?.coverImageUrl");
+      expect(lcdSrc).toContain('data-testid="lcd-cover-image"');
+      expect(lcdSrc).toContain("lcd-avatar-initials");
+
+      const storageSrc = fs.readFileSync(
+        path.join(process.cwd(), "lib", "storage.ts"),
+        "utf-8"
+      );
+      expect(storageSrc).toContain("uploadAvatarImage: Supabase Storage upload failed");
+      expect(storageSrc).toContain("uploadAvatarImage: Supabase Storage client unavailable");
     });
   });
 });

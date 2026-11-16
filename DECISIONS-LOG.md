@@ -238,3 +238,11 @@ Mọi điểm dùng giá trị mặc định khoá cứng ở mục **F.3 / §16
 | Thứ tự số migration trong `supabase/migrations/` | Migration `0007_drop_actual_guest_count.sql` đã commit trước đó nên không sửa lại; các migration bổ sung tiếp theo đánh số tuần tự `0008` trở đi (`0008_platform_settings.sql`) | AGENTS.md, Gói 1 |
 | Điều kiện sinh link subdomain `<slug>.<root>` | Chỉ sinh subdomain khi **đồng thời** `SAAS_ENABLED=true`, `SAAS_ROOT_DOMAIN` là domain thuộc sở hữu (`isOwnedRootDomain` từ chối các domain PaaS như `*.vercel.app`, `*.netlify.app`, v.v.) **và** `wildcardSubdomainConfigured = true` trong cấu hình hệ thống (`API #33` `GET/PATCH /api/super/settings` / bảng `platform_settings`). Ngược lại mọi nơi sinh link (Admin, Email, QR, `/t/[ticketCode]`, snippet §26) dùng link đường dẫn `<APP_BASE_URL>/e/[eventSlug]` | §17.4, §17.6, API #33 |
 | Chuyển hướng `301` khi subdomain không khả thi | Khi request tới `<eventSlug>.<SAAS_ROOT_DOMAIN>` nhưng subdomain không khả thi: nếu phân giải được sự kiện trong DB thì `middleware.ts` trả `301` về `<APP_BASE_URL>/e/[eventSlug]` (giữ đường dẫn `/t/...`, `/e/...`, `/embed` và query string); nếu không khớp sự kiện nào thì trả `404 DOMAIN_NOT_FOUND` | §17.6 |
+
+---
+
+## 14. Quyết định sửa lỗi sau Nghiệm thu Vòng 1 (FIX-01..FIX-05)
+
+| Mã lỗi | Quyết định kỹ thuật đã khoá | Căn cứ |
+|---|---|---|
+| FIX-02 (`BUG-02` / LCD Avatar & `coverImageUrl`) | `app/lcd/[eventId]/page.tsx` ưu tiên hiển thị `avatarSignedUrl` (`https://...`), sau đó URL proxy Storage (`/api/public/uploads/avatar`, `/api/uploads/avatar`); các bản ghi cũ lưu dạng `data:image/...` (tạo trước khi bucket Storage hoạt động) **tiếp tục fallback hiển thị chữ viết tắt (initials)** trên LCD và chỉ hiện lại ảnh thật khi khách tải lại ảnh qua Storage. `lib/storage.ts` (`uploadAvatarImage`) ghi `console.warn`/`console.error` rõ ràng mỗi khi thiếu cấu hình hoặc upload Storage thất bại trước khi rơi về fallback base64. Màn hình chờ LCD bổ sung render `eventInfo.coverImageUrl` khi có ảnh hợp lệ | §6.3, §10.2, `Lenh_Sua_bug_sau_nghiem_thu_vong1.md` |
