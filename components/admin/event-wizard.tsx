@@ -12,6 +12,7 @@ import {
   WizardFormConfig,
 } from "./wizard-step2-setup";
 import { WizardStep3Templates } from "./wizard-step3-templates";
+import { WizardExampleBar, FieldHelpButton } from "./wizard-example-bar";
 import {
   toVietnamDatetimeLocalInput,
   fromVietnamDatetimeLocalInput,
@@ -600,7 +601,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   // Inline Step 1 Validation (§18.15)
   const step1FieldErrors: Record<string, string> = {};
   if (!name.trim()) {
-    step1FieldErrors.name = "Vui lòng nhập tên sự kiện";
+    step1FieldErrors.name = "Chưa điền tên sự kiện — điền tên rồi bấm Tiếp tục.";
   }
   if (!startsAt) {
     step1FieldErrors.startsAt = "Vui lòng chọn thời gian bắt đầu";
@@ -608,7 +609,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   if (!endsAt) {
     step1FieldErrors.endsAt = "Vui lòng chọn thời gian kết thúc";
   } else if (startsAt && new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
-    step1FieldErrors.endsAt = "Ngày kết thúc phải sau ngày bắt đầu";
+    step1FieldErrors.endsAt = "Ngày kết thúc phải sau ngày bắt đầu.";
   }
   if (!location.trim()) {
     step1FieldErrors.location = "Vui lòng nhập địa điểm tổ chức";
@@ -748,7 +749,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       }
 
       setShowInlineErrors(false);
-      triggerStepToast("Xong bước 1 — đã lưu thông tin sự kiện");
+      triggerStepToast("Xong bước 1 — đã có tên, ngày giờ, địa điểm.");
       if (returnToReview) {
         setReturnToReview(false);
         setStep(5);
@@ -1183,11 +1184,30 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           onSubmit={handleSaveStep1}
           className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6"
         >
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Thông tin sự kiện & loại hình</h2>
-            <p className="text-xs text-slate-600 mt-1">
-              Điền tên, ngày giờ, địa điểm — sale sẽ thấy đúng những thông tin này trên trang đăng ký.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Thông tin sự kiện & loại hình</h2>
+              <p className="text-xs text-slate-600 mt-1">
+                Điền tên, ngày giờ, địa điểm của sự kiện. Sale sẽ thấy đúng những thông tin này trên trang đăng ký.
+              </p>
+            </div>
+            <WizardExampleBar
+              hasExistingData={Boolean(
+                name.trim() ||
+                  startsAt ||
+                  endsAt ||
+                  (location.trim() && location.trim() !== "Trung tâm Hội nghị Picity") ||
+                  capacity !== ""
+              )}
+              onApplyExample={() => {
+                setName("Lễ mở bán Picity Sky Park");
+                setStartsAt("2026-12-20T08:00");
+                setEndsAt("2026-12-20T11:00");
+                setLocation("Sales Gallery Picity Sky Park");
+                setShowInlineErrors(false);
+              }}
+              disabled={loading}
+            />
           </div>
 
           {/* 3 Preset Cards */}
@@ -1341,10 +1361,11 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Sức chứa tối đa (tuỳ chọn)
+                <FieldHelpButton text="Tổng số người tối đa được đăng ký (tính cả người đi cùng nếu bạn bật ở bước 2). Để trống nếu không giới hạn." />
               </label>
               <input
                 type="number"
-                placeholder="Để trống nếu không giới hạn"
+                placeholder="VD: 300. Để trống nếu không giới hạn."
                 value={capacity}
                 onChange={(e) => setCapacity(e.target.value ? Number(e.target.value) : "")}
                 className={`w-full px-3.5 py-2.5 text-xs rounded-xl border focus:outline-hidden focus:ring-2 focus:ring-blue-800 ${
@@ -1354,7 +1375,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                 }`}
               />
               <p className="text-[11px] text-slate-500 mt-1">
-                Để trống nếu không giới hạn; VD: 300 người.
+                VD: 300. Để trống nếu không giới hạn.
               </p>
               {step1FieldErrors.capacity && (
                 <p className="text-[11px] font-medium text-rose-600 mt-1">
@@ -1739,6 +1760,9 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                 Còn thiếu: {step1Blocker}
               </div>
             )}
+            <p className="text-[11px] text-slate-500 text-right">
+              Tiếp theo: chọn những thông tin sale phải điền.
+            </p>
             <div className="flex justify-end">
               <button
                 type="submit"
@@ -1846,18 +1870,36 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
             : null;
         return (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">
-                Màn hình chào, Lễ tân & dự phòng ngày sự kiện
-              </h2>
-              <p className="text-xs text-slate-600 mt-1">
-                Thiết lập màn hình chào, lễ tân trực và danh sách dự phòng — sẵn sàng đón khách ngay tại quầy.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Màn hình chào, Lễ tân & dự phòng ngày sự kiện
+                </h2>
+                <p className="text-xs text-slate-600 mt-1">
+                  Chọn ảnh chào và những gì lễ tân thấy khi quét. Chưa chắc thì cứ để mặc định — vẫn chạy tốt.
+                </p>
+              </div>
+              <WizardExampleBar
+                hasExistingData={
+                  welcomeDuration !== 10 ||
+                  (standbyMessage.trim() !== "" &&
+                    standbyMessage.trim() !== "Chào mừng Quý khách đến với sự kiện")
+                }
+                onApplyExample={() => {
+                  setWelcomeDuration(10);
+                  setStandbyMessage("Chào mừng Quý khách đến với sự kiện");
+                  if (assignedReceptionistsCount === 0) {
+                    setConfirmAssignReceptionistLater(true);
+                  }
+                }}
+                disabled={loading}
+              />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Thời lượng hiện lời chào trên màn hình lớn (5–30 giây)
+                <FieldHelpButton text="Màn hình lớn tại sảnh sẽ hiển thị tên khách vừa check-in trong từng này giây rồi tự quay về màn chờ." />
               </label>
               <div className="flex items-center space-x-3">
                 <input
@@ -1959,6 +2001,9 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                   {step4Blocker}
                 </div>
               )}
+              <p className="text-[11px] text-slate-500 text-right">
+                Tiếp theo: kiểm tra lại tất cả rồi mở đăng ký.
+              </p>
               <div className="flex items-center justify-between">
                 <button
                   type="button"
@@ -2199,7 +2244,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
             <div>
               <h2 className="text-lg font-bold text-slate-900">Kiểm tra lại tất cả & Mở đăng ký</h2>
               <p className="text-xs text-slate-600 mt-1">
-                Kiểm tra lại toàn bộ thông tin đã cài và chạy thử 1 lượt trước khi mở đăng ký cho khách.
+                Xem lại tất cả 1 lượt rồi bấm Mở đăng ký. Sai chỗ nào bấm Sửa ngay tại đó.
               </p>
             </div>
 
@@ -2467,7 +2512,9 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                   <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center mx-auto text-lg">
                     ✓
                   </div>
-                  <h3 className="text-lg font-bold text-emerald-950">Sự kiện đã mở đăng ký</h3>
+                  <h3 className="text-lg font-bold text-emerald-950">
+                    Sự kiện đã mở đăng ký — gửi link này cho sale nhé.
+                  </h3>
 
                   {publicUrl && (
                     <div className="max-w-lg mx-auto bg-white p-3 rounded-xl border border-emerald-200 flex items-center justify-between gap-2">
@@ -2482,7 +2529,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                         className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white shrink-0 cursor-pointer"
                         style={{ backgroundColor: "#0A2969" }}
                       >
-                        {copiedPublicUrl ? "✓ Đã sao chép link" : "Sao chép link"}
+                        {copiedPublicUrl ? "✓ Đã sao chép link đăng ký." : "Sao chép link"}
                       </button>
                     </div>
                   )}

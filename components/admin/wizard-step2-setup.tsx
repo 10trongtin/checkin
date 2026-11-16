@@ -5,6 +5,7 @@ import {
   fromVietnamDatetimeLocalInput,
   formatVietnamCompactDateTime,
 } from "@/lib/format/datetime";
+import { WizardExampleBar, FieldHelpButton } from "./wizard-example-bar";
 
 export interface WizardAgency {
   id: string;
@@ -446,24 +447,51 @@ export function WizardStep2Setup({
   );
   const step2Blocker =
     activeAgenciesCount === 0
-      ? "Còn thiếu: ít nhất 1 Sàn đang hoạt động"
+      ? "Chưa chọn Sàn nào — chọn ít nhất 1 Sàn đang hoạt động."
       : slotsEnabled && activeSlotsCount === 0
-      ? "Còn thiếu: ít nhất 1 khung giờ đang bật vì sự kiện đang chia khung giờ"
+      ? "Chưa chọn khung giờ — chọn ít nhất 1 khung giờ, hoặc tắt chia khung giờ."
       : registrationMode === "INVITE_ONLY" && inviteCount === 0 && !confirmImportLater
       ? "Còn thiếu: tải danh sách mời hoặc tick xác nhận sẽ nhập sau"
       : emptySelectField
       ? `Còn thiếu: lựa chọn cho trường '${emptySelectField.label}'`
       : null;
 
+  const hasStep2Data = Boolean(
+    formConfig.requireSaleCode ||
+      (formConfig.customFields || []).length > 0 ||
+      slotsEnabled ||
+      companionsEnabled
+  );
+
+  function applyStep2Example() {
+    setRegistrationMode("OPEN");
+    setSlotsEnabled(false);
+    setCompanionsEnabled(false);
+    setFormConfig({
+      ...formConfig,
+      requireAgency: false,
+      requireSaleCode: false,
+      customFields: [],
+    });
+    setSectionNotice("Đã điền ví dụ sẵn: chỉ bắt buộc Họ tên và Số điện thoại.");
+  }
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
-      <div>
-        <h2 className="text-lg font-bold text-slate-900">
-          Trường đăng ký, Sàn & Khách mời
-        </h2>
-        <p className="text-xs text-slate-600 mt-1">
-          Chọn những thông tin sale phải điền — càng ít trường, sale đăng ký càng nhanh.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">
+            Trường đăng ký, Sàn & Khách mời
+          </h2>
+          <p className="text-xs text-slate-600 mt-1">
+            Chọn những thông tin sale phải điền. Càng ít trường, sale đăng ký càng nhanh. Chỉ nên bắt buộc: Họ tên, Số điện thoại.
+          </p>
+        </div>
+        <WizardExampleBar
+          hasExistingData={hasStep2Data}
+          onApplyExample={applyStep2Example}
+          disabled={loading}
+        />
       </div>
 
       {sectionError && (
@@ -908,14 +936,22 @@ export function WizardStep2Setup({
             />
             <span>Bắt buộc chọn Sàn</span>
           </label>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={Boolean(formConfig.requireSaleCode)}
-              onChange={(e) => setFormConfig({ ...formConfig, requireSaleCode: e.target.checked })}
-            />
-            <span>Yêu cầu Mã nhân viên Sale</span>
-          </label>
+          <div className="space-y-1">
+            <div className="flex items-center">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(formConfig.requireSaleCode)}
+                  onChange={(e) => setFormConfig({ ...formConfig, requireSaleCode: e.target.checked })}
+                />
+                <span>Yêu cầu Mã nhân viên Sale</span>
+              </label>
+              <FieldHelpButton text="Bật nếu bạn muốn thống kê khách đăng ký theo từng nhân viên kinh doanh." />
+            </div>
+            <p className="text-[11px] text-slate-500 pl-6">
+              Sale nhập mã này khi đăng ký — dùng để biết khách của sale nào.
+            </p>
+          </div>
         </div>
 
         {(formConfig.customFields || []).length > 0 && (
@@ -1082,6 +1118,9 @@ export function WizardStep2Setup({
             {step2Blocker}
           </div>
         )}
+        <p className="text-[11px] text-slate-500 text-right">
+          Tiếp theo: chọn mẫu thiệp sale sẽ nhận.
+        </p>
         <div className="flex justify-between">
           <button
             type="button"

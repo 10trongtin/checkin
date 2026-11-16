@@ -8,6 +8,7 @@ import {
   normalizeCustomInvitationLayout,
 } from "@/lib/templates";
 import { CustomInvitationEditor } from "./custom-invitation-editor";
+import { WizardExampleBar, FieldHelpButton } from "./wizard-example-bar";
 
 export interface WizardTemplateItem {
   id: string;
@@ -420,13 +421,46 @@ function doPost(e) {
       ? "Địa chỉ nhận dữ liệu cần bắt đầu bằng https://"
       : null;
 
+  const defaultFirstTemplate = templates[0];
+  const hasStep3Data = Boolean(
+    templateMode === "CUSTOM_IMAGE" ||
+      !reminder24h ||
+      !reminder3h ||
+      integrationEnabled ||
+      (defaultFirstTemplate &&
+        selectedTemplateId &&
+        selectedTemplateId !== defaultFirstTemplate.id)
+  );
+
+  function applyStep3Example() {
+    if (isTemplateLocked) return;
+    setTemplateMode("SYSTEM");
+    if (defaultFirstTemplate) {
+      setSelectedTemplateId(defaultFirstTemplate.id);
+      setSelectedTemplateKey(defaultFirstTemplate.key);
+    } else {
+      setSelectedTemplateId("");
+      setSelectedTemplateKey("navy-sang-trong");
+    }
+    setReminder24h(true);
+    setReminder3h(true);
+    setIntegrationEnabled(false);
+  }
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
-      <div>
-        <h2 className="text-lg font-bold text-slate-900">Thiệp mời, Email & Nhắc lịch</h2>
-        <p className="text-xs text-slate-600 mt-1">
-          Chọn mẫu thiệp, lịch nhắc và nơi nhận dữ liệu — khách nhận ngay thiệp đẹp sau khi đăng ký.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">Thiệp mời, Email & Nhắc lịch</h2>
+          <p className="text-xs text-slate-600 mt-1">
+            Chọn mẫu thiệp sale sẽ nhận. Bấm vào mẫu để xem trước thiệp thật với tên của bạn.
+          </p>
+        </div>
+        <WizardExampleBar
+          hasExistingData={hasStep3Data}
+          onApplyExample={applyStep3Example}
+          disabled={loading || isTemplateLocked}
+        />
       </div>
 
       {/* Template Lock Banner (§19.2) */}
@@ -472,6 +506,11 @@ function doPost(e) {
         <label className="block text-xs font-bold text-slate-700 mb-2">
           Chọn mẫu thiệp mời điện tử (#24)
         </label>
+        {templateMode === "SYSTEM" && !selectedTemplateId && !selectedTemplateKey && (
+          <div className="mb-3 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
+            Chưa chọn mẫu thiệp — bấm vào 1 mẫu để chọn.
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {(templates.length > 0
             ? templates
@@ -726,6 +765,9 @@ function doPost(e) {
             Còn thiếu: {destinationUrlError}
           </div>
         )}
+        <p className="text-[11px] text-slate-500 text-right">
+          Tiếp theo: chọn màn chào và lễ tân.
+        </p>
         <div className="flex justify-between">
           <button
             type="button"

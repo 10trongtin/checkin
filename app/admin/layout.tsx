@@ -62,12 +62,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         fontFamily: "'Be Vietnam Pro', system-ui, -apple-system, sans-serif",
       }}
     >
-      <AdminNav />
-
-      {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 min-w-0">
-        {children}
-      </main>
+      <AdminNav>{children}</AdminNav>
     </div>
   );
 }
