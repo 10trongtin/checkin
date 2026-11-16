@@ -283,6 +283,9 @@ describe("SaaS Tier 1 & Multi-Tenant Super Admin — Task T9 (§10.6, §11, §12
       body: {
         name: `Tenant Alpha ${suffix}`,
         plan: "PREMIUM",
+        contactName: "Contact Alpha",
+        contactPhone: "0901110001",
+        contactEmail: `contact-a-${suffix}@alpha-t9.vn`,
         adminName: "Admin Alpha",
         adminEmail: `admin-a-${suffix}@alpha-t9.vn`,
       },
@@ -300,6 +303,9 @@ describe("SaaS Tier 1 & Multi-Tenant Super Admin — Task T9 (§10.6, §11, §12
       body: {
         name: `Tenant Beta ${suffix}`,
         plan: "STANDARD",
+        contactName: "Contact Beta",
+        contactPhone: "0901110002",
+        contactEmail: `contact-b-${suffix}@beta-t9.vn`,
         adminName: "Admin Beta",
         adminEmail: `admin-b-${suffix}@beta-t9.vn`,
       },
@@ -310,6 +316,13 @@ describe("SaaS Tier 1 & Multi-Tenant Super Admin — Task T9 (§10.6, §11, §12
     tenantBId = dataB.tenant.id;
     adminBId = dataB.adminUser.id;
     createdTenantIds.push(tenantBId);
+
+    // First admins start inactive/PENDING until password setup (§17.8); activate for subsequent T9 tests
+    expect(dataA.adminUser.isActive).toBe(false);
+    await db
+      .update(schema.users)
+      .set({ isActive: true, inviteState: "ACCEPTED" })
+      .where(inArray(schema.users.id, [adminAId, adminBId]));
 
     // Tenant onboarding must NEVER write to event email_logs (§17.8)
     const logs = await db
@@ -692,7 +705,7 @@ describe("SaaS Tier 1 & Multi-Tenant Super Admin — Task T9 (§10.6, §11, §12
       makeReq(`http://admin.saas-test.picity.vn/api/super/tenants/${tenantAId}`, {
         method: "PATCH",
         headers: { "x-user-id": superAdminId },
-        body: { status: "SUSPENDED" },
+        body: { status: "SUSPENDED", suspendedReason: "Kiểm thử vòng đời tạm khoá §17.8" },
       }),
       { params: Promise.resolve({ id: tenantAId }) }
     );

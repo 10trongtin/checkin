@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { formatVietnamTimestamp } from "@/lib/format/datetime";
 
 interface TenantItem {
   id: string;
@@ -14,69 +16,34 @@ interface TenantItem {
     maxCustomDomainsPerEvent: number | null;
     maxUsers: number | null;
   };
+  contactName: string | null;
+  contactPhone: string | null;
+  contactEmail: string | null;
+  planExpiresAt: string | null;
+  expiryAlert: { level: string; daysRemaining: number | null };
+  allowCustomDomains: boolean;
+  createdByName: string | null;
+  createdAt: string;
   stats: {
     eventsTotal: number;
     openEvents: number;
     usersActive: number;
     usersTotal: number;
+    usersPendingInvite: number;
     registrationsTotal: number;
+    registrationsThisMonth: number;
+    customDomainsCount: number;
   };
-  createdAt: string;
 }
 
-interface TenantOverviewData {
-  tenant: TenantItem;
-  metrics: {
-    events: {
-      total: number;
-      open: number;
-      draft: number;
-      closed: number;
-      archived: number;
-    };
-    registrations: {
-      total: number;
-      registered: number;
-      checkedIn: number;
-      thisMonth: number;
-    };
-    users: {
-      total: number;
-      active: number;
-    };
-    domainsCount: number;
-  };
-  domains: Array<{
-    id: string;
-    hostname: string;
-    type: string;
-    status: string;
-  }>;
-}
-
-interface SystemEmailSettings {
-  providerType: "SMTP" | "RESEND" | "SENDGRID" | "SES" | "BREVO";
-  fromName: string;
-  fromEmail: string;
-  replyTo: string | null;
-  smtpHost: string | null;
-  smtpPort: number | null;
-  smtpUser: string | null;
-  hasSmtpPass: boolean;
-  hasApiKey: boolean;
-}
-
-interface AuditLogEntry {
-  id: string;
-  tenantId: string | null;
-  actorName: string | null;
-  actorEmail: string | null;
-  actorRole: string | null;
-  action: string;
-  entityType: string;
-  entityId: string | null;
-  detail: Record<string, any>;
-  createdAt: string;
+interface SummaryKPIs {
+  totalTenants: number;
+  activeTenants: number;
+  suspendedTenants: number;
+  newTenantsThisMonth: number;
+  expiringTenants: number;
+  pendingInviteUsersCount: number;
+  tempLockedUsersCount: number;
 }
 
 const PLAN_BADGES: Record<string, string> = {
@@ -87,142 +54,173 @@ const PLAN_BADGES: Record<string, string> = {
 };
 
 function formatLimit(value: number | null): string {
-  return value === null ? "Không giới hạn" : String(value);
+  return value === null ? "∞" : String(value);
 }
 
 export function SuperConsole() {
-  const [activeTab, setActiveTab] = useState<"tenants" | "email" | "audit">("tenants");
+  const [activeTab, setActiveTab] = useState<"tenants" | "settings" | "admins" | "audit">("tenants");
   const [tenants, setTenants] = useState<TenantItem[]>([]);
-  const [saasConfig, setSaasConfig] = useState<{
-    saasEnabled: boolean;
-    rootDomain: string | null;
-    adminHosts: string[];
-    allowNewTenantCustomDomains?: boolean;
-  } | null>(null);
-  const [savingDefaultCustomDomain, setSavingDefaultCustomDomain] = useState(false);
+  const [summary, setSummary] = useState<SummaryKPIs>({
+    totalTenants: 0,
+    activeTenants: 0,
+    suspendedTenants: 0,
+    newTenantsThisMonth: 0,
+    expiringTenants: 0,
+    pendingInviteUsersCount: 0,
+    tempLockedUsersCount: 0,
+  });
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; message: string } | null>(null);
 
   // Filters
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "SUSPENDED">("ALL");
+  const [planFilter, setPlanFilter] = useState<"ALL" | "INTERNAL" | "STANDARD" | "PREMIUM" | "CUSTOM">("ALL");
+  const [createdThisMonthOnly, setCreatedThisMonthOnly] = useState(false);
+  const [expiringSoonOnly, setExpiringSoonOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<"createdAt" | "monthlyRegistrations">("createdAt");
 
-  // Create Tenant Modal
+  // Alert Users Drilldown Modal (§10.6)
+  const [alertUsersModal, setAlertUsersModal] = useState<{
+    kind: "pending" | "locked";
+    users: any[];
+    loading: boolean;
+  } | null>(null);
+
+  // Create Tenant Modal (§17.11)
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newSlug, setNewSlug] = useState("");
   const [newPlan, setNewPlan] = useState<"INTERNAL" | "STANDARD" | "PREMIUM" | "CUSTOM">("STANDARD");
+  const [newContactName, setNewContactName] = useState("");
+  const [newContactPhone, setNewContactPhone] = useState("");
+  const [newContactEmail, setNewContactEmail] = useState("");
+  const [newAddress, setNewAddress] = useState("");
+  const [newNotes, setNewNotes] = useState("");
+  const [newPlanExpiresAt, setNewPlanExpiresAt] = useState("");
   const [newAdminName, setNewAdminName] = useState("");
   const [newAdminEmail, setNewAdminEmail] = useState("");
   const [newAllowCustomDomains, setNewAllowCustomDomains] = useState(true);
   const [newMaxCustomDomains, setNewMaxCustomDomains] = useState("");
   const [creating, setCreating] = useState(false);
 
+  // Suspend Reason Modal (§17.8)
+  const [suspendTarget, setSuspendTarget] = useState<TenantItem | null>(null);
+  const [suspendReason, setSuspendReason] = useState("");
+  const [suspending, setSuspending] = useState(false);
+
   // Plan Modal
-  const [planModalTenant, setPlanModalTenant] = useState<TenantItem | null>(null);
+  const [planTarget, setPlanTarget] = useState<TenantItem | null>(null);
   const [editPlan, setEditPlan] = useState<"INTERNAL" | "STANDARD" | "PREMIUM" | "CUSTOM">("STANDARD");
-  const [editMaxEvents, setEditMaxEvents] = useState("");
-  const [editMaxRegs, setEditMaxRegs] = useState("");
-  const [editMaxUsers, setEditMaxUsers] = useState("");
-  const [editMaxCustomDomains, setEditMaxCustomDomains] = useState("");
+  const [limitEvents, setLimitEvents] = useState("");
+  const [limitRegs, setLimitRegs] = useState("");
+  const [limitDomains, setLimitDomains] = useState("");
+  const [limitUsers, setLimitUsers] = useState("");
   const [savingPlan, setSavingPlan] = useState(false);
 
-  // Overview Drawer
-  const [overview, setOverview] = useState<TenantOverviewData | null>(null);
-  const [loadingOverview, setLoadingOverview] = useState(false);
-
-  // System Email
-  const [emailSettings, setEmailSettings] = useState<SystemEmailSettings | null>(null);
+  // System Settings 4 Groups (API #33)
+  const [sysSettings, setSysSettings] = useState<any>(null);
   const [smtpPassInput, setSmtpPassInput] = useState("");
   const [apiKeyInput, setApiKeyInput] = useState("");
-  const [savingEmail, setSavingEmail] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
 
-  // Global Audit Logs
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  // Super Admins (API #34)
+  const [superAdmins, setSuperAdmins] = useState<any[]>([]);
+  const [newSaName, setNewSaName] = useState("");
+  const [newSaEmail, setNewSaEmail] = useState("");
+  const [creatingSa, setCreatingSa] = useState(false);
+
+  // Audit Logs
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditTenantFilter, setAuditTenantFilter] = useState("");
   const [auditActionFilter, setAuditActionFilter] = useState("");
-  const [loadingAudit, setLoadingAudit] = useState(false);
+  const [auditFrom, setAuditFrom] = useState("");
+  const [auditTo, setAuditTo] = useState("");
 
-  async function loadTenants() {
+  const loadTenants = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/super/tenants");
+      const qs = new URLSearchParams();
+      if (search.trim()) qs.set("search", search.trim());
+      if (statusFilter !== "ALL") qs.set("status", statusFilter);
+      if (planFilter !== "ALL") qs.set("plan", planFilter);
+      if (createdThisMonthOnly) qs.set("createdThisMonth", "true");
+      if (expiringSoonOnly) qs.set("expiringSoon", "true");
+      qs.set("sortBy", sortBy);
+      qs.set("page", String(page));
+      qs.set("pageSize", "20");
+
+      const res = await fetch(`/api/super/tenants?${qs.toString()}`);
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || "Không thể tải danh sách tổ chức");
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi tải danh sách tổ chức");
+
       setTenants(data.tenants || []);
-      setSaasConfig(data.config || null);
-      if (typeof data.config?.allowNewTenantCustomDomains === "boolean") {
-        setNewAllowCustomDomains(data.config.allowNewTenantCustomDomains);
-      }
-    } catch (e: any) {
-      setFeedback({ type: "err", message: e.message });
+      setTotal(data.total ?? 0);
+      setTotalPages(data.totalPages ?? 1);
+      if (data.summary) setSummary(data.summary);
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
     } finally {
       setLoading(false);
     }
-  }
+  }, [search, statusFilter, planFilter, createdThisMonthOnly, expiringSoonOnly, sortBy, page]);
 
-  async function loadSystemEmail() {
+  const loadSystemSettings = useCallback(async () => {
     try {
-      const res = await fetch("/api/super/settings/email");
+      const res = await fetch("/api/super/settings");
       const data = await res.json();
-      if (res.ok) setEmailSettings(data.settings);
+      if (res.ok && data.settings) setSysSettings(data.settings);
     } catch {
       // ignore
     }
-  }
+  }, []);
 
-  async function loadAuditLogs() {
-    setLoadingAudit(true);
+  const loadSuperAdmins = useCallback(async () => {
     try {
-      const params = new URLSearchParams();
-      if (auditTenantFilter) params.set("tenantId", auditTenantFilter);
-      if (auditActionFilter.trim()) params.set("action", auditActionFilter.trim());
-      const res = await fetch(`/api/super/audit-logs?${params.toString()}`);
+      const res = await fetch("/api/super/admins");
+      const data = await res.json();
+      if (res.ok) setSuperAdmins(data.admins || []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadAuditLogs = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams({ limit: "80" });
+      if (auditTenantFilter) qs.set("tenantId", auditTenantFilter);
+      if (auditActionFilter.trim()) qs.set("action", auditActionFilter.trim());
+      if (auditFrom) qs.set("from", auditFrom);
+      if (auditTo) qs.set("to", auditTo);
+      const res = await fetch(`/api/super/audit-logs?${qs.toString()}`);
       const data = await res.json();
       if (res.ok) setAuditLogs(data.auditLogs || []);
-    } finally {
-      setLoadingAudit(false);
+    } catch {
+      // ignore
     }
-  }
+  }, [auditTenantFilter, auditActionFilter, auditFrom, auditTo]);
 
   useEffect(() => {
     loadTenants();
-  }, []);
+  }, [loadTenants]);
 
   useEffect(() => {
-    if (activeTab === "email" && !emailSettings) loadSystemEmail();
+    if (activeTab === "settings") loadSystemSettings();
+    if (activeTab === "admins") loadSuperAdmins();
     if (activeTab === "audit") loadAuditLogs();
-  }, [activeTab]);
+  }, [activeTab, loadSystemSettings, loadSuperAdmins, loadAuditLogs]);
 
-  useEffect(() => {
-    if (activeTab === "audit") loadAuditLogs();
-  }, [auditTenantFilter]);
-
-  async function handleToggleDefaultCustomDomains() {
-    if (!saasConfig || savingDefaultCustomDomain) return;
-    const nextVal = !(saasConfig.allowNewTenantCustomDomains ?? true);
-    setSavingDefaultCustomDomain(true);
-    setFeedback(null);
+  async function openAlertUsersDrilldown(kind: "pending" | "locked") {
+    setAlertUsersModal({ kind, users: [], loading: true });
     try {
-      const res = await fetch("/api/super/tenants", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ allowNewTenantCustomDomains: nextVal }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || "Không thể cập nhật cấu hình mặc định");
-      setSaasConfig(data.config);
-      setNewAllowCustomDomains(Boolean(data.config?.allowNewTenantCustomDomains));
-      setFeedback({
-        type: "ok",
-        message: nextVal
-          ? "Đã bật mặc định cho phép tổ chức mới tự thêm custom domain."
-          : "Đã tắt mặc định cho phép tổ chức mới tự thêm custom domain.",
-      });
-    } catch (e: any) {
-      setFeedback({ type: "err", message: e.message });
-    } finally {
-      setSavingDefaultCustomDomain(false);
+      const res = await fetch(`/api/super/tenants?alertUsers=${kind}`);
+      const json = await res.json();
+      setAlertUsersModal({ kind, users: json.users || [], loading: false });
+    } catch {
+      setAlertUsersModal({ kind, users: [], loading: false });
     }
   }
 
@@ -230,11 +228,11 @@ export function SuperConsole() {
     e.preventDefault();
     setCreating(true);
     setFeedback(null);
-    const planLimitsPayload: Record<string, number> = {};
-    if (newMaxCustomDomains.trim() !== "") {
-      planLimitsPayload.maxCustomDomainsPerEvent = Math.max(0, Number(newMaxCustomDomains));
-    }
+
     try {
+      const parsedMaxDomains =
+        newMaxCustomDomains.trim() === "" ? undefined : Math.max(0, Number(newMaxCustomDomains));
+
       const res = await fetch("/api/super/tenants", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -242,242 +240,351 @@ export function SuperConsole() {
           name: newName,
           slug: newSlug || undefined,
           plan: newPlan,
+          contactName: newContactName,
+          contactPhone: newContactPhone,
+          contactEmail: newContactEmail,
+          address: newAddress || undefined,
+          notes: newNotes || undefined,
+          registrationSource: "MANUAL",
+          planExpiresAt: newPlanExpiresAt ? `${newPlanExpiresAt}T23:59:59+07:00` : undefined,
           allowCustomDomains: newAllowCustomDomains,
-          planLimits: Object.keys(planLimitsPayload).length > 0 ? planLimitsPayload : undefined,
+          maxCustomDomainsPerEvent: parsedMaxDomains,
           adminName: newAdminName,
           adminEmail: newAdminEmail,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || "Tạo tổ chức thất bại");
+      if (!res.ok) {
+        throw new Error(data.error?.message || "Không thể tạo tổ chức mới");
+      }
+
+      const inv = data.inviteStatus;
+      setFeedback({
+        type: inv?.sent ? "ok" : "err",
+        message: inv?.sent
+          ? `Đã tạo tổ chức "${data.tenant.name}" và gửi email mời Admin đầu tiên (hết hạn 48h).`
+          : `Đã tạo tổ chức "${data.tenant.name}" nhưng CHƯA gửi được email mời Admin (${inv?.message || "lỗi email hệ thống"}). Trạng thái: FAILED — vui lòng bấm "Gửi lại mời".`,
+      });
       setCreateOpen(false);
       setNewName("");
       setNewSlug("");
+      setNewContactName("");
+      setNewContactPhone("");
+      setNewContactEmail("");
+      setNewAddress("");
+      setNewNotes("");
+      setNewPlanExpiresAt("");
       setNewAdminName("");
       setNewAdminEmail("");
-      setNewMaxCustomDomains("");
-      setNewAllowCustomDomains(saasConfig?.allowNewTenantCustomDomains ?? true);
-      setFeedback({
-        type: "ok",
-        message: `Đã tạo tổ chức "${data.tenant.name}". ${data.inviteStatus?.message || ""}`,
-      });
       await loadTenants();
-    } catch (e: any) {
-      setFeedback({ type: "err", message: e.message });
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
     } finally {
       setCreating(false);
     }
   }
 
-  async function handleToggleStatus(t: TenantItem) {
-    const nextStatus = t.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
+  async function confirmSuspendOrActivate(tenantId: string, nextStatus: "ACTIVE" | "SUSPENDED", reason?: string) {
+    setSuspending(true);
     setFeedback(null);
     try {
-      const res = await fetch(`/api/super/tenants/${t.id}`, {
+      const res = await fetch(`/api/super/tenants/${tenantId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify(
+          nextStatus === "SUSPENDED"
+            ? { status: "SUSPENDED", suspendedReason: reason }
+            : { status: "ACTIVE" }
+        ),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || "Cập nhật trạng thái thất bại");
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi cập nhật trạng thái");
+      setSuspendTarget(null);
+      setSuspendReason("");
       setFeedback({
         type: "ok",
         message:
           nextStatus === "SUSPENDED"
-            ? `Đã tạm dừng tổ chức ${t.name}`
-            : `Đã kích hoạt lại tổ chức ${t.name}`,
+            ? `Đã tạm khoá "${data.tenant.name}" và thu hồi toàn bộ phiên đăng nhập.`
+            : `Đã mở lại "${data.tenant.name}".`,
       });
       await loadTenants();
-    } catch (e: any) {
-      setFeedback({ type: "err", message: e.message });
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
+    } finally {
+      setSuspending(false);
     }
-  }
-
-  function openPlanModal(t: TenantItem) {
-    setPlanModalTenant(t);
-    setEditPlan(t.plan);
-    setEditMaxEvents(
-      t.effectiveLimits.maxOpenEvents !== null ? String(t.effectiveLimits.maxOpenEvents) : ""
-    );
-    setEditMaxRegs(
-      t.effectiveLimits.maxRegistrationsPerEvent !== null
-        ? String(t.effectiveLimits.maxRegistrationsPerEvent)
-        : ""
-    );
-    setEditMaxUsers(
-      t.effectiveLimits.maxUsers !== null ? String(t.effectiveLimits.maxUsers) : ""
-    );
-    setEditMaxCustomDomains(
-      t.effectiveLimits.maxCustomDomainsPerEvent !== null
-        ? String(t.effectiveLimits.maxCustomDomainsPerEvent)
-        : ""
-    );
   }
 
   async function handleSavePlan(e: React.FormEvent) {
     e.preventDefault();
-    if (!planModalTenant) return;
+    if (!planTarget) return;
     setSavingPlan(true);
     setFeedback(null);
 
-    const overrides: Record<string, number> = {};
-    if (editMaxEvents.trim() !== "") overrides.maxOpenEvents = Number(editMaxEvents);
-    if (editMaxRegs.trim() !== "") overrides.maxRegistrationsPerEvent = Number(editMaxRegs);
-    if (editMaxUsers.trim() !== "") overrides.maxUsers = Number(editMaxUsers);
-    if (editMaxCustomDomains.trim() !== "") {
-      overrides.maxCustomDomainsPerEvent = Math.max(0, Number(editMaxCustomDomains));
-    }
+    const planLimits: Record<string, number> = {};
+    if (limitEvents.trim() !== "") planLimits.maxOpenEvents = Number(limitEvents);
+    if (limitRegs.trim() !== "") planLimits.maxRegistrationsPerEvent = Number(limitRegs);
+    if (limitDomains.trim() !== "") planLimits.maxCustomDomainsPerEvent = Number(limitDomains);
+    if (limitUsers.trim() !== "") planLimits.maxUsers = Number(limitUsers);
 
     try {
-      const res = await fetch(`/api/super/tenants/${planModalTenant.id}`, {
+      const res = await fetch(`/api/super/tenants/${planTarget.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           plan: editPlan,
-          planLimits: Object.keys(overrides).length > 0 ? overrides : null,
+          planLimits: Object.keys(planLimits).length > 0 ? planLimits : null,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || "Không thể đổi gói dịch vụ");
-      setPlanModalTenant(null);
-      setFeedback({ type: "ok", message: `Đã cập nhật gói cho ${planModalTenant.name}` });
+      if (!res.ok) throw new Error(data.error?.message || "Lỗi cập nhật gói");
+      setPlanTarget(null);
+      setFeedback({ type: "ok", message: `Đã cập nhật gói ${editPlan} cho "${planTarget.name}".` });
       await loadTenants();
-    } catch (e: any) {
-      setFeedback({ type: "err", message: e.message });
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
     } finally {
       setSavingPlan(false);
     }
   }
 
-  async function handleOpenOverview(tenantId: string) {
-    setLoadingOverview(true);
+  async function handleResendTenantInvite(tenantId: string) {
+    setFeedback(null);
     try {
-      const res = await fetch(`/api/super/tenants/${tenantId}/overview`);
+      const res = await fetch(`/api/super/tenants/${tenantId}/resend-invite`, { method: "POST" });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || "Không thể tải tổng quan");
-      setOverview(data);
-    } catch (e: any) {
-      setFeedback({ type: "err", message: e.message });
-    } finally {
-      setLoadingOverview(false);
+      if (!res.ok) throw new Error(data.error?.message || "Không thể gửi lại email mời");
+      setFeedback({
+        type: data.inviteStatus?.sent ? "ok" : "err",
+        message: data.inviteStatus?.message || "Đã xử lý gửi lại lời mời.",
+      });
+      await loadTenants();
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
     }
   }
 
-  async function handleSaveSystemEmail(e: React.FormEvent) {
+  async function handleSaveSystemSettings(e: React.FormEvent) {
     e.preventDefault();
-    if (!emailSettings) return;
-    setSavingEmail(true);
+    if (!sysSettings) return;
+    setSavingSettings(true);
     setFeedback(null);
+
     try {
-      const res = await fetch("/api/super/settings/email", {
+      const emailPayload: Record<string, any> = {
+        providerType: sysSettings.email.providerType,
+        fromName: sysSettings.email.fromName,
+        fromEmail: sysSettings.email.fromEmail,
+        replyTo: sysSettings.email.replyTo,
+        smtpHost: sysSettings.email.smtpHost,
+        smtpPort: sysSettings.email.smtpPort ? Number(sysSettings.email.smtpPort) : null,
+        smtpUser: sysSettings.email.smtpUser,
+      };
+      if (smtpPassInput.trim()) emailPayload.smtpPass = smtpPassInput.trim();
+      if (apiKeyInput.trim()) emailPayload.apiKey = apiKeyInput.trim();
+
+      const res = await fetch("/api/super/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...emailSettings,
-          smtpPass: smtpPassInput || undefined,
-          apiKey: apiKeyInput || undefined,
+          saas: {
+            allowNewTenantCustomDomains: sysSettings.saas.allowNewTenantCustomDomains,
+            defaultMaxCustomDomainsPerEvent: sysSettings.saas.defaultMaxCustomDomainsPerEvent,
+            defaultPlan: sysSettings.saas.defaultPlan,
+            wildcardSubdomainConfigured: sysSettings.saas.wildcardSubdomainConfigured,
+          },
+          security: sysSettings.security,
+          operational: sysSettings.operational,
+          systemEmailTemplates: sysSettings.systemEmailTemplates,
+          email: emailPayload,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || "Lưu cấu hình email thất bại");
-      setEmailSettings(data.settings);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Không thể lưu cấu hình hệ thống");
+      setSysSettings(json.settings);
       setSmtpPassInput("");
       setApiKeyInput("");
-      setFeedback({ type: "ok", message: data.message || "Đã lưu cấu hình email hệ thống" });
-    } catch (e: any) {
-      setFeedback({ type: "err", message: e.message });
+      setFeedback({ type: "ok", message: "Đã lưu toàn bộ 4 nhóm cấu hình hệ thống." });
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
     } finally {
-      setSavingEmail(false);
+      setSavingSettings(false);
     }
   }
 
-  const filteredTenants = tenants.filter((t) => {
-    if (statusFilter !== "ALL" && t.status !== statusFilter) return false;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      return t.name.toLowerCase().includes(q) || t.slug.toLowerCase().includes(q);
+  async function handleCreateSuperAdmin(e: React.FormEvent) {
+    e.preventDefault();
+    setCreatingSa(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/super/admins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newSaName, email: newSaEmail }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Không tạo được Super Admin");
+      setNewSaName("");
+      setNewSaEmail("");
+      setFeedback({
+        type: json.inviteStatus?.sent ? "ok" : "err",
+        message: json.inviteStatus?.message || "Đã tạo tài khoản Super Admin.",
+      });
+      await loadSuperAdmins();
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
+    } finally {
+      setCreatingSa(false);
     }
-    return true;
-  });
+  }
 
-  const activeCount = tenants.filter((t) => t.status === "ACTIVE").length;
-  const suspendedCount = tenants.filter((t) => t.status === "SUSPENDED").length;
+  async function handleSuperAdminAction(
+    adminId: string,
+    payload: { isActive?: boolean; action?: "resend-invite" | "reset-password" | "unlock" }
+  ) {
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/super/admins/${adminId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Thao tác thất bại");
+      setFeedback({
+        type: "ok",
+        message:
+          json.inviteStatus?.message ||
+          json.resetStatus?.message ||
+          "Đã cập nhật tài khoản Super Admin.",
+      });
+      await loadSuperAdmins();
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
+    }
+  }
 
   return (
     <div className="space-y-6">
-      {/* Header & Environment Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            Bảng điều phối SaaS (Nấc 1)
+            Bảng điều phối SaaS (Super Admin)
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Quản lý tổ chức, gói hạn mức, email hệ thống và nhật ký kiểm tra toàn nền tảng.
+          <p className="text-xs text-slate-500 mt-1">
+            Quản lý hồ sơ gói tổ chức, tài khoản điều hành, cấu hình 4 nhóm hệ thống và audit bảo mật.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-xs">
-            <span className="font-semibold text-slate-500">Root Domain:</span>
-            <span className="font-mono font-bold text-slate-900">
-              {saasConfig?.rootDomain ? `*.${saasConfig.rootDomain}` : "Chưa cấu hình"}
-            </span>
-          </div>
-          <div className="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl px-4 py-2 text-xs">
-            <span className="font-semibold text-slate-600">
-              Custom domain mặc định cho tổ chức mới:
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={Boolean(saasConfig?.allowNewTenantCustomDomains ?? true)}
-              disabled={savingDefaultCustomDomain}
-              onClick={handleToggleDefaultCustomDomains}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
-                (saasConfig?.allowNewTenantCustomDomains ?? true)
-                  ? "bg-emerald-600 text-white"
-                  : "bg-slate-200 text-slate-700"
-              }`}
-            >
-              {(saasConfig?.allowNewTenantCustomDomains ?? true) ? "Đang bật" : "Đang tắt"}
-            </button>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setCreateOpen(true)}
+          className="px-4 py-2.5 rounded-xl text-xs font-bold text-white shadow-sm hover:opacity-95 cursor-pointer"
+          style={{ backgroundColor: "#0A2969" }}
+        >
+          + Tạo tổ chức mới
+        </button>
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <div className="text-xs font-semibold text-slate-500">Tổng tổ chức</div>
-          <div className="text-2xl font-bold text-slate-900 mt-1">{tenants.length}</div>
-        </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <div className="text-xs font-semibold text-slate-500">Đang hoạt động</div>
-          <div className="text-2xl font-bold text-emerald-700 mt-1">{activeCount}</div>
-        </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <div className="text-xs font-semibold text-slate-500">Đang tạm dừng</div>
-          <div className="text-2xl font-bold text-rose-700 mt-1">{suspendedCount}</div>
-        </div>
+      {/* Clickable KPI Strip (§10.6) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("ALL");
+            setCreatedThisMonthOnly(false);
+            setExpiringSoonOnly(false);
+            setActiveTab("tenants");
+          }}
+          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-blue-400 cursor-pointer"
+        >
+          <span className="text-[11px] font-bold uppercase text-slate-500">Tổng tổ chức</span>
+          <div className="text-2xl font-black text-slate-900 mt-1">{summary.totalTenants}</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("ACTIVE");
+            setCreatedThisMonthOnly(false);
+            setExpiringSoonOnly(false);
+            setActiveTab("tenants");
+          }}
+          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-emerald-400 cursor-pointer"
+        >
+          <span className="text-[11px] font-bold uppercase text-slate-500">Đang hoạt động</span>
+          <div className="text-2xl font-black text-emerald-700 mt-1">{summary.activeTenants}</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("SUSPENDED");
+            setCreatedThisMonthOnly(false);
+            setExpiringSoonOnly(false);
+            setActiveTab("tenants");
+          }}
+          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-rose-400 cursor-pointer"
+        >
+          <span className="text-[11px] font-bold uppercase text-slate-500">Đang tạm khoá</span>
+          <div className="text-2xl font-black text-rose-600 mt-1">{summary.suspendedTenants}</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("ALL");
+            setCreatedThisMonthOnly(true);
+            setExpiringSoonOnly(false);
+            setActiveTab("tenants");
+          }}
+          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-blue-400 cursor-pointer"
+        >
+          <span className="text-[11px] font-bold uppercase text-slate-500">Mới tháng này</span>
+          <div className="text-2xl font-black text-blue-900 mt-1">{summary.newTenantsThisMonth}</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openAlertUsersDrilldown("pending")}
+          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-amber-400 cursor-pointer"
+        >
+          <span className="text-[11px] font-bold uppercase text-slate-500">Chưa đặt MK</span>
+          <div className="text-2xl font-black text-amber-600 mt-1">{summary.pendingInviteUsersCount}</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openAlertUsersDrilldown("locked")}
+          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-orange-400 cursor-pointer"
+        >
+          <span className="text-[11px] font-bold uppercase text-slate-500">Đang khoá tạm</span>
+          <div className="text-2xl font-black text-orange-600 mt-1">{summary.tempLockedUsersCount}</div>
+        </button>
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex items-center space-x-1 bg-white p-1 rounded-xl border border-slate-200 w-fit">
-        {[
-          { id: "tenants", label: "Tổ chức (Tenants)" },
-          { id: "email", label: "Email hệ thống" },
-          { id: "audit", label: "Nhật ký toàn hệ thống" },
-        ].map((tab) => (
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
+        {(
+          [
+            { key: "tenants", label: `Tổ chức (${total})` },
+            { key: "settings", label: "Cấu hình hệ thống (4 nhóm)" },
+            { key: "admins", label: "Quản lý Super Admin" },
+            { key: "audit", label: "Nhật ký hệ thống" },
+          ] as const
+        ).map((tab) => (
           <button
-            key={tab.id}
+            key={tab.key}
             type="button"
-            onClick={() => setActiveTab(tab.id as any)}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-              activeTab === tab.id
+            onClick={() => setActiveTab(tab.key)}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === tab.key
                 ? "text-white shadow-xs"
-                : "text-slate-600 hover:bg-slate-50"
+                : "text-slate-600 bg-white border border-slate-200 hover:bg-slate-50"
             }`}
-            style={activeTab === tab.id ? { backgroundColor: "#0A2969" } : undefined}
+            style={activeTab === tab.key ? { backgroundColor: "#0A2969" } : undefined}
           >
             {tab.label}
           </button>
@@ -486,11 +593,10 @@ export function SuperConsole() {
 
       {feedback && (
         <div
-          role="status"
-          aria-live="polite"
+          role={feedback.type === "ok" ? "status" : "alert"}
           className={`p-3.5 rounded-xl border text-xs font-medium ${
             feedback.type === "ok"
-              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
               : "bg-rose-50 border-rose-200 text-rose-800"
           }`}
         >
@@ -498,641 +604,1252 @@ export function SuperConsole() {
         </div>
       )}
 
-      {/* TAB 1: TENANTS */}
+      {/* TAB 1: TENANTS LIST (API #21) */}
       {activeTab === "tenants" && (
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 flex-wrap">
-              <input
-                type="text"
-                aria-label="Tìm tên hoặc slug tổ chức"
-                placeholder="Tìm tên hoặc slug tổ chức…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="px-3.5 py-2 text-xs bg-white rounded-xl border border-slate-200 w-64"
-              />
-              <select
-                aria-label="Lọc theo trạng thái tổ chức"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as any)}
-                className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200 font-medium"
-              >
-                <option value="ALL">Tất cả trạng thái</option>
-                <option value="ACTIVE">Đang hoạt động</option>
-                <option value="SUSPENDED">Tạm dừng</option>
-              </select>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="px-4 py-2.5 rounded-xl text-xs font-bold text-white shadow-xs hover:opacity-95 cursor-pointer"
-              style={{ backgroundColor: "#0A2969" }}
+          <div className="flex flex-col lg:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Tìm tên tổ chức, slug, người liên hệ, SĐT, email…"
+              className="flex-1 h-10 px-3.5 rounded-xl border border-slate-300 text-xs"
+            />
+            <select
+              value={planFilter}
+              onChange={(e) => {
+                setPlanFilter(e.target.value as any);
+                setPage(1);
+              }}
+              className="h-10 px-3 rounded-xl border border-slate-300 text-xs bg-white"
             >
-              + Tạo tổ chức mới
-            </button>
+              <option value="ALL">Tất cả gói</option>
+              <option value="INTERNAL">INTERNAL</option>
+              <option value="STANDARD">STANDARD</option>
+              <option value="PREMIUM">PREMIUM</option>
+              <option value="CUSTOM">CUSTOM</option>
+            </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as any);
+                setPage(1);
+              }}
+              className="h-10 px-3 rounded-xl border border-slate-300 text-xs bg-white"
+            >
+              <option value="ALL">Mọi trạng thái</option>
+              <option value="ACTIVE">Đang hoạt động</option>
+              <option value="SUSPENDED">Đang tạm khoá</option>
+            </select>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="h-10 px-3 rounded-xl border border-slate-300 text-xs bg-white"
+            >
+              <option value="createdAt">Sắp xếp: Mới tạo nhất</option>
+              <option value="monthlyRegistrations">Sắp xếp: Đăng ký tháng nhiều nhất</option>
+            </select>
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 px-2">
+              <input
+                type="checkbox"
+                checked={expiringSoonOnly}
+                onChange={(e) => {
+                  setExpiringSoonOnly(e.target.checked);
+                  setPage(1);
+                }}
+              />
+              Sắp hết hạn (≤30d)
+            </label>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
             {loading ? (
-              <div className="p-10 text-center text-sm text-slate-500">
-                Đang tải danh sách tổ chức…
-              </div>
-            ) : filteredTenants.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">
-                Không tìm thấy tổ chức phù hợp.
+              <div className="p-10 text-center text-xs text-slate-500">Đang tải danh sách…</div>
+            ) : tenants.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-500">
+                Không có tổ chức nào phù hợp.
               </div>
             ) : (
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                    <th className="py-3 px-4 font-bold">Tổ chức</th>
-                    <th className="py-3 px-4 font-bold">Gói</th>
-                    <th className="py-3 px-4 font-bold">Trạng thái</th>
-                    <th className="py-3 px-4 font-bold">Mức sử dụng</th>
-                    <th className="py-3 px-4 font-bold text-right">Thao tác</th>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                    <th className="py-3.5 px-4">Tổ chức / Người tạo</th>
+                    <th className="py-3.5 px-4">Người liên hệ</th>
+                    <th className="py-3.5 px-4">Gói / Hạn gói</th>
+                    <th className="py-3.5 px-4">Mức sử dụng</th>
+                    <th className="py-3.5 px-4">Đăng ký tháng này</th>
+                    <th className="py-3.5 px-4">Trạng thái</th>
+                    <th className="py-3.5 px-4 text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredTenants.map((t) => (
-                    <tr key={t.id} className="hover:bg-slate-50/70">
-                      <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-900">{t.name}</div>
-                        <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                          {t.slug}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-md font-bold text-[11px] ${
-                            PLAN_BADGES[t.plan] || PLAN_BADGES.STANDARD
-                          }`}
-                        >
-                          {t.plan}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-full font-bold text-[11px] ${
-                            t.status === "ACTIVE"
-                              ? "bg-emerald-50 text-emerald-700"
-                              : "bg-rose-50 text-rose-700"
-                          }`}
-                        >
-                          {t.status === "ACTIVE" ? "Hoạt động" : "Tạm dừng"}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-600 space-y-0.5">
-                        <div>
-                          Sự kiện mở:{" "}
-                          <strong className="text-slate-900">{t.stats.openEvents}</strong> /{" "}
-                          {formatLimit(t.effectiveLimits.maxOpenEvents)}
-                        </div>
-                        <div>
-                          Tài khoản:{" "}
-                          <strong className="text-slate-900">{t.stats.usersActive}</strong> /{" "}
-                          {formatLimit(t.effectiveLimits.maxUsers)}
-                        </div>
-                        <div>
-                          Custom domain/SK:{" "}
-                          <strong className="text-slate-900">
+                  {tenants.map((t) => {
+                    const overEvents =
+                      t.effectiveLimits.maxOpenEvents !== null &&
+                      t.stats.openEvents > t.effectiveLimits.maxOpenEvents;
+                    const overUsers =
+                      t.effectiveLimits.maxUsers !== null &&
+                      t.stats.usersActive > t.effectiveLimits.maxUsers;
+
+                    return (
+                      <tr key={t.id} className="hover:bg-slate-50/50">
+                        <td className="py-3.5 px-4">
+                          <Link
+                            href={`/super/tenants/${t.id}`}
+                            className="font-bold text-blue-900 hover:underline block text-sm"
+                          >
+                            {t.name}
+                          </Link>
+                          <div className="text-[11px] text-slate-500">
+                            <code>{t.slug}</code> • {formatVietnamTimestamp(t.createdAt)}
+                          </div>
+                          {t.createdByName && (
+                            <div className="text-[11px] text-slate-400">Tạo bởi: {t.createdByName}</div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-slate-800">{t.contactName || "—"}</div>
+                          <div className="text-slate-600">{t.contactPhone || "—"}</div>
+                          <div className="text-[11px] text-slate-400">{t.contactEmail || ""}</div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                              PLAN_BADGES[t.plan] || ""
+                            }`}
+                          >
+                            {t.plan}
+                          </span>
+                          {t.planExpiresAt && (
+                            <div
+                              className={`text-[11px] mt-1 font-medium ${
+                                t.expiryAlert.level === "EXPIRED" || t.expiryAlert.level === "1D"
+                                  ? "text-rose-700 font-bold"
+                                  : t.expiryAlert.level === "7D" || t.expiryAlert.level === "30D"
+                                    ? "text-amber-700"
+                                    : "text-slate-500"
+                              }`}
+                            >
+                              HSD: {t.planExpiresAt.slice(0, 10)}
+                              {t.expiryAlert.level === "EXPIRED"
+                                ? " (Đã quá hạn)"
+                                : t.expiryAlert.daysRemaining !== null && t.expiryAlert.daysRemaining <= 30
+                                  ? ` (Còn ${t.expiryAlert.daysRemaining}d)`
+                                  : ""}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 space-y-0.5 text-[11px]">
+                          <div className={overEvents ? "text-rose-700 font-bold" : "text-slate-700"}>
+                            SK OPEN: {t.stats.openEvents}/{formatLimit(t.effectiveLimits.maxOpenEvents)} (Tổng{" "}
+                            {t.stats.eventsTotal})
+                          </div>
+                          <div className={overUsers ? "text-rose-700 font-bold" : "text-slate-700"}>
+                            Users: {t.stats.usersActive}/{formatLimit(t.effectiveLimits.maxUsers)}
+                          </div>
+                          <div className="text-slate-600">
+                            Domains: {t.stats.customDomainsCount}/
                             {formatLimit(t.effectiveLimits.maxCustomDomainsPerEvent)}
-                          </strong>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-right space-x-2 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenOverview(t.id)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                        >
-                          Tổng quan
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openPlanModal(t)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                        >
-                          Đổi gói
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStatus(t)}
-                          className={`px-2.5 py-1.5 rounded-lg font-bold cursor-pointer ${
-                            t.status === "ACTIVE"
-                              ? "bg-rose-50 text-rose-700 hover:bg-rose-100"
-                              : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                          }`}
-                        >
-                          {t.status === "ACTIVE" ? "Tạm dừng" : "Kích hoạt"}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 font-bold text-slate-900">
+                          {t.stats.registrationsThisMonth}
+                          <div className="text-[11px] font-normal text-slate-500">
+                            Tổng: {t.stats.registrationsTotal}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 space-y-1">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                              t.status === "ACTIVE"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-rose-100 text-rose-800"
+                            }`}
+                          >
+                            {t.status}
+                          </span>
+                          {t.stats.usersPendingInvite > 0 && (
+                            <div className="text-[11px] text-amber-700 font-semibold">
+                              {t.stats.usersPendingInvite} user chưa đặt MK
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right space-x-1 whitespace-nowrap">
+                          <Link
+                            href={`/super/tenants/${t.id}`}
+                            className="inline-flex px-2.5 py-1 rounded-lg bg-blue-50 text-blue-900 font-semibold hover:bg-blue-100"
+                          >
+                            Chi tiết
+                          </Link>
+                          {t.stats.usersPendingInvite > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleResendTenantInvite(t.id)}
+                              className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 font-semibold hover:bg-amber-100 cursor-pointer"
+                            >
+                              Gửi lại mời
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPlanTarget(t);
+                              setEditPlan(t.plan);
+                              setLimitEvents(
+                                t.effectiveLimits.maxOpenEvents !== null
+                                  ? String(t.effectiveLimits.maxOpenEvents)
+                                  : ""
+                              );
+                              setLimitRegs(
+                                t.effectiveLimits.maxRegistrationsPerEvent !== null
+                                  ? String(t.effectiveLimits.maxRegistrationsPerEvent)
+                                  : ""
+                              );
+                              setLimitDomains(
+                                t.effectiveLimits.maxCustomDomainsPerEvent !== null
+                                  ? String(t.effectiveLimits.maxCustomDomainsPerEvent)
+                                  : ""
+                              );
+                              setLimitUsers(
+                                t.effectiveLimits.maxUsers !== null
+                                  ? String(t.effectiveLimits.maxUsers)
+                                  : ""
+                              );
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 cursor-pointer"
+                          >
+                            Đổi gói
+                          </button>
+                          {t.status === "ACTIVE" ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSuspendTarget(t);
+                                setSuspendReason("");
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-semibold hover:bg-rose-100 cursor-pointer"
+                            >
+                              Khoá
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => confirmSuspendOrActivate(t.id, "ACTIVE")}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-semibold hover:bg-emerald-100 cursor-pointer"
+                            >
+                              Mở lại
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}
           </div>
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between text-xs text-slate-600">
+              <span>
+                Trang {page} / {totalPages} (Tổng {total} tổ chức, 20/trang)
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 cursor-pointer"
+                >
+                  ← Trước
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 cursor-pointer"
+                >
+                  Sau →
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* TAB 2: SYSTEM EMAIL SETTINGS */}
-      {activeTab === "email" && emailSettings && (
-        <form
-          onSubmit={handleSaveSystemEmail}
-          className="bg-white rounded-2xl border border-slate-200 p-6 max-w-2xl space-y-4"
-        >
-          <div>
-            <h2 className="text-base font-bold text-slate-900">
-              Cấu hình Email mặc định của hệ thống (scope = SYSTEM)
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Dùng để gửi email kích hoạt tổ chức mới và làm fallback cho các tổ chức chưa cấu hình riêng.
-            </p>
+      {/* TAB 2: SYSTEM SETTINGS 4 GROUPS (API #33) */}
+      {activeTab === "settings" && sysSettings && (
+        <form onSubmit={handleSaveSystemSettings} className="space-y-6">
+          {/* Group 1: SaaS */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-bold text-slate-900">1. Cấu hình SaaS &amp; Subdomain</h2>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+              <strong>SAAS_ROOT_DOMAIN (biến môi trường):</strong>{" "}
+              <code>{sysSettings.saas.rootDomain || "(Chưa đặt)"}</code> — Chỉ đọc tại giao diện; muốn đổi domain gốc cần cập nhật env deploy và redeploy lại.
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sysSettings.saas.wildcardSubdomainConfigured}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      saas: { ...sysSettings.saas, wildcardSubdomainConfigured: e.target.checked },
+                    })
+                  }
+                />
+                Wildcard DNS &amp; SSL (*.root) đã sẵn sàng
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sysSettings.saas.allowNewTenantCustomDomains}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      saas: { ...sysSettings.saas, allowNewTenantCustomDomains: e.target.checked },
+                    })
+                  }
+                />
+                Cho phép tenant mới dùng Custom Domain
+              </label>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Gói mặc định</label>
+                <select
+                  value={sysSettings.saas.defaultPlan}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      saas: { ...sysSettings.saas, defaultPlan: e.target.value },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                >
+                  <option value="STANDARD">STANDARD</option>
+                  <option value="PREMIUM">PREMIUM</option>
+                  <option value="INTERNAL">INTERNAL</option>
+                  <option value="CUSTOM">CUSTOM</option>
+                </select>
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Nhà cung cấp</label>
-              <select
-                value={emailSettings.providerType}
-                onChange={(e) =>
-                  setEmailSettings({
-                    ...emailSettings,
-                    providerType: e.target.value as any,
-                  })
-                }
-                className="w-full px-3 py-2 rounded-xl border border-slate-200"
-              >
-                <option value="SMTP">SMTP</option>
-                <option value="BREVO">Brevo</option>
-                <option value="RESEND">Resend</option>
-                <option value="SENDGRID">SendGrid</option>
-                <option value="SES">Amazon SES</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Tên người gửi</label>
-              <input
-                type="text"
-                required
-                value={emailSettings.fromName}
-                onChange={(e) =>
-                  setEmailSettings({ ...emailSettings, fromName: e.target.value })
-                }
-                className="w-full px-3 py-2 rounded-xl border border-slate-200"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Email gửi (From)</label>
-              <input
-                type="email"
-                required
-                value={emailSettings.fromEmail}
-                onChange={(e) =>
-                  setEmailSettings({ ...emailSettings, fromEmail: e.target.value })
-                }
-                className="w-full px-3 py-2 rounded-xl border border-slate-200"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Reply-To</label>
-              <input
-                type="email"
-                value={emailSettings.replyTo || ""}
-                onChange={(e) =>
-                  setEmailSettings({ ...emailSettings, replyTo: e.target.value || null })
-                }
-                className="w-full px-3 py-2 rounded-xl border border-slate-200"
-              />
-            </div>
-            {emailSettings.providerType === "SMTP" ? (
-              <>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">SMTP Host</label>
-                  <input
-                    type="text"
-                    value={emailSettings.smtpHost || ""}
-                    onChange={(e) =>
-                      setEmailSettings({ ...emailSettings, smtpHost: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">SMTP Port</label>
-                  <input
-                    type="number"
-                    value={emailSettings.smtpPort || 587}
-                    onChange={(e) =>
-                      setEmailSettings({
-                        ...emailSettings,
-                        smtpPort: Number(e.target.value) || 587,
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">SMTP User</label>
-                  <input
-                    type="text"
-                    value={emailSettings.smtpUser || ""}
-                    onChange={(e) =>
-                      setEmailSettings({ ...emailSettings, smtpUser: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    SMTP Password {emailSettings.hasSmtpPass ? "(đã lưu)" : ""}
-                  </label>
-                  <input
-                    type="password"
-                    placeholder="Để trống nếu giữ nguyên"
-                    value={smtpPassInput}
-                    onChange={(e) => setSmtpPassInput(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                  />
-                </div>
-              </>
-            ) : (
-              <div className="sm:col-span-2">
-                <label className="block font-bold text-slate-700 mb-1">
-                  API Key {emailSettings.hasApiKey ? "(đã lưu)" : ""}
+          {/* Group 2: System Email */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-bold text-slate-900">2. Email hệ thống (scope = SYSTEM) &amp; Mẫu thư</h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Nhà cung cấp</label>
+                <select
+                  value={sysSettings.email.providerType}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      email: { ...sysSettings.email, providerType: e.target.value },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                >
+                  <option value="SMTP">SMTP</option>
+                  <option value="RESEND">RESEND</option>
+                  <option value="SENDGRID">SENDGRID</option>
+                  <option value="SES">SES</option>
+                  <option value="BREVO">BREVO</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">From Name</label>
+                <input
+                  type="text"
+                  value={sysSettings.email.fromName || ""}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      email: { ...sysSettings.email, fromName: e.target.value },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">From Email</label>
+                <input
+                  type="email"
+                  value={sysSettings.email.fromEmail || ""}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      email: { ...sysSettings.email, fromEmail: e.target.value },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">SMTP Host</label>
+                <input
+                  type="text"
+                  value={sysSettings.email.smtpHost || ""}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      email: { ...sysSettings.email, smtpHost: e.target.value },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">SMTP Port</label>
+                <input
+                  type="number"
+                  value={sysSettings.email.smtpPort || ""}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      email: { ...sysSettings.email, smtpPort: e.target.value },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">SMTP User</label>
+                <input
+                  type="text"
+                  value={sysSettings.email.smtpUser || ""}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      email: { ...sysSettings.email, smtpUser: e.target.value },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  SMTP Password {sysSettings.email.hasSmtpPass && "(đã lưu)"}
                 </label>
                 <input
                   type="password"
+                  value={smtpPassInput}
+                  onChange={(e) => setSmtpPassInput(e.target.value)}
                   placeholder="Để trống nếu giữ nguyên"
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
                 />
               </div>
-            )}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  ESP API Key {sysSettings.email.hasApiKey && "(đã lưu)"}
+                </label>
+                <input
+                  type="password"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder="Để trống nếu giữ nguyên"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Tiêu đề email mời</label>
+                <input
+                  type="text"
+                  value={sysSettings.systemEmailTemplates?.inviteSubject || ""}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      systemEmailTemplates: {
+                        ...(sysSettings.systemEmailTemplates || {}),
+                        inviteSubject: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Kích hoạt tài khoản — {{tenantName}}"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+            </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={savingEmail}
-            className="px-5 py-2.5 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-60"
-            style={{ backgroundColor: "#0A2969" }}
-          >
-            {savingEmail ? "Đang lưu..." : "Lưu cấu hình hệ thống"}
-          </button>
+          {/* Group 3: Security */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-bold text-slate-900">3. Bảo mật tài khoản</h2>
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Link mời (giờ)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={sysSettings.security.inviteExpiryHours}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      security: { ...sysSettings.security, inviteExpiryHours: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Quên MK (giờ)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={sysSettings.security.resetPasswordExpiryHours}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      security: {
+                        ...sysSettings.security,
+                        resetPasswordExpiryHours: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Số lần sai</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={sysSettings.security.maxFailedLogins}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      security: { ...sysSettings.security, maxFailedLogins: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Khoá tạm (phút)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={sysSettings.security.lockoutMinutes}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      security: { ...sysSettings.security, lockoutMinutes: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Phiên (giờ)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={sysSettings.security.sessionHours}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      security: { ...sysSettings.security, sessionHours: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Nhắc đổi MK (ngày)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={sysSettings.security.passwordRemindDays}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      security: { ...sysSettings.security, passwordRemindDays: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Group 4: Operational & Maintenance */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-bold text-slate-900">4. Mặc định vận hành &amp; Bảo trì</h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs items-center">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">LCD mặc định (5–30s)</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={30}
+                  value={sysSettings.operational.defaultLcdWelcomeSeconds}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      operational: {
+                        ...sysSettings.operational,
+                        defaultLcdWelcomeSeconds: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Hạn vé sau sự kiện (giờ)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={sysSettings.operational.defaultTicketExpiresHoursAfterEnd}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      operational: {
+                        ...sysSettings.operational,
+                        defaultTicketExpiresHoursAfterEnd: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <label className="flex items-center gap-2 font-bold text-rose-800 cursor-pointer pt-4">
+                <input
+                  type="checkbox"
+                  checked={sysSettings.operational.maintenanceMode}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      operational: { ...sysSettings.operational, maintenanceMode: e.target.checked },
+                    })
+                  }
+                />
+                Bật chế độ bảo trì (form công khai báo bảo trì, Admin vẫn vào được)
+              </label>
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="px-6 py-2.5 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: "#0A2969" }}
+            >
+              {savingSettings ? "Đang lưu cấu hình…" : "Lưu toàn bộ cấu hình hệ thống"}
+            </button>
+          </div>
         </form>
       )}
 
-      {/* TAB 3: GLOBAL AUDIT LOGS */}
+      {/* TAB 3: SUPER ADMINS (API #34) */}
+      {activeTab === "admins" && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleCreateSuperAdmin}
+            className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row gap-3 items-end text-xs"
+          >
+            <div className="flex-1 w-full">
+              <label className="block font-semibold text-slate-700 mb-1">Họ tên Super Admin mới *</label>
+              <input
+                type="text"
+                required
+                value={newSaName}
+                onChange={(e) => setNewSaName(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div className="flex-1 w-full">
+              <label className="block font-semibold text-slate-700 mb-1">Email đăng nhập *</label>
+              <input
+                type="email"
+                required
+                value={newSaEmail}
+                onChange={(e) => setNewSaEmail(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg border border-slate-300"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={creatingSa}
+              className="px-4 h-9 rounded-xl text-xs font-bold text-white shrink-0 cursor-pointer"
+              style={{ backgroundColor: "#0A2969" }}
+            >
+              {creatingSa ? "Đang mời…" : "+ Mời Super Admin (48h)"}
+            </button>
+          </form>
+
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                  <th className="py-3 px-5">Super Admin</th>
+                  <th className="py-3 px-4">Trạng thái</th>
+                  <th className="py-3 px-4">Phiên mở</th>
+                  <th className="py-3 px-4">Đăng nhập cuối</th>
+                  <th className="py-3 px-5 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {superAdmins.map((sa) => (
+                  <tr key={sa.id}>
+                    <td className="py-3 px-5">
+                      <div className="font-semibold text-slate-900">{sa.name}</div>
+                      <div className="text-slate-500">{sa.email}</div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <span className="font-semibold">{sa.inviteState}</span> •{" "}
+                      {sa.isActive ? "Đang mở" : "Đã khoá"}
+                    </td>
+                    <td className="py-3 px-4 font-bold">{sa.activeSessionsCount ?? 0}</td>
+                    <td className="py-3 px-4 text-slate-500">
+                      {sa.lastLoginAt ? formatVietnamTimestamp(sa.lastLoginAt) : "Chưa có"}
+                    </td>
+                    <td className="py-3 px-5 text-right space-x-1.5">
+                      {sa.inviteState !== "ACCEPTED" ? (
+                        <button
+                          type="button"
+                          onClick={() => handleSuperAdminAction(sa.id, { action: "resend-invite" })}
+                          className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-800 font-semibold cursor-pointer"
+                        >
+                          Gửi lại mời
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleSuperAdminAction(sa.id, { action: "reset-password" })}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 font-semibold cursor-pointer"
+                          >
+                            Đặt lại MK
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSuperAdminAction(sa.id, { isActive: !sa.isActive })}
+                            className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-semibold cursor-pointer"
+                          >
+                            {sa.isActive ? "Khoá" : "Mở"}
+                          </button>
+                        </>
+                      )}
+                      {sa.lockedUntilAt && (
+                        <button
+                          type="button"
+                          onClick={() => handleSuperAdminAction(sa.id, { action: "unlock" })}
+                          className="px-2.5 py-1 rounded-lg bg-orange-50 text-orange-800 font-semibold cursor-pointer"
+                        >
+                          Mở khoá tạm
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: GLOBAL AUDIT LOGS (§10.6) */}
       {activeTab === "audit" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
             <select
-              aria-label="Lọc nhật ký theo tổ chức"
               value={auditTenantFilter}
               onChange={(e) => setAuditTenantFilter(e.target.value)}
-              className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200"
+              className="h-9 px-3 rounded-lg border border-slate-300 bg-white"
             >
               <option value="">Tất cả tổ chức</option>
               {tenants.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.name} ({t.slug})
+                  {t.name}
                 </option>
               ))}
             </select>
             <input
               type="text"
-              aria-label="Lọc nhật ký theo mã hành động"
-              spellCheck={false}
-              placeholder="Lọc action (vd: tenant.create)…"
               value={auditActionFilter}
               onChange={(e) => setAuditActionFilter(e.target.value)}
-              className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200 w-56"
+              placeholder="Mã hành động (vd: tenant.suspend)…"
+              className="h-9 px-3 rounded-lg border border-slate-300"
+            />
+            <input
+              type="date"
+              value={auditFrom}
+              onChange={(e) => setAuditFrom(e.target.value)}
+              className="h-9 px-3 rounded-lg border border-slate-300"
+            />
+            <input
+              type="date"
+              value={auditTo}
+              onChange={(e) => setAuditTo(e.target.value)}
+              className="h-9 px-3 rounded-lg border border-slate-300"
             />
             <button
               type="button"
               onClick={loadAuditLogs}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer"
+              className="h-9 px-4 rounded-lg text-white font-bold cursor-pointer"
+              style={{ backgroundColor: "#0A2969" }}
             >
-              Làm mới
+              Lọc nhật ký
             </button>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-            {loadingAudit ? (
-              <div className="p-8 text-center text-xs text-slate-500">Đang tải nhật ký…</div>
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                  <th className="py-3 px-4">Thời gian</th>
+                  <th className="py-3 px-4">Actor</th>
+                  <th className="py-3 px-4">Action</th>
+                  <th className="py-3 px-4">Chi tiết</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {auditLogs.map((l) => (
+                  <tr key={l.id}>
+                    <td className="py-2.5 px-4 whitespace-nowrap text-slate-600">
+                      {formatVietnamTimestamp(l.createdAt)}
+                    </td>
+                    <td className="py-2.5 px-4">{l.actorName || l.actorEmail || "Hệ thống"}</td>
+                    <td className="py-2.5 px-4 font-semibold">{l.action}</td>
+                    <td className="py-2.5 px-4 max-w-md truncate text-slate-600">
+                      {JSON.stringify(l.detail || {})}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* CREATE TENANT MODAL (§17.11) */}
+      {createOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-lg font-bold text-slate-900">Tạo tổ chức &amp; Đăng ký gói (§17.11)</h2>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateTenant} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Tên tổ chức *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Slug (tuỳ chọn)</label>
+                  <input
+                    type="text"
+                    value={newSlug}
+                    onChange={(e) => setNewSlug(e.target.value)}
+                    placeholder="vd: skyzen-group"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Gói dịch vụ *</label>
+                  <select
+                    value={newPlan}
+                    onChange={(e) => setNewPlan(e.target.value as any)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="STANDARD">STANDARD</option>
+                    <option value="PREMIUM">PREMIUM</option>
+                    <option value="INTERNAL">INTERNAL</option>
+                    <option value="CUSTOM">CUSTOM</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Người liên hệ chính *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newContactName}
+                    onChange={(e) => setNewContactName(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">SĐT liên hệ *</label>
+                  <input
+                    type="tel"
+                    required
+                    value={newContactPhone}
+                    onChange={(e) => setNewContactPhone(e.target.value)}
+                    placeholder="0901234567"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Email liên hệ *</label>
+                  <input
+                    type="email"
+                    required
+                    value={newContactEmail}
+                    onChange={(e) => setNewContactEmail(e.target.value)}
+                    placeholder="vanhanh@doitac.vn"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Tên Admin đầu tiên *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newAdminName}
+                    onChange={(e) => setNewAdminName(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Email đăng nhập Admin đầu tiên *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={newAdminEmail}
+                    onChange={(e) => setNewAdminEmail(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Ngày hết hạn gói</label>
+                  <input
+                    type="date"
+                    value={newPlanExpiresAt}
+                    onChange={(e) => setNewPlanExpiresAt(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Địa chỉ tổ chức</label>
+                  <input
+                    type="text"
+                    value={newAddress}
+                    onChange={(e) => setNewAddress(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Max custom domain / SK</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={newMaxCustomDomains}
+                    onChange={(e) => setNewMaxCustomDomains(e.target.value)}
+                    placeholder="Mặc định gói"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Ghi chú nội bộ (chỉ Super Admin thấy)
+                </label>
+                <textarea
+                  rows={2}
+                  value={newNotes}
+                  onChange={(e) => setNewNotes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newAllowCustomDomains}
+                  onChange={(e) => setNewAllowCustomDomains(e.target.checked)}
+                />
+                Cho phép tổ chức này thêm Custom Domain
+              </label>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(false)}
+                  className="px-4 py-2 rounded-xl text-slate-600 font-semibold hover:bg-slate-100 cursor-pointer"
+                >
+                  Huỷ
+                </button>
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className="px-5 py-2 rounded-xl text-white font-bold cursor-pointer disabled:opacity-50"
+                  style={{ backgroundColor: "#0A2969" }}
+                >
+                  {creating ? "Đang tạo & gửi mời…" : "Tạo tổ chức & gửi email mời"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* SUSPEND REASON MODAL (§17.8) */}
+      {suspendTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">
+              Tạm khoá tổ chức &ldquo;{suspendTarget.name}&rdquo;
+            </h3>
+            <p className="text-xs text-slate-600">
+              Mọi phiên đăng nhập đang hoạt động của tổ chức sẽ bị thu hồi ngay. Lý do tạm khoá là thông tin nội bộ.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Lý do tạm khoá <span className="text-rose-500">*</span>
+              </label>
+              <textarea
+                rows={3}
+                value={suspendReason}
+                onChange={(e) => setSuspendReason(e.target.value)}
+                placeholder="Nhập lý do tạm khoá…"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSuspendTarget(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Huỷ
+              </button>
+              <button
+                type="button"
+                disabled={suspending || !suspendReason.trim()}
+                onClick={() =>
+                  confirmSuspendOrActivate(suspendTarget.id, "SUSPENDED", suspendReason.trim())
+                }
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              >
+                {suspending ? "Đang khoá…" : "Xác nhận khoá"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PLAN LIMITS MODAL */}
+      {planTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Đổi gói — {planTarget.name}</h3>
+            <form onSubmit={handleSavePlan} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Gói dịch vụ</label>
+                <select
+                  value={editPlan}
+                  onChange={(e) => setEditPlan(e.target.value as any)}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                >
+                  <option value="INTERNAL">INTERNAL</option>
+                  <option value="STANDARD">STANDARD</option>
+                  <option value="PREMIUM">PREMIUM</option>
+                  <option value="CUSTOM">CUSTOM</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Max SK OPEN</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={limitEvents}
+                    onChange={(e) => setLimitEvents(e.target.value)}
+                    placeholder="Mặc định gói"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Max ĐK / SK</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={limitRegs}
+                    onChange={(e) => setLimitRegs(e.target.value)}
+                    placeholder="Mặc định gói"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Max Domain / SK</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={limitDomains}
+                    onChange={(e) => setLimitDomains(e.target.value)}
+                    placeholder="Mặc định gói"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Max Users</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={limitUsers}
+                    onChange={(e) => setLimitUsers(e.target.value)}
+                    placeholder="Mặc định gói"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPlanTarget(null)}
+                  className="px-4 py-2 rounded-xl font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Huỷ
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPlan}
+                  className="px-4 py-2 rounded-xl font-bold text-white cursor-pointer"
+                  style={{ backgroundColor: "#0A2969" }}
+                >
+                  {savingPlan ? "Đang lưu…" : "Lưu gói"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ALERT USERS DRILLDOWN MODAL (§10.6) */}
+      {alertUsersModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-xl border border-slate-200 max-h-[85vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">
+                {alertUsersModal.kind === "pending"
+                  ? "Tài khoản chưa đặt mật khẩu (PENDING / EXPIRED / FAILED)"
+                  : "Tài khoản đang bị khoá tạm do sai mật khẩu"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAlertUsersModal(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {alertUsersModal.loading ? (
+              <div className="py-8 text-center text-xs text-slate-500">Đang tải…</div>
+            ) : alertUsersModal.users.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500">Không có tài khoản nào.</div>
             ) : (
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                    <th className="py-3 px-4 font-bold">Thời gian</th>
-                    <th className="py-3 px-4 font-bold">Hành động</th>
-                    <th className="py-3 px-4 font-bold">Người thực hiện</th>
-                    <th className="py-3 px-4 font-bold">Đối tượng</th>
-                    <th className="py-3 px-4 font-bold">Chi tiết</th>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
+                    <th className="py-2.5 px-3">Người dùng</th>
+                    <th className="py-2.5 px-3">Tổ chức</th>
+                    <th className="py-2.5 px-3">Trạng thái</th>
+                    <th className="py-2.5 px-3 text-right">Xử lý</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {auditLogs.map((log) => (
-                    <tr key={log.id}>
-                      <td className="py-2.5 px-4 text-slate-500 whitespace-nowrap">
-                        {new Date(log.createdAt).toLocaleString("vi-VN", {
-                          timeZone: "Asia/Ho_Chi_Minh",
-                        })}
+                  {alertUsersModal.users.map((u) => (
+                    <tr key={u.id}>
+                      <td className="py-2.5 px-3">
+                        <div className="font-semibold text-slate-900">{u.name}</div>
+                        <div className="text-slate-500">{u.email}</div>
                       </td>
-                      <td className="py-2.5 px-4 font-mono font-bold text-slate-800">
-                        {log.action}
+                      <td className="py-2.5 px-3">
+                        {u.tenantId ? (
+                          <Link
+                            href={`/super/tenants/${u.tenantId}/users/${u.id}`}
+                            className="text-blue-900 font-semibold hover:underline"
+                          >
+                            {u.tenantName || u.tenantSlug}
+                          </Link>
+                        ) : (
+                          "Super Admin"
+                        )}
                       </td>
-                      <td className="py-2.5 px-4">
-                        <div>{log.actorName || "Hệ thống"}</div>
-                        <div className="text-[11px] text-slate-500">{log.actorEmail || ""}</div>
+                      <td className="py-2.5 px-3 font-semibold">
+                        {alertUsersModal.kind === "pending"
+                          ? u.inviteState
+                          : `Khoá đến ${u.lockedUntilAt ? formatVietnamTimestamp(u.lockedUntilAt) : ""}`}
                       </td>
-                      <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600">
-                        {log.entityType}:{log.entityId?.slice(0, 8) || "-"}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-[11px] text-slate-500 max-w-xs truncate">
-                        {JSON.stringify(log.detail || {})}
+                      <td className="py-2.5 px-3 text-right">
+                        {u.tenantId ? (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await fetch(`/api/super/tenants/${u.tenantId}/users/${u.id}`, {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  action:
+                                    alertUsersModal.kind === "pending"
+                                      ? "resend-invite"
+                                      : "unlock",
+                                }),
+                              });
+                              await openAlertUsersDrilldown(alertUsersModal.kind);
+                              await loadTenants();
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-900 font-semibold cursor-pointer"
+                          >
+                            {alertUsersModal.kind === "pending" ? "Gửi lại mời" : "Mở khoá tạm"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await handleSuperAdminAction(u.id, {
+                                action:
+                                  alertUsersModal.kind === "pending"
+                                    ? "resend-invite"
+                                    : "unlock",
+                              });
+                              await openAlertUsersDrilldown(alertUsersModal.kind);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-900 font-semibold cursor-pointer"
+                          >
+                            {alertUsersModal.kind === "pending" ? "Gửi lại mời" : "Mở khoá tạm"}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* CREATE TENANT MODAL */}
-      {createOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCreateTenant}
-            className="bg-white rounded-3xl border border-slate-200 shadow-xl w-full max-w-md p-6 space-y-4 text-xs"
-          >
-            <h2 className="text-lg font-bold text-slate-900">Tạo tổ chức mới</h2>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Tên tổ chức *</label>
-              <input
-                type="text"
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="VD: Công ty ABC"
-                className="w-full px-3 py-2 rounded-xl border border-slate-200"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">
-                Slug (tuỳ chọn — tự sinh nếu để trống)
-              </label>
-              <input
-                type="text"
-                value={newSlug}
-                onChange={(e) => setNewSlug(e.target.value)}
-                placeholder="vd: cong-ty-abc"
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Gói dịch vụ</label>
-              <select
-                value={newPlan}
-                onChange={(e) => setNewPlan(e.target.value as any)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200"
-              >
-                <option value="STANDARD">STANDARD (5 sự kiện mở, 2.000 khách, 10 tài khoản)</option>
-                <option value="PREMIUM">PREMIUM (20 sự kiện mở, 10.000 khách, 50 tài khoản)</option>
-                <option value="CUSTOM">CUSTOM (50 sự kiện mở, 50.000 khách, 100 tài khoản)</option>
-                <option value="INTERNAL">INTERNAL (Không giới hạn)</option>
-              </select>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
-              <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={newAllowCustomDomains}
-                  onChange={(e) => setNewAllowCustomDomains(e.target.checked)}
-                  className="rounded border-slate-300"
-                />
-                <span>Cho phép thêm custom domain</span>
-              </label>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Override maxCustomDomainsPerEvent
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="Theo công tắc / gói"
-                  value={newMaxCustomDomains}
-                  onChange={(e) => setNewMaxCustomDomains(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Họ tên Admin đầu tiên *</label>
-              <input
-                type="text"
-                required
-                value={newAdminName}
-                onChange={(e) => setNewAdminName(e.target.value)}
-                placeholder="Nguyễn Văn A"
-                className="w-full px-3 py-2 rounded-xl border border-slate-200"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Email Admin đầu tiên *</label>
-              <input
-                type="email"
-                required
-                value={newAdminEmail}
-                onChange={(e) => setNewAdminEmail(e.target.value)}
-                placeholder="admin@tencongty.vn"
-                className="w-full px-3 py-2 rounded-xl border border-slate-200"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-200 font-semibold text-slate-700 cursor-pointer"
-              >
-                Huỷ
-              </button>
-              <button
-                type="submit"
-                disabled={creating}
-                className="px-4 py-2 rounded-xl font-bold text-white cursor-pointer disabled:opacity-60"
-                style={{ backgroundColor: "#0A2969" }}
-              >
-                {creating ? "Đang tạo..." : "Tạo tổ chức"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* PLAN / LIMITS MODAL */}
-      {planModalTenant && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleSavePlan}
-            className="bg-white rounded-3xl border border-slate-200 shadow-xl w-full max-w-md p-6 space-y-4 text-xs"
-          >
-            <h2 className="text-lg font-bold text-slate-900">
-              Đổi gói &amp; hạn mức: {planModalTenant.name}
-            </h2>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Gói dịch vụ</label>
-              <select
-                value={editPlan}
-                onChange={(e) => setEditPlan(e.target.value as any)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200"
-              >
-                <option value="INTERNAL">INTERNAL</option>
-                <option value="STANDARD">STANDARD</option>
-                <option value="PREMIUM">PREMIUM</option>
-                <option value="CUSTOM">CUSTOM</option>
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Max SK mở</label>
-                <input
-                  type="number"
-                  min={1}
-                  placeholder="Mặc định"
-                  value={editMaxEvents}
-                  onChange={(e) => setEditMaxEvents(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Max khách/SK</label>
-                <input
-                  type="number"
-                  min={1}
-                  placeholder="Mặc định"
-                  value={editMaxRegs}
-                  onChange={(e) => setEditMaxRegs(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Max Users</label>
-                <input
-                  type="number"
-                  min={1}
-                  placeholder="Mặc định"
-                  value={editMaxUsers}
-                  onChange={(e) => setEditMaxUsers(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="override-max-custom-domains"
-                  className="block font-bold text-slate-700 mb-1"
-                >
-                  Max Custom Domain / SK
-                </label>
-                <input
-                  id="override-max-custom-domains"
-                  type="number"
-                  min={0}
-                  placeholder="Mặc định (0 = khoá)"
-                  value={editMaxCustomDomains}
-                  onChange={(e) => setEditMaxCustomDomains(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setPlanModalTenant(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 font-semibold text-slate-700 cursor-pointer"
-              >
-                Huỷ
-              </button>
-              <button
-                type="submit"
-                disabled={savingPlan}
-                className="px-4 py-2 rounded-xl font-bold text-white cursor-pointer disabled:opacity-60"
-                style={{ backgroundColor: "#0A2969" }}
-              >
-                {savingPlan ? "Đang lưu..." : "Lưu thay đổi"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* OVERVIEW DRAWER / MODAL (API #22) */}
-      {(overview || loadingOverview) && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-xl w-full max-w-lg p-6 space-y-4 text-xs">
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  {loadingOverview ? "Đang tải tổng quan..." : overview?.tenant.name}
-                </h2>
-                {overview && (
-                  <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
-                    {overview.tenant.slug} • Gói {overview.tenant.plan} • {overview.tenant.status}
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setOverview(null)}
-                className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold cursor-pointer"
-              >
-                Đóng
-              </button>
-            </div>
-
-            {overview && (
-              <>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-                    <div className="text-slate-500">Sự kiện đang mở / Tổng</div>
-                    <div className="text-base font-bold text-slate-900 mt-1">
-                      {overview.metrics.events.open} / {overview.metrics.events.total}
-                    </div>
-                  </div>
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-                    <div className="text-slate-500">Đăng ký trong tháng</div>
-                    <div className="text-base font-bold text-slate-900 mt-1">
-                      {overview.metrics.registrations.thisMonth}
-                    </div>
-                  </div>
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-                    <div className="text-slate-500">Tổng đã check-in</div>
-                    <div className="text-base font-bold text-emerald-700 mt-1">
-                      {overview.metrics.registrations.checkedIn} / {overview.metrics.registrations.registered}
-                    </div>
-                  </div>
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-                    <div className="text-slate-500">Tài khoản nội bộ</div>
-                    <div className="text-base font-bold text-slate-900 mt-1">
-                      {overview.metrics.users.active} / {formatLimit(overview.tenant.effectiveLimits.maxUsers)}
-                    </div>
-                  </div>
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-                    <div className="text-slate-500">Số domain đã gắn</div>
-                    <div className="text-base font-bold text-slate-900 mt-1">
-                      {overview.metrics.domainsCount}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-[11px]">
-                  Chế độ bảo mật SaaS: chỉ hiển thị số liệu tổng hợp, không hiển thị danh sách khách hàng hay dữ liệu cá nhân. Lượt xem đã được ghi vào nhật ký kiểm tra.
-                </div>
-              </>
             )}
           </div>
         </div>

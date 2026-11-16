@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, gte, lte } from "drizzle-orm";
 
 export interface AuditLogParams {
   tenantId?: string | null;
@@ -37,6 +37,8 @@ export interface ListAuditLogsOptions {
   actorUserId?: string;
   entityType?: string;
   action?: string;
+  from?: string;
+  to?: string;
   limit?: number;
   offset?: number;
 }
@@ -58,6 +60,12 @@ export async function listAuditLogs(options: ListAuditLogsOptions) {
   }
   if (options.action) {
     conditions.push(eq(schema.auditLogs.action, options.action));
+  }
+  if (options.from) {
+    conditions.push(gte(schema.auditLogs.createdAt, options.from));
+  }
+  if (options.to) {
+    conditions.push(lte(schema.auditLogs.createdAt, options.to));
   }
 
   const query = db

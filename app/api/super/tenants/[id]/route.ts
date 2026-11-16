@@ -4,7 +4,7 @@ import { updateTenant } from "@/lib/super/tenants";
 import { getClientIp } from "@/lib/security/rate-limit";
 
 /**
- * API #21: PATCH /api/super/tenants/[id] (§9.3, §10.6, §17.8, §17.9)
+ * API #21: PATCH /api/super/tenants/[id] (§9.3, §10.6, §17.8, §17.9, §17.11)
  */
 export async function PATCH(
   request: NextRequest,
@@ -20,7 +20,18 @@ export async function PATCH(
       id,
       {
         name: body.name,
+        slug: body.slug,
+        contactName: body.contactName,
+        contactPhone: body.contactPhone,
+        contactEmail: body.contactEmail,
+        address: body.address,
+        notes: body.notes,
+        planStartedAt: body.planStartedAt,
+        planExpiresAt: body.planExpiresAt,
+        allowCustomDomains: body.allowCustomDomains,
+        maxCustomDomainsPerEvent: body.maxCustomDomainsPerEvent,
         status: body.status,
+        suspendedReason: body.suspendedReason,
         plan: body.plan,
         planLimits: body.planLimits,
       },
@@ -34,9 +45,10 @@ export async function PATCH(
       {
         error: {
           code: error.code || "INTERNAL_SERVER_ERROR",
-          message: status === 404 && error.code === "NOT_FOUND"
-            ? "Not Found"
-            : error.message || "Không thể cập nhật tổ chức",
+          message:
+            status === 404 && error.code === "NOT_FOUND"
+              ? "Not Found"
+              : error.message || "Không thể cập nhật tổ chức",
         },
       },
       { status }

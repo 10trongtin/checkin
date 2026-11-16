@@ -1,61 +1,55 @@
-import crypto from "crypto";
-import { createClient } from "@supabase/supabase-js";
-import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
 import { encryptSecret } from "@/lib/crypto/encryption";
-import { sendEmailWithProvider, resolveEmailSettings } from "@/lib/email/service";
-import { escapeHtml } from "@/lib/email/composer";
-import { getPrimaryAdminBaseUrl, invalidateHostCache } from "@/lib/saas/host";
-import { invalidateSystemSettingsCache } from "@/lib/super/system-settings";
+import { invalidateHostCache } from "@/lib/saas/host";
+import {
+  getSystemSettings,
+  invalidateSystemSettingsCache,
+  updateSystemSettings,
+} from "@/lib/super/system-settings";
 import {
   DEFAULT_PLAN_LIMITS,
   getTenantPlanLimits,
   PlanLimits,
 } from "@/lib/saas/limits";
+import { normalizeAndValidateEmail, normalizePhone } from "@/lib/registration/validation";
+import {
+  adminResetTenantUserPassword,
+  computeEffectiveInviteState,
+  getTenantUserDetail,
+  resendTenantUserInvite,
+  unlockTenantUser,
+  updateTenantUser,
+} from "@/lib/admin/users";
+import { sendPasswordResetEmail, sendUserInviteEmail } from "@/lib/auth/emails";
+import { countUserActiveSessions, revokeAllTenantSessions, revokeAllUserSessions } from "@/lib/auth/sessions";
+import { clearUserFailedLogins } from "@/lib/auth/lockout";
 
 export type TenantPlanType = "INTERNAL" | "STANDARD" | "PREMIUM" | "CUSTOM";
 export type TenantStatusType = "ACTIVE" | "SUSPENDED";
+export type ExpiryAlertLevel = "EXPIRED" | "1D" | "7D" | "30D" | "NONE";
 
 export const VALID_PLANS: TenantPlanType[] = ["INTERNAL", "STANDARD", "PREMIUM", "CUSTOM"];
 
 const CUSTOM_DOMAIN_DEFAULT_ACTION = "system.config.custom_domains";
 let cachedAllowNewTenantCustomDomains: boolean | null = null;
 
-/**
- * Reads the system-wide default toggle controlling whether newly created tenants
- * can add custom domains (§10.6, §17.8).
- */
 export async function getAllowNewTenantCustomDomains(): Promise<boolean> {
   if (cachedAllowNewTenantCustomDomains !== null) {
     return cachedAllowNewTenantCustomDomains;
   }
 
-  const [latest] = await db
-    .select({ detail: schema.auditLogs.detail })
-    .from(schema.auditLogs)
-    .where(
-      and(
-        eq(schema.auditLogs.action, CUSTOM_DOMAIN_DEFAULT_ACTION),
-        eq(schema.auditLogs.entityType, "system_config")
-      )
-    )
-    .orderBy(desc(schema.auditLogs.createdAt))
-    .limit(1);
-
-  const detail = (latest?.detail || {}) as Record<string, unknown>;
-  const resolved =
-    typeof detail.allowNewTenantCustomDomains === "boolean"
-      ? detail.allowNewTenantCustomDomains
-      : true;
-  cachedAllowNewTenantCustomDomains = resolved;
-  return resolved;
+  try {
+    const sys = await getSystemSettings();
+    cachedAllowNewTenantCustomDomains = sys.saas.allowNewTenantCustomDomains;
+    return cachedAllowNewTenantCustomDomains;
+  } catch {
+    return true;
+  }
 }
 
-/**
- * Updates the system-wide default toggle for new tenants' custom domains (§10.6).
- */
 export async function setAllowNewTenantCustomDomains(
   actorUserId: string,
   allow: boolean,
@@ -63,6 +57,12 @@ export async function setAllowNewTenantCustomDomains(
 ): Promise<boolean> {
   const nextVal = Boolean(allow);
   cachedAllowNewTenantCustomDomains = nextVal;
+
+  await updateSystemSettings(
+    actorUserId,
+    { saas: { allowNewTenantCustomDomains: nextVal } },
+    ip
+  );
 
   await logAudit({
     tenantId: null,
@@ -114,7 +114,38 @@ function serializeLimits(limits: PlanLimits) {
 }
 
 /**
- * Ensures at least one active SUPER_ADMIN remains in the system (§11).
+ * Returns start of current calendar month in Asia/Ho_Chi_Minh timezone (§10.6).
+ */
+export function getHoChiMinhMonthStartIso(nowDate = new Date()): string {
+  const vnYearMonth = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+  }).format(nowDate);
+  return new Date(`${vnYearMonth}-01T00:00:00+07:00`).toISOString();
+}
+
+/**
+ * Computes plan expiry warning tier (30 / 7 / 1 day / expired) without auto-locking (§17.8, §17.11).
+ */
+export function computePlanExpiryAlert(planExpiresAt: string | null): {
+  level: ExpiryAlertLevel;
+  daysRemaining: number | null;
+} {
+  if (!planExpiresAt) {
+    return { level: "NONE", daysRemaining: null };
+  }
+  const diffMs = new Date(planExpiresAt).getTime() - Date.now();
+  const daysRemaining = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+  if (diffMs <= 0) return { level: "EXPIRED", daysRemaining };
+  if (daysRemaining <= 1) return { level: "1D", daysRemaining };
+  if (daysRemaining <= 7) return { level: "7D", daysRemaining };
+  if (daysRemaining <= 30) return { level: "30D", daysRemaining };
+  return { level: "NONE", daysRemaining };
+}
+
+/**
+ * Ensures at least one active SUPER_ADMIN remains in the system (§11, §10.6).
  */
 export async function assertNotLastActiveSuperAdmin(
   targetUserId: string,
@@ -151,18 +182,45 @@ export async function assertNotLastActiveSuperAdmin(
     throw createSuperError(
       "Không thể hạ quyền hoặc khoá Super Admin đang hoạt động cuối cùng của hệ thống.",
       422,
-      "LAST_SUPER_ADMIN_PROTECTED"
+      "LAST_SUPER_ADMIN"
     );
   }
 }
 
-export async function listTenantsWithStats() {
+export interface ListTenantsQuery {
+  search?: string;
+  plan?: string;
+  status?: string;
+  createdThisMonth?: boolean;
+  expiringSoon?: boolean;
+  sortBy?: "createdAt" | "monthlyRegistrations";
+  sortDir?: "asc" | "desc";
+  page?: number;
+  pageSize?: number;
+}
+
+export async function listTenantsWithStats(query: ListTenantsQuery = {}) {
+  const monthStartIso = getHoChiMinhMonthStartIso();
   const tenantRows = await db
     .select()
     .from(schema.tenants)
     .orderBy(desc(schema.tenants.createdAt));
 
-  const results = [];
+  // Fetch creator names for drilldown
+  const creatorIds = Array.from(
+    new Set(tenantRows.map((t) => t.createdBy).filter((v): v is string => Boolean(v)))
+  );
+  const creatorMap = new Map<string, string>();
+  if (creatorIds.length > 0) {
+    const creators = await db
+      .select({ id: schema.users.id, name: schema.users.name })
+      .from(schema.users)
+      .where(inArray(schema.users.id, creatorIds));
+    for (const c of creators) creatorMap.set(c.id, c.name);
+  }
+
+  // Enrich each tenant with real aggregated usage metrics (Asia/Ho_Chi_Minh month)
+  const enriched = [];
   for (const t of tenantRows) {
     const [eventStats] = await db
       .select({
@@ -176,6 +234,7 @@ export async function listTenantsWithStats() {
       .select({
         activeCount: sql<number>`count(*) filter (where ${schema.users.isActive} = true)::int`,
         totalCount: sql<number>`count(*)::int`,
+        pendingCount: sql<number>`count(*) filter (where ${schema.users.inviteState} <> 'ACCEPTED')::int`,
       })
       .from(schema.users)
       .where(eq(schema.users.tenantId, t.id));
@@ -183,13 +242,22 @@ export async function listTenantsWithStats() {
     const [regStats] = await db
       .select({
         total: sql<number>`count(*)::int`,
+        thisMonth: sql<number>`count(*) filter (where ${schema.registrations.createdAt} >= ${monthStartIso}::timestamptz)::int`,
       })
       .from(schema.registrations)
       .where(eq(schema.registrations.tenantId, t.id));
 
-    const { limits } = await getTenantPlanLimits(t.id);
+    const [domainStats] = await db
+      .select({
+        activeOrPending: sql<number>`count(*) filter (where ${schema.eventDomains.status} <> 'DISABLED')::int`,
+      })
+      .from(schema.eventDomains)
+      .where(eq(schema.eventDomains.tenantId, t.id));
 
-    results.push({
+    const { limits } = await getTenantPlanLimits(t.id);
+    const expiryAlert = computePlanExpiryAlert(t.planExpiresAt);
+
+    enriched.push({
       id: t.id,
       name: t.name,
       slug: t.slug,
@@ -198,6 +266,21 @@ export async function listTenantsWithStats() {
       planLimits: t.planLimits || null,
       effectiveLimits: serializeLimits(limits),
       primaryDomain: t.primaryDomain,
+      contactName: t.contactName,
+      contactPhone: t.contactPhone,
+      contactEmail: t.contactEmail,
+      address: t.address,
+      registrationSource: t.registrationSource,
+      planStartedAt: t.planStartedAt,
+      planExpiresAt: t.planExpiresAt,
+      expiryAlert,
+      allowCustomDomains: t.allowCustomDomains,
+      maxCustomDomainsPerEvent: t.maxCustomDomainsPerEvent,
+      suspendedAt: t.suspendedAt,
+      suspendedBy: t.suspendedBy,
+      suspendedReason: t.suspendedReason,
+      createdBy: t.createdBy,
+      createdByName: t.createdBy ? creatorMap.get(t.createdBy) ?? null : null,
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
       stats: {
@@ -205,12 +288,123 @@ export async function listTenantsWithStats() {
         openEvents: eventStats?.openCount ?? 0,
         usersActive: userStats?.activeCount ?? 0,
         usersTotal: userStats?.totalCount ?? 0,
+        usersPendingInvite: userStats?.pendingCount ?? 0,
         registrationsTotal: regStats?.total ?? 0,
+        registrationsThisMonth: regStats?.thisMonth ?? 0,
+        customDomainsCount: domainStats?.activeOrPending ?? 0,
       },
     });
   }
 
-  return results;
+  // Global KPI counters + alert counts (§10.6)
+  const nowIso = new Date().toISOString();
+  const [userAlertCounts] = await db
+    .select({
+      pendingInvites: sql<number>`count(*) filter (where ${schema.users.inviteState} <> 'ACCEPTED')::int`,
+      tempLocked: sql<number>`count(*) filter (where ${schema.users.lockedUntilAt} IS NOT NULL AND ${schema.users.lockedUntilAt} > ${nowIso}::timestamptz)::int`,
+    })
+    .from(schema.users);
+
+  const summary = {
+    totalTenants: enriched.length,
+    activeTenants: enriched.filter((t) => t.status === "ACTIVE").length,
+    suspendedTenants: enriched.filter((t) => t.status === "SUSPENDED").length,
+    newTenantsThisMonth: enriched.filter((t) => t.createdAt >= monthStartIso).length,
+    expiringTenants: enriched.filter((t) => t.expiryAlert.level !== "NONE").length,
+    pendingInviteUsersCount: userAlertCounts?.pendingInvites ?? 0,
+    tempLockedUsersCount: userAlertCounts?.tempLocked ?? 0,
+  };
+
+  // Apply filters
+  let filtered = enriched;
+  const search = query.search?.trim().toLowerCase();
+  if (search) {
+    filtered = filtered.filter(
+      (t) =>
+        t.name.toLowerCase().includes(search) ||
+        t.slug.toLowerCase().includes(search) ||
+        (t.contactName && t.contactName.toLowerCase().includes(search)) ||
+        (t.contactPhone && t.contactPhone.toLowerCase().includes(search)) ||
+        (t.contactEmail && t.contactEmail.toLowerCase().includes(search))
+    );
+  }
+  if (query.status && query.status !== "ALL") {
+    filtered = filtered.filter((t) => t.status === query.status);
+  }
+  if (query.plan && query.plan !== "ALL") {
+    filtered = filtered.filter((t) => t.plan === query.plan);
+  }
+  if (query.createdThisMonth) {
+    filtered = filtered.filter((t) => t.createdAt >= monthStartIso);
+  }
+  if (query.expiringSoon) {
+    filtered = filtered.filter((t) => t.expiryAlert.level !== "NONE");
+  }
+
+  // Sort
+  const sortBy = query.sortBy === "monthlyRegistrations" ? "monthlyRegistrations" : "createdAt";
+  const sortDir = query.sortDir === "asc" ? 1 : -1;
+  filtered.sort((a, b) => {
+    if (sortBy === "monthlyRegistrations") {
+      return (a.stats.registrationsThisMonth - b.stats.registrationsThisMonth) * sortDir;
+    }
+    return (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()) * sortDir;
+  });
+
+  // Pagination (default 20/page per API #21)
+  const pageSize = Math.min(100, Math.max(1, Number(query.pageSize) || 20));
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(totalPages, Math.max(1, Number(query.page) || 1));
+  const items = filtered.slice((page - 1) * pageSize, page * pageSize);
+
+  return {
+    items,
+    total,
+    page,
+    pageSize,
+    totalPages,
+    summary,
+  };
+}
+
+/**
+ * Clickable KPI alert drilldowns for Super Admin Console (§10.6, §11.1):
+ * lists users with PENDING/EXPIRED/FAILED invites or temporary brute-force locks.
+ */
+export async function listSuperAlertUsers(kind: "pending" | "locked") {
+  const nowIso = new Date().toISOString();
+  const rows = await db
+    .select({
+      id: schema.users.id,
+      tenantId: schema.users.tenantId,
+      tenantName: schema.tenants.name,
+      tenantSlug: schema.tenants.slug,
+      name: schema.users.name,
+      email: schema.users.email,
+      phone: schema.users.phone,
+      role: schema.users.role,
+      isActive: schema.users.isActive,
+      inviteState: schema.users.inviteState,
+      inviteExpiresAt: schema.users.inviteExpiresAt,
+      failedLoginCount: schema.users.failedLoginCount,
+      lockedUntilAt: schema.users.lockedUntilAt,
+      lastLoginAt: schema.users.lastLoginAt,
+    })
+    .from(schema.users)
+    .leftJoin(schema.tenants, eq(schema.users.tenantId, schema.tenants.id))
+    .where(
+      kind === "pending"
+        ? ne(schema.users.inviteState, "ACCEPTED")
+        : sql`${schema.users.lockedUntilAt} IS NOT NULL AND ${schema.users.lockedUntilAt} > ${nowIso}::timestamptz`
+    )
+    .orderBy(desc(schema.users.createdAt))
+    .limit(100);
+
+  return rows.map((r) => ({
+    ...r,
+    inviteState: computeEffectiveInviteState(r.inviteState, r.inviteExpiresAt),
+  }));
 }
 
 export interface CreateTenantInput {
@@ -218,120 +412,18 @@ export interface CreateTenantInput {
   slug?: string;
   plan?: TenantPlanType;
   planLimits?: Partial<PlanLimits> | null;
+  contactName: string;
+  contactPhone: string;
+  contactEmail: string;
+  address?: string | null;
+  notes?: string | null;
+  registrationSource?: string;
+  planStartedAt?: string | null;
+  planExpiresAt?: string | null;
   allowCustomDomains?: boolean;
+  maxCustomDomainsPerEvent?: number | null;
   adminName: string;
   adminEmail: string;
-}
-
-async function provisionAdminInviteViaSystemEmail(params: {
-  tenantName: string;
-  adminName: string;
-  adminEmail: string;
-  userId: string;
-}): Promise<{
-  sent: boolean;
-  mode: "SUPABASE_INVITE_EMAIL" | "MANUAL_PASSWORD_SETUP_REQUIRED";
-  message: string;
-}> {
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!supabaseUrl || !serviceRoleKey) {
-    return {
-      sent: false,
-      mode: "MANUAL_PASSWORD_SETUP_REQUIRED",
-      message:
-        "Đã tạo tài khoản Admin trong hệ thống; chưa cấu hình SUPABASE_SERVICE_ROLE_KEY để cấp link kích hoạt tự động.",
-    };
-  }
-
-  try {
-    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-
-    const randomTempPassword = crypto.randomBytes(24).toString("base64url");
-    let authUserId: string | null = null;
-
-    const createRes = await supabaseAdmin.auth.admin.createUser({
-      email: params.adminEmail,
-      password: randomTempPassword,
-      email_confirm: true,
-      user_metadata: { name: params.adminName },
-    });
-
-    if (createRes.data?.user?.id) {
-      authUserId = createRes.data.user.id;
-    }
-
-    if (authUserId) {
-      await db
-        .update(schema.users)
-        .set({ authUserId })
-        .where(eq(schema.users.id, params.userId));
-    }
-
-    const adminBase = getPrimaryAdminBaseUrl();
-    const linkRes = await supabaseAdmin.auth.admin.generateLink({
-      type: "recovery",
-      email: params.adminEmail,
-      options: { redirectTo: `${adminBase}/login` },
-    });
-
-    const actionLink = linkRes.data?.properties?.action_link;
-    if (!actionLink) {
-      return {
-        sent: false,
-        mode: "MANUAL_PASSWORD_SETUP_REQUIRED",
-        message: "Đã tạo Supabase Auth user nhưng không sinh được liên kết đặt mật khẩu.",
-      };
-    }
-
-    // Send via SYSTEM email settings (never touches event email_logs per §17.8)
-    const sysEmail = await resolveEmailSettings(null);
-    const subject = `Kích hoạt tài khoản quản trị — ${params.tenantName}`;
-    const html = `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
-      <h2 style="color:#0A2969;margin-top:0">Chào mừng đến với Picity Check-in</h2>
-      <p>Kính gửi <strong>${escapeHtml(params.adminName)}</strong>,</p>
-      <p>Tổ chức <strong>${escapeHtml(params.tenantName)}</strong> vừa được khởi tạo trên hệ thống. Liên kết đặt mật khẩu có hiệu lực trong 48 giờ:</p>
-      <p style="margin:24px 0"><a href="${escapeHtml(actionLink)}" style="background:#0A2969;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold">Đặt mật khẩu và đăng nhập</a></p>
-      <p style="font-size:12px;color:#64748b">Nếu bạn không yêu cầu tài khoản này, vui lòng bỏ qua email.</p>
-    </div>`;
-    const text = `Chào mừng ${params.adminName} đến với ${params.tenantName}. Đặt mật khẩu đăng nhập tại: ${actionLink}`;
-
-    const sentRes = await sendEmailWithProvider(
-      {
-        to: params.adminEmail,
-        fromName: sysEmail.fromName,
-        fromEmail: sysEmail.fromEmail,
-        replyTo: sysEmail.replyTo || undefined,
-        subject,
-        html,
-        text,
-      },
-      sysEmail
-    );
-
-    if (sentRes.success) {
-      return {
-        sent: true,
-        mode: "SUPABASE_INVITE_EMAIL",
-        message: "Đã tạo tài khoản Supabase Auth và gửi email kích hoạt.",
-      };
-    }
-
-    return {
-      sent: false,
-      mode: "MANUAL_PASSWORD_SETUP_REQUIRED",
-      message: sentRes.errorMessage || "Chưa gửi được email kích hoạt qua cấu hình hệ thống.",
-    };
-  } catch (err: any) {
-    return {
-      sent: false,
-      mode: "MANUAL_PASSWORD_SETUP_REQUIRED",
-      message: err?.message || "Không thể khởi tạo tự động qua Supabase Admin.",
-    };
-  }
 }
 
 export async function createTenantWithAdmin(
@@ -340,28 +432,74 @@ export async function createTenantWithAdmin(
   ip?: string | null
 ) {
   const cleanName = input.name?.trim();
+  const cleanContactName = input.contactName?.trim();
+  const cleanContactPhoneRaw = input.contactPhone?.trim();
+  const cleanContactEmailRaw = input.contactEmail?.trim();
   const cleanAdminName = input.adminName?.trim();
   const cleanAdminEmail = input.adminEmail?.trim().toLowerCase();
   const plan = input.plan || "STANDARD";
 
-  if (!cleanName || !cleanAdminName || !cleanAdminEmail) {
+  if (
+    !cleanName ||
+    cleanName.length < 2 ||
+    cleanName.length > 150 ||
+    !cleanContactName ||
+    !cleanContactPhoneRaw ||
+    !cleanContactEmailRaw ||
+    !cleanAdminName ||
+    !cleanAdminEmail
+  ) {
     throw createSuperError(
-      "Tên tổ chức, tên Admin và email Admin là bắt buộc",
+      "Vui lòng nhập đầy đủ Tên tổ chức, Người liên hệ, SĐT liên hệ, Email liên hệ và Tên/Email Admin đầu tiên.",
       422,
       "VALIDATION_ERROR"
     );
   }
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanAdminEmail)) {
-    throw createSuperError("Email Admin không đúng định dạng", 422, "INVALID_EMAIL");
+  const phoneCheck = normalizePhone(cleanContactPhoneRaw);
+  if (!phoneCheck.valid) {
+    throw createSuperError(
+      "Số điện thoại liên hệ phải là 10 chữ số Việt Nam (bắt đầu bằng 0).",
+      422,
+      "VALIDATION_ERROR"
+    );
+  }
+
+  const contactEmailCheck = normalizeAndValidateEmail(cleanContactEmailRaw);
+  if (!contactEmailCheck.valid) {
+    throw createSuperError("Email liên hệ không đúng định dạng.", 422, "VALIDATION_ERROR");
+  }
+
+  const adminEmailCheck = normalizeAndValidateEmail(cleanAdminEmail);
+  if (!adminEmailCheck.valid) {
+    throw createSuperError("Email Admin đầu tiên không đúng định dạng.", 422, "VALIDATION_ERROR");
   }
 
   if (!VALID_PLANS.includes(plan)) {
-    throw createSuperError("Gói dịch vụ không hợp lệ", 422, "INVALID_PLAN");
+    throw createSuperError("Gói dịch vụ không hợp lệ.", 422, "INVALID_PLAN");
+  }
+
+  const source = (input.registrationSource || "MANUAL").trim().toUpperCase();
+  if (source !== "MANUAL") {
+    throw createSuperError(
+      "Phase 1 chỉ hỗ trợ nguồn đăng ký MANUAL (do Super Admin tạo).",
+      422,
+      "VALIDATION_ERROR"
+    );
   }
 
   let slug = input.slug ? slugifyTenant(input.slug) : slugifyTenant(cleanName);
-  if (!slug) slug = `tenant-${Date.now()}`;
+  if (input.slug) {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length < 3 || slug.length > 100) {
+      throw createSuperError(
+        "Slug tổ chức phải dạng kebab-case (chữ thường, số, dấu gạch ngang), 3–100 ký tự.",
+        422,
+        "VALIDATION_ERROR"
+      );
+    }
+  } else {
+    if (!slug || slug.length < 3) slug = `tenant-${Date.now()}`;
+  }
 
   const [existingSlug] = await db
     .select({ id: schema.tenants.id })
@@ -371,7 +509,7 @@ export async function createTenantWithAdmin(
 
   if (existingSlug) {
     if (input.slug) {
-      throw createSuperError("Slug tổ chức này đã tồn tại", 409, "TENANT_SLUG_EXISTS");
+      throw createSuperError("Slug tổ chức này đã tồn tại.", 409, "TENANT_SLUG_TAKEN");
     }
     slug = `${slug}-${Math.floor(1000 + Math.random() * 9000)}`;
   }
@@ -379,21 +517,29 @@ export async function createTenantWithAdmin(
   const [existingUser] = await db
     .select({ id: schema.users.id })
     .from(schema.users)
-    .where(eq(schema.users.email, cleanAdminEmail))
+    .where(eq(schema.users.email, adminEmailCheck.normalized))
     .limit(1);
 
   if (existingUser) {
-    throw createSuperError("Email Admin đã tồn tại trên hệ thống", 409, "EMAIL_EXISTS");
+    throw createSuperError(
+      "Email Admin đã thuộc về một tài khoản khác trên hệ thống.",
+      409,
+      "ADMIN_EMAIL_TAKEN"
+    );
   }
 
-  let effectivePlanLimits: Partial<PlanLimits> | null = input.planLimits ? { ...input.planLimits } : null;
+  const defaultAllowCustomDomains = await getAllowNewTenantCustomDomains();
+  const effectiveAllowCustomDomains =
+    input.allowCustomDomains !== undefined
+      ? Boolean(input.allowCustomDomains)
+      : defaultAllowCustomDomains;
+
+  let effectivePlanLimits: Partial<PlanLimits> | null = input.planLimits
+    ? { ...input.planLimits }
+    : null;
   if (effectivePlanLimits?.maxCustomDomainsPerEvent === undefined) {
-    const allowCustomDomains =
-      input.allowCustomDomains !== undefined
-        ? Boolean(input.allowCustomDomains)
-        : await getAllowNewTenantCustomDomains();
     const basePlanLimits = DEFAULT_PLAN_LIMITS[plan] || DEFAULT_PLAN_LIMITS.STANDARD;
-    if (!allowCustomDomains) {
+    if (!effectiveAllowCustomDomains) {
       effectivePlanLimits = { ...(effectivePlanLimits || {}), maxCustomDomainsPerEvent: 0 };
     } else if (basePlanLimits.maxCustomDomainsPerEvent === 0) {
       effectivePlanLimits = { ...(effectivePlanLimits || {}), maxCustomDomainsPerEvent: 1 };
@@ -409,6 +555,19 @@ export async function createTenantWithAdmin(
         status: "ACTIVE",
         plan,
         planLimits: effectivePlanLimits,
+        contactName: cleanContactName,
+        contactPhone: phoneCheck.normalized,
+        contactEmail: contactEmailCheck.normalized,
+        address: input.address?.trim() || null,
+        notes: input.notes?.trim() || null,
+        registrationSource: "MANUAL",
+        planStartedAt: input.planStartedAt || new Date().toISOString(),
+        planExpiresAt: input.planExpiresAt || null,
+        allowCustomDomains: effectiveAllowCustomDomains,
+        maxCustomDomainsPerEvent:
+          input.maxCustomDomainsPerEvent !== undefined && input.maxCustomDomainsPerEvent !== null
+            ? Math.max(0, Math.floor(Number(input.maxCustomDomainsPerEvent)))
+            : effectivePlanLimits?.maxCustomDomainsPerEvent ?? null,
         brandConfig: {
           primaryColor: "#0A2969",
           secondaryColor: "#00D2D3",
@@ -423,13 +582,24 @@ export async function createTenantWithAdmin(
       .values({
         tenantId: tenant.id,
         name: cleanAdminName,
-        email: cleanAdminEmail,
+        email: adminEmailCheck.normalized,
         role: "ADMIN",
-        isActive: true,
+        isActive: false,
+        inviteState: "PENDING",
+        createdBy: actorUserId,
       })
       .returning();
 
     return { tenant, adminUser };
+  });
+
+  const inviteStatus = await sendUserInviteEmail({
+    userId: created.adminUser.id,
+    name: created.adminUser.name,
+    email: created.adminUser.email,
+    authUserId: created.adminUser.authUserId,
+    tenantName: created.tenant.name,
+    actorUserId,
   });
 
   await logAudit({
@@ -442,19 +612,17 @@ export async function createTenantWithAdmin(
       name: created.tenant.name,
       slug: created.tenant.slug,
       plan: created.tenant.plan,
-      adminEmail: cleanAdminEmail,
+      contactName: created.tenant.contactName,
+      contactPhone: created.tenant.contactPhone,
+      contactEmail: created.tenant.contactEmail,
+      adminEmail: adminEmailCheck.normalized,
+      inviteSent: inviteStatus.sent,
+      inviteState: inviteStatus.inviteState,
     },
     ip,
   });
 
   invalidateHostCache();
-
-  const inviteStatus = await provisionAdminInviteViaSystemEmail({
-    tenantName: created.tenant.name,
-    adminName: created.adminUser.name,
-    adminEmail: created.adminUser.email,
-    userId: created.adminUser.id,
-  });
 
   const { limits } = await getTenantPlanLimits(created.tenant.id);
 
@@ -468,6 +636,9 @@ export async function createTenantWithAdmin(
       name: created.adminUser.name,
       email: created.adminUser.email,
       role: created.adminUser.role,
+      isActive: created.adminUser.isActive,
+      inviteState: inviteStatus.inviteState,
+      inviteExpiresAt: inviteStatus.expiresAt,
     },
     inviteStatus,
   };
@@ -475,7 +646,18 @@ export async function createTenantWithAdmin(
 
 export interface UpdateTenantInput {
   name?: string;
+  slug?: string;
+  contactName?: string;
+  contactPhone?: string;
+  contactEmail?: string;
+  address?: string | null;
+  notes?: string | null;
+  planStartedAt?: string | null;
+  planExpiresAt?: string | null;
+  allowCustomDomains?: boolean;
+  maxCustomDomainsPerEvent?: number | null;
   status?: TenantStatusType;
+  suspendedReason?: string;
   plan?: TenantPlanType;
   planLimits?: Partial<PlanLimits> | null;
 }
@@ -504,20 +686,133 @@ export async function updateTenant(
     throw createSuperError("Trạng thái tổ chức không hợp lệ", 422, "INVALID_STATUS");
   }
 
+  // Suspend requires mandatory suspendedReason (§17.8)
+  if (input.status === "SUSPENDED" && existing.status !== "SUSPENDED") {
+    if (!input.suspendedReason || !input.suspendedReason.trim()) {
+      throw createSuperError(
+        "Vui lòng nhập lý do tạm khoá tổ chức.",
+        422,
+        "SUSPENDED_REASON_REQUIRED"
+      );
+    }
+  }
+
   const updateFields: Record<string, any> = {
     updatedAt: new Date().toISOString(),
   };
 
   if (input.name !== undefined) {
     const trimmed = input.name.trim();
-    if (!trimmed) {
-      throw createSuperError("Tên tổ chức không được để trống", 422, "VALIDATION_ERROR");
+    if (trimmed.length < 2 || trimmed.length > 150) {
+      throw createSuperError("Tên tổ chức phải từ 2 đến 150 ký tự.", 422, "VALIDATION_ERROR");
     }
     updateFields.name = trimmed;
   }
-  if (input.status !== undefined) updateFields.status = input.status;
+
+  if (input.slug !== undefined) {
+    const cleanSlug = slugifyTenant(input.slug);
+    if (cleanSlug !== existing.slug) {
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cleanSlug) || cleanSlug.length < 3 || cleanSlug.length > 100) {
+        throw createSuperError(
+          "Slug tổ chức phải dạng kebab-case, 3–100 ký tự.",
+          422,
+          "VALIDATION_ERROR"
+        );
+      }
+
+      const [openEvent] = await db
+        .select({ id: schema.events.id })
+        .from(schema.events)
+        .where(and(eq(schema.events.tenantId, tenantId), eq(schema.events.status, "OPEN")))
+        .limit(1);
+
+      if (openEvent) {
+        throw createSuperError(
+          "Không thể đổi slug khi tổ chức đã có sự kiện đang OPEN.",
+          422,
+          "SLUG_LOCKED"
+        );
+      }
+
+      const [slugTaken] = await db
+        .select({ id: schema.tenants.id })
+        .from(schema.tenants)
+        .where(and(eq(schema.tenants.slug, cleanSlug), ne(schema.tenants.id, tenantId)))
+        .limit(1);
+
+      if (slugTaken) {
+        throw createSuperError("Slug tổ chức này đã tồn tại.", 409, "TENANT_SLUG_TAKEN");
+      }
+
+      updateFields.slug = cleanSlug;
+    }
+  }
+
+  if (input.contactName !== undefined) {
+    const clean = input.contactName.trim();
+    if (!clean) {
+      throw createSuperError("Tên người liên hệ không được để trống.", 422, "VALIDATION_ERROR");
+    }
+    updateFields.contactName = clean;
+  }
+
+  if (input.contactPhone !== undefined) {
+    const phoneCheck = normalizePhone(input.contactPhone.trim());
+    if (!phoneCheck.valid) {
+      throw createSuperError(
+        "Số điện thoại liên hệ phải là 10 chữ số Việt Nam (bắt đầu bằng 0).",
+        422,
+        "VALIDATION_ERROR"
+      );
+    }
+    updateFields.contactPhone = phoneCheck.normalized;
+  }
+
+  if (input.contactEmail !== undefined) {
+    const emailCheck = normalizeAndValidateEmail(input.contactEmail.trim());
+    if (!emailCheck.valid) {
+      throw createSuperError("Email liên hệ không đúng định dạng.", 422, "VALIDATION_ERROR");
+    }
+    updateFields.contactEmail = emailCheck.normalized;
+  }
+
+  if (input.address !== undefined) updateFields.address = input.address?.trim() || null;
+  if (input.notes !== undefined) updateFields.notes = input.notes?.trim() || null;
+  if (input.planStartedAt !== undefined) updateFields.planStartedAt = input.planStartedAt || null;
+  if (input.planExpiresAt !== undefined) updateFields.planExpiresAt = input.planExpiresAt || null;
+  if (input.allowCustomDomains !== undefined) {
+    updateFields.allowCustomDomains = Boolean(input.allowCustomDomains);
+  }
+  if (input.maxCustomDomainsPerEvent !== undefined) {
+    updateFields.maxCustomDomainsPerEvent =
+      input.maxCustomDomainsPerEvent === null
+        ? null
+        : Math.max(0, Math.floor(Number(input.maxCustomDomainsPerEvent)));
+  }
   if (input.plan !== undefined) updateFields.plan = input.plan;
-  if (input.planLimits !== undefined) updateFields.planLimits = input.planLimits;
+  if (input.planLimits !== undefined) {
+    updateFields.planLimits = input.planLimits;
+    if (
+      input.planLimits?.maxCustomDomainsPerEvent !== undefined &&
+      input.maxCustomDomainsPerEvent === undefined
+    ) {
+      const syncedMax = Math.max(0, Math.floor(Number(input.planLimits.maxCustomDomainsPerEvent)));
+      updateFields.maxCustomDomainsPerEvent = syncedMax;
+      if (syncedMax > 0 && input.allowCustomDomains === undefined) {
+        updateFields.allowCustomDomains = true;
+      }
+    }
+  }
+
+  if (input.status !== undefined) {
+    updateFields.status = input.status;
+    if (input.status === "SUSPENDED" && existing.status !== "SUSPENDED") {
+      updateFields.suspendedAt = new Date().toISOString();
+      updateFields.suspendedBy = actorUserId;
+      updateFields.suspendedReason = input.suspendedReason!.trim();
+    }
+    // Note (§9.1): When reactivating (ACTIVE), keep suspendedAt/By/Reason history intact!
+  }
 
   const [updated] = await db
     .update(schema.tenants)
@@ -525,7 +820,12 @@ export async function updateTenant(
     .where(eq(schema.tenants.id, tenantId))
     .returning();
 
-  // Record specific audit actions per §10.6 / §17.8
+  // Immediate session revocation when suspended (§17.8, §12.3)
+  let revokedSessionsCount = 0;
+  if (input.status === "SUSPENDED" && existing.status !== "SUSPENDED") {
+    revokedSessionsCount = await revokeAllTenantSessions(tenantId, "TENANT_SUSPENDED");
+  }
+
   if (input.status && input.status !== existing.status) {
     await logAudit({
       tenantId,
@@ -536,6 +836,8 @@ export async function updateTenant(
       detail: {
         previousStatus: existing.status,
         newStatus: input.status,
+        reason: input.suspendedReason?.trim() || updated.suspendedReason || null,
+        revokedSessionsCount,
       },
       ip,
     });
@@ -543,7 +845,10 @@ export async function updateTenant(
 
   if (
     (input.plan && input.plan !== existing.plan) ||
-    input.planLimits !== undefined
+    input.planLimits !== undefined ||
+    input.planExpiresAt !== undefined ||
+    input.allowCustomDomains !== undefined ||
+    input.maxCustomDomainsPerEvent !== undefined
   ) {
     await logAudit({
       tenantId,
@@ -554,25 +859,33 @@ export async function updateTenant(
       detail: {
         previousPlan: existing.plan,
         newPlan: updated.plan,
-        planLimits: updated.planLimits,
+        previousLimits: existing.planLimits,
+        newLimits: updated.planLimits,
+        previousExpiresAt: existing.planExpiresAt,
+        newExpiresAt: updated.planExpiresAt,
+        allowCustomDomains: updated.allowCustomDomains,
+        maxCustomDomainsPerEvent: updated.maxCustomDomainsPerEvent,
       },
       ip,
     });
   }
 
-  if (
-    (!input.status || input.status === existing.status) &&
-    (!input.plan || input.plan === existing.plan) &&
-    input.planLimits === undefined &&
-    input.name !== undefined
-  ) {
+  const profileChangedKeys = (
+    ["name", "slug", "contactName", "contactPhone", "contactEmail", "address", "notes"] as const
+  ).filter((k) => input[k] !== undefined && updated[k] !== existing[k]);
+
+  if (profileChangedKeys.length > 0) {
     await logAudit({
       tenantId,
       actorUserId,
       action: "tenant.update",
       entityType: "tenant",
       entityId: tenantId,
-      detail: { name: updated.name },
+      detail: {
+        changedFields: profileChangedKeys,
+        before: Object.fromEntries(profileChangedKeys.map((k) => [k, existing[k]])),
+        after: Object.fromEntries(profileChangedKeys.map((k) => [k, updated[k]])),
+      },
       ip,
     });
   }
@@ -587,7 +900,80 @@ export async function updateTenant(
 }
 
 /**
- * API #22: Aggregated overview of a tenant (NO attendee PII, writes audit log per §10.6, §17.8).
+ * Re-sends 48h invite link for the tenant's first/specified unaccepted Admin (§17.8).
+ */
+export async function resendTenantAdminInvite(
+  actorUserId: string,
+  tenantId: string,
+  targetUserId?: string,
+  ip?: string | null
+) {
+  const [tenant] = await db
+    .select()
+    .from(schema.tenants)
+    .where(eq(schema.tenants.id, tenantId))
+    .limit(1);
+  if (!tenant) {
+    throw createSuperError("Tổ chức không tồn tại", 404, "TENANT_NOT_FOUND");
+  }
+
+  const targetRows = await db
+    .select()
+    .from(schema.users)
+    .where(
+      targetUserId
+        ? and(eq(schema.users.tenantId, tenantId), eq(schema.users.id, targetUserId))
+        : and(eq(schema.users.tenantId, tenantId), eq(schema.users.role, "ADMIN"))
+    )
+    .orderBy(schema.users.createdAt)
+    .limit(5);
+
+  const targetUser =
+    targetRows.find((u) => u.inviteState !== "ACCEPTED") || targetRows[0];
+
+  if (!targetUser) {
+    throw createSuperError("Không tìm thấy tài khoản Admin của tổ chức.", 404, "USER_NOT_FOUND");
+  }
+  if (targetUser.inviteState === "ACCEPTED") {
+    throw createSuperError(
+      "Tài khoản Admin này đã đặt mật khẩu. Hãy dùng Đặt lại mật khẩu.",
+      422,
+      "ALREADY_ACCEPTED"
+    );
+  }
+
+  const inviteStatus = await sendUserInviteEmail({
+    userId: targetUser.id,
+    name: targetUser.name,
+    email: targetUser.email,
+    authUserId: targetUser.authUserId,
+    tenantName: tenant.name,
+    actorUserId,
+  });
+
+  await logAudit({
+    tenantId,
+    actorUserId,
+    action: "tenant.invite.resend",
+    entityType: "user",
+    entityId: targetUser.id,
+    detail: {
+      email: targetUser.email,
+      sent: inviteStatus.sent,
+      inviteState: inviteStatus.inviteState,
+    },
+    ip,
+  });
+
+  return {
+    userId: targetUser.id,
+    email: targetUser.email,
+    inviteStatus,
+  };
+}
+
+/**
+ * API #22: Full 4-block aggregated overview of a tenant (NO attendee PII, §10.6, §17.8).
  */
 export async function getTenantOverview(
   actorUserId: string,
@@ -604,9 +990,7 @@ export async function getTenantOverview(
     throw createSuperError("Tổ chức không tồn tại", 404, "TENANT_NOT_FOUND");
   }
 
-  const startOfMonth = new Date();
-  startOfMonth.setUTCDate(1);
-  startOfMonth.setUTCHours(0, 0, 0, 0);
+  const monthStartIso = getHoChiMinhMonthStartIso();
 
   const [eventCounts] = await db
     .select({
@@ -624,18 +1008,46 @@ export async function getTenantOverview(
       total: sql<number>`count(*)::int`,
       registered: sql<number>`count(*) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN'))::int`,
       checkedIn: sql<number>`count(*) filter (where ${schema.registrations.status} = 'CHECKED_IN')::int`,
-      thisMonth: sql<number>`count(*) filter (where ${schema.registrations.createdAt} >= ${startOfMonth.toISOString()})::int`,
+      thisMonth: sql<number>`count(*) filter (where ${schema.registrations.createdAt} >= ${monthStartIso}::timestamptz)::int`,
     })
     .from(schema.registrations)
     .where(eq(schema.registrations.tenantId, tenantId));
 
-  const [userCounts] = await db
+  const [emailMonthCounts] = await db
     .select({
-      total: sql<number>`count(*)::int`,
-      active: sql<number>`count(*) filter (where ${schema.users.isActive} = true)::int`,
+      sent: sql<number>`count(*) filter (where ${schema.emailLogs.status} = 'SENT' AND ${schema.emailLogs.createdAt} >= ${monthStartIso}::timestamptz)::int`,
+      failed: sql<number>`count(*) filter (where ${schema.emailLogs.status} in ('FAILED', 'BOUNCED') AND ${schema.emailLogs.createdAt} >= ${monthStartIso}::timestamptz)::int`,
+    })
+    .from(schema.emailLogs)
+    .where(eq(schema.emailLogs.tenantId, tenantId));
+
+  const tenantUsersRaw = await db
+    .select({
+      id: schema.users.id,
+      name: schema.users.name,
+      email: schema.users.email,
+      phone: schema.users.phone,
+      role: schema.users.role,
+      isActive: schema.users.isActive,
+      inviteState: schema.users.inviteState,
+      inviteExpiresAt: schema.users.inviteExpiresAt,
+      mustChangePassword: schema.users.mustChangePassword,
+      lockedUntilAt: schema.users.lockedUntilAt,
+      lastLoginAt: schema.users.lastLoginAt,
+      createdAt: schema.users.createdAt,
     })
     .from(schema.users)
-    .where(eq(schema.users.tenantId, tenantId));
+    .where(eq(schema.users.tenantId, tenantId))
+    .orderBy(schema.users.createdAt);
+
+  const users = tenantUsersRaw.map((u) => ({
+    ...u,
+    inviteState: computeEffectiveInviteState(u.inviteState, u.inviteExpiresAt),
+    lockedUntilAt:
+      u.lockedUntilAt && new Date(u.lockedUntilAt).getTime() > Date.now()
+        ? u.lockedUntilAt
+        : null,
+  }));
 
   const domainRows = await db
     .select({
@@ -643,11 +1055,29 @@ export async function getTenantOverview(
       hostname: schema.eventDomains.hostname,
       type: schema.eventDomains.type,
       status: schema.eventDomains.status,
+      sslStatus: schema.eventDomains.sslStatus,
+      isPrimary: schema.eventDomains.isPrimary,
+      lastError: schema.eventDomains.lastError,
     })
     .from(schema.eventDomains)
     .where(eq(schema.eventDomains.tenantId, tenantId));
 
+  const tenantAudits = await logAuditSafeFetch(tenantId);
+  const planHistory = tenantAudits
+    .filter((a) => a.action === "tenant.plan.change")
+    .map((a) => ({
+      id: a.id,
+      createdAt: a.createdAt,
+      actorName: a.actorName,
+      actorEmail: a.actorEmail,
+      detail: a.detail,
+    }));
+
   const { limits } = await getTenantPlanLimits(tenantId);
+  const registeredCount = regCounts?.registered ?? 0;
+  const checkedInCount = regCounts?.checkedIn ?? 0;
+  const attendanceRatePct =
+    registeredCount > 0 ? Math.round((checkedInCount / registeredCount) * 1000) / 10 : null;
 
   await logAudit({
     tenantId,
@@ -671,17 +1101,333 @@ export async function getTenantOverview(
       plan: tenant.plan,
       planLimits: tenant.planLimits || null,
       effectiveLimits: serializeLimits(limits),
+      primaryDomain: tenant.primaryDomain,
+      contactName: tenant.contactName,
+      contactPhone: tenant.contactPhone,
+      contactEmail: tenant.contactEmail,
+      address: tenant.address,
+      notes: tenant.notes,
+      registrationSource: tenant.registrationSource,
+      planStartedAt: tenant.planStartedAt,
+      planExpiresAt: tenant.planExpiresAt,
+      expiryAlert: computePlanExpiryAlert(tenant.planExpiresAt),
+      allowCustomDomains: tenant.allowCustomDomains,
+      maxCustomDomainsPerEvent: tenant.maxCustomDomainsPerEvent,
+      suspendedAt: tenant.suspendedAt,
+      suspendedBy: tenant.suspendedBy,
+      suspendedReason: tenant.suspendedReason,
+      hasOpenEvents: (eventCounts?.open ?? 0) > 0,
       createdAt: tenant.createdAt,
       updatedAt: tenant.updatedAt,
     },
+    planHistory,
     metrics: {
       events: eventCounts || { total: 0, open: 0, draft: 0, closed: 0, archived: 0 },
-      registrations: regCounts || { total: 0, registered: 0, checkedIn: 0, thisMonth: 0 },
-      users: userCounts || { total: 0, active: 0 },
+      registrations: {
+        ...(regCounts || { total: 0, registered: 0, checkedIn: 0, thisMonth: 0 }),
+        attendanceRatePct,
+      },
+      emailThisMonth: emailMonthCounts || { sent: 0, failed: 0 },
+      users: {
+        total: users.length,
+        active: users.filter((u) => u.isActive).length,
+      },
       domainsCount: domainRows.length,
     },
     domains: domainRows,
+    users,
+    auditLogs: tenantAudits,
   };
+}
+
+async function logAuditSafeFetch(tenantId: string) {
+  return await db
+    .select({
+      id: schema.auditLogs.id,
+      action: schema.auditLogs.action,
+      entityType: schema.auditLogs.entityType,
+      entityId: schema.auditLogs.entityId,
+      detail: schema.auditLogs.detail,
+      ip: schema.auditLogs.ip,
+      createdAt: schema.auditLogs.createdAt,
+      actorName: schema.users.name,
+      actorEmail: schema.users.email,
+    })
+    .from(schema.auditLogs)
+    .leftJoin(schema.users, eq(schema.auditLogs.actorUserId, schema.users.id))
+    .where(eq(schema.auditLogs.tenantId, tenantId))
+    .orderBy(desc(schema.auditLogs.createdAt))
+    .limit(50);
+}
+
+/**
+ * Super Admin user detail & audit drilldown for any tenant's user (§10.6, §11.1).
+ */
+export async function getSuperTenantUserDetail(
+  actorUserId: string,
+  tenantId: string,
+  targetUserId: string,
+  ip?: string | null
+) {
+  const detail = await getTenantUserDetail(tenantId, targetUserId);
+  await logAudit({
+    tenantId,
+    actorUserId,
+    action: "super.tenant_user.view",
+    entityType: "user",
+    entityId: targetUserId,
+    ip,
+  });
+  return detail;
+}
+
+/**
+ * Super Admin interventions on a tenant user: resend-invite, reset-password, unlock, lock/activate (§10.6, §11.1).
+ */
+export async function superHandleTenantUserAction(
+  actorUserId: string,
+  tenantId: string,
+  targetUserId: string,
+  action: "resend-invite" | "reset-password" | "unlock" | "lock" | "activate"
+) {
+  if (action === "resend-invite") {
+    return await resendTenantUserInvite(tenantId, actorUserId, targetUserId);
+  }
+  if (action === "reset-password") {
+    return await adminResetTenantUserPassword(tenantId, actorUserId, targetUserId);
+  }
+  if (action === "unlock") {
+    return await unlockTenantUser(tenantId, actorUserId, targetUserId);
+  }
+  return await updateTenantUser(tenantId, actorUserId, targetUserId, {
+    isActive: action === "activate",
+  });
+}
+
+// -----------------------------------------------------------------------------
+// API #34: Super Admin Account Management (§10.6, §11)
+// -----------------------------------------------------------------------------
+
+export async function listSuperAdmins() {
+  const rows = await db
+    .select({
+      id: schema.users.id,
+      name: schema.users.name,
+      email: schema.users.email,
+      phone: schema.users.phone,
+      isActive: schema.users.isActive,
+      inviteState: schema.users.inviteState,
+      inviteExpiresAt: schema.users.inviteExpiresAt,
+      lockedUntilAt: schema.users.lockedUntilAt,
+      lastLoginAt: schema.users.lastLoginAt,
+      createdAt: schema.users.createdAt,
+    })
+    .from(schema.users)
+    .where(eq(schema.users.role, "SUPER_ADMIN"))
+    .orderBy(schema.users.createdAt);
+
+  const enriched = [];
+  for (const r of rows) {
+    const activeSessionsCount = await countUserActiveSessions(r.id);
+    enriched.push({
+      ...r,
+      inviteState: computeEffectiveInviteState(r.inviteState, r.inviteExpiresAt),
+      lockedUntilAt:
+        r.lockedUntilAt && new Date(r.lockedUntilAt).getTime() > Date.now()
+          ? r.lockedUntilAt
+          : null,
+      activeSessionsCount,
+    });
+  }
+  return enriched;
+}
+
+export async function createSuperAdmin(
+  actorUserId: string,
+  input: { name: string; email: string; phone?: string | null },
+  ip?: string | null
+) {
+  const cleanName = input.name?.trim();
+  const emailCheck = normalizeAndValidateEmail(input.email || "");
+  if (!cleanName || !emailCheck.valid) {
+    throw createSuperError("Vui lòng nhập đầy đủ tên và email hợp lệ.", 422, "VALIDATION_ERROR");
+  }
+
+  let normalizedPhone: string | null = null;
+  if (input.phone && input.phone.trim()) {
+    const phoneCheck = normalizePhone(input.phone.trim());
+    if (!phoneCheck.valid) {
+      throw createSuperError("Số điện thoại không hợp lệ.", 422, "VALIDATION_ERROR");
+    }
+    normalizedPhone = phoneCheck.normalized;
+  }
+
+  const [existing] = await db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(eq(schema.users.email, emailCheck.normalized))
+    .limit(1);
+
+  if (existing) {
+    throw createSuperError("Email này đã tồn tại trên hệ thống.", 409, "USER_EMAIL_TAKEN");
+  }
+
+  const [created] = await db
+    .insert(schema.users)
+    .values({
+      tenantId: null,
+      name: cleanName,
+      email: emailCheck.normalized,
+      phone: normalizedPhone,
+      role: "SUPER_ADMIN",
+      isActive: false,
+      inviteState: "PENDING",
+      createdBy: actorUserId,
+    })
+    .returning();
+
+  const inviteStatus = await sendUserInviteEmail({
+    userId: created.id,
+    name: created.name,
+    email: created.email,
+    authUserId: created.authUserId,
+    tenantName: "Picity Check-in Platform (Super Admin)",
+    actorUserId,
+  });
+
+  await logAudit({
+    tenantId: null,
+    actorUserId,
+    action: "super_admin.create",
+    entityType: "user",
+    entityId: created.id,
+    detail: { email: created.email, inviteSent: inviteStatus.sent },
+    ip,
+  });
+
+  return { admin: created, inviteStatus };
+}
+
+export async function updateSuperAdmin(
+  actorUserId: string,
+  targetUserId: string,
+  input: {
+    name?: string;
+    isActive?: boolean;
+    action?: "resend-invite" | "reset-password" | "unlock";
+  },
+  ip?: string | null
+) {
+  const [target] = await db
+    .select()
+    .from(schema.users)
+    .where(and(eq(schema.users.id, targetUserId), eq(schema.users.role, "SUPER_ADMIN")))
+    .limit(1);
+
+  if (!target) {
+    throw createSuperError("Không tìm thấy Super Admin.", 404, "USER_NOT_FOUND");
+  }
+
+  if (input.action === "resend-invite") {
+    const inviteStatus = await sendUserInviteEmail({
+      userId: target.id,
+      name: target.name,
+      email: target.email,
+      authUserId: target.authUserId,
+      tenantName: "Picity Check-in Platform (Super Admin)",
+      actorUserId,
+    });
+    await logAudit({
+      tenantId: null,
+      actorUserId,
+      action: "super_admin.invite.resend",
+      entityType: "user",
+      entityId: target.id,
+      detail: { sent: inviteStatus.sent },
+      ip,
+    });
+    return { ok: true, inviteStatus };
+  }
+
+  if (input.action === "reset-password") {
+    if (target.inviteState !== "ACCEPTED") {
+      throw createSuperError("Tài khoản chưa kích hoạt mật khẩu ban đầu.", 422, "INVITE_NOT_ACCEPTED");
+    }
+    await db
+      .update(schema.users)
+      .set({ mustChangePassword: true, updatedAt: new Date().toISOString() })
+      .where(eq(schema.users.id, target.id));
+    const resetStatus = await sendPasswordResetEmail({
+      userId: target.id,
+      name: target.name,
+      email: target.email,
+      actorUserId,
+    });
+    await logAudit({
+      tenantId: null,
+      actorUserId,
+      action: "super_admin.password.reset",
+      entityType: "user",
+      entityId: target.id,
+      detail: { sent: resetStatus.sent },
+      ip,
+    });
+    return { ok: true, resetStatus };
+  }
+
+  if (input.action === "unlock") {
+    await clearUserFailedLogins(target.id);
+    await logAudit({
+      tenantId: null,
+      actorUserId,
+      action: "super_admin.unlock",
+      entityType: "user",
+      entityId: target.id,
+      ip,
+    });
+    return { ok: true };
+  }
+
+  // Last Super Admin protection (§10.6, §11, API #34) MUST precede self-lock check
+  await assertNotLastActiveSuperAdmin(targetUserId, { isActive: input.isActive });
+
+  if (actorUserId === targetUserId && input.isActive === false) {
+    throw createSuperError("Không thể tự khoá tài khoản của chính mình.", 422, "CANNOT_LOCK_SELF");
+  }
+
+  if (input.isActive === true && target.inviteState !== "ACCEPTED") {
+    throw createSuperError(
+      "Tài khoản chưa kích hoạt mật khẩu từ lời mời.",
+      422,
+      "INVITE_NOT_ACCEPTED"
+    );
+  }
+
+  const updates: Record<string, any> = { updatedAt: new Date().toISOString() };
+  if (input.name !== undefined && input.name.trim()) updates.name = input.name.trim();
+  if (input.isActive !== undefined) updates.isActive = input.isActive;
+
+  const [updated] = await db
+    .update(schema.users)
+    .set(updates)
+    .where(eq(schema.users.id, targetUserId))
+    .returning();
+
+  if (input.isActive === false) {
+    await revokeAllUserSessions(targetUserId, "SUPER_ADMIN_LOCKED");
+  }
+
+  await logAudit({
+    tenantId: null,
+    actorUserId,
+    action: input.isActive === false ? "super_admin.lock" : "super_admin.update",
+    entityType: "user",
+    entityId: targetUserId,
+    detail: { isActive: updated.isActive, name: updated.name },
+    ip,
+  });
+
+  return { admin: updated };
 }
 
 export async function getSystemEmailSettingsView() {

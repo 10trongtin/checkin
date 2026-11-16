@@ -45,6 +45,8 @@ export async function getTenantPlanLimits(tenantId: string): Promise<{ plan: str
       id: schema.tenants.id,
       plan: schema.tenants.plan,
       planLimits: schema.tenants.planLimits,
+      allowCustomDomains: schema.tenants.allowCustomDomains,
+      maxCustomDomainsPerEvent: schema.tenants.maxCustomDomainsPerEvent,
     })
     .from(schema.tenants)
     .where(eq(schema.tenants.id, tenantId))
@@ -60,6 +62,17 @@ export async function getTenantPlanLimits(tenantId: string): Promise<{ plan: str
   const baseLimits = DEFAULT_PLAN_LIMITS[t.plan] || DEFAULT_PLAN_LIMITS.INTERNAL;
   const custom = (t.planLimits as Partial<PlanLimits>) || {};
 
+  let resolvedMaxCustomDomains =
+    t.maxCustomDomainsPerEvent !== null && t.maxCustomDomainsPerEvent !== undefined
+      ? t.maxCustomDomainsPerEvent
+      : custom.maxCustomDomainsPerEvent !== undefined
+        ? custom.maxCustomDomainsPerEvent
+        : baseLimits.maxCustomDomainsPerEvent;
+
+  if (t.allowCustomDomains === false) {
+    resolvedMaxCustomDomains = 0;
+  }
+
   return {
     plan: t.plan,
     limits: {
@@ -68,10 +81,7 @@ export async function getTenantPlanLimits(tenantId: string): Promise<{ plan: str
         custom.maxRegistrationsPerEvent !== undefined
           ? custom.maxRegistrationsPerEvent
           : baseLimits.maxRegistrationsPerEvent,
-      maxCustomDomainsPerEvent:
-        custom.maxCustomDomainsPerEvent !== undefined
-          ? custom.maxCustomDomainsPerEvent
-          : baseLimits.maxCustomDomainsPerEvent,
+      maxCustomDomainsPerEvent: resolvedMaxCustomDomains,
       maxUsers: custom.maxUsers !== undefined ? custom.maxUsers : baseLimits.maxUsers,
     },
   };

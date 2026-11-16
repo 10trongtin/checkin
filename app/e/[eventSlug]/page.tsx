@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { getPublicEventData } from "@/lib/registration/service";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
+import { getSystemSettings } from "@/lib/super/system-settings";
 import { SuspendedView } from "@/components/suspended-view";
 import { RegistrationForm } from "@/components/registration-form";
 import { EventCountdown } from "@/components/event-countdown";
@@ -91,6 +92,20 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
   }
   if (hostCheck.suspended || eventData.tenantStatus === "SUSPENDED") {
     return <SuspendedView />;
+  }
+
+  const sysSettings = await getSystemSettings();
+  if (sysSettings.operational.maintenanceMode) {
+    return (
+      <main className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 p-8 text-center shadow-sm space-y-3">
+          <h1 className="text-xl font-bold text-slate-900">Hệ thống đang bảo trì</h1>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Trang đăng ký sự kiện đang được nâng cấp định kỳ. Quý khách vui lòng quay lại sau ít phút.
+          </p>
+        </div>
+      </main>
+    );
   }
 
   const { event, branding, landingConfig } = eventData;

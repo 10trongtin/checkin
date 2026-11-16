@@ -1,4 +1,5 @@
 import React from "react";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSuperAdminPageContext } from "@/lib/auth/context";
 import { LogoutButton } from "@/components/admin/logout-button";
@@ -51,14 +52,18 @@ export default async function SuperLayout({
           </div>
 
           <div className="flex items-center space-x-3">
-            <div className="hidden sm:flex flex-col text-right">
+            <Link
+              href="/profile"
+              title="Tài khoản cá nhân & Bảo mật"
+              className="hidden sm:flex flex-col text-right px-2.5 py-1 rounded-xl hover:bg-slate-100 transition-colors"
+            >
               <span className="text-xs font-semibold text-slate-900">
                 {ctx.name}
               </span>
               <span className="text-[11px] text-slate-500 font-medium">
                 {ctx.email} • SUPER_ADMIN
               </span>
-            </div>
+            </Link>
             <LogoutButton />
           </div>
         </div>
