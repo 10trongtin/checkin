@@ -11,6 +11,10 @@ import {
 import { createUserSession } from "@/lib/auth/sessions";
 import { logAudit } from "@/lib/audit/log";
 import { getClientIp } from "@/lib/security/rate-limit";
+import {
+  checkPersistentRateLimit,
+  peekPersistentRateLimit,
+} from "@/lib/security/db-rate-limit";
 import { isSaasEnabled } from "@/lib/saas/config";
 import { recordLoginHistory } from "@/lib/super/compliance";
 
@@ -34,11 +38,43 @@ export async function POST(request: NextRequest) {
 
     const clientIp = getClientIp(request);
     const userAgent = request.headers.get("user-agent");
+    const ipFailKey = `login:fail:ip:${clientIp}`;
 
-    // 1. DB-backed brute-force lockout check (§12.3: 5 failed attempts -> 15 min lock)
+    // 0. DB-backed IP brute-force limit (§12.3 v3: max 20 failed logins / 1 hour / 1 IP -> 429)
+    const ipPeek = await peekPersistentRateLimit(ipFailKey, 20);
+    if (!ipPeek.allowed) {
+      await recordLoginHistory({ email, ip: clientIp, userAgent, success: false });
+      await logAudit({
+        tenantId: null,
+        actorUserId: null,
+        action: "auth.login.ip_rate_limited",
+        entityType: "auth",
+        entityId: null,
+        detail: { ip: clientIp, count: ipPeek.count ?? 20 },
+        ip: clientIp,
+      });
+      return NextResponse.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message:
+              "Địa chỉ mạng này đã đăng nhập sai quá 20 lần trong 1 giờ. Vui lòng thử lại sau 1 giờ.",
+          },
+        },
+        { status: 429 }
+      );
+    }
+
+    // 1. DB-backed per-account brute-force lockout check (§12.3: 5 failed attempts -> 15 min lock)
     const lockCheck = await checkUserLockoutByEmail(email);
     if (lockCheck.locked) {
-      await recordLoginHistory({ email, ip: clientIp, userAgent, success: false });
+      await recordLoginHistory({
+        userId: lockCheck.userId,
+        email,
+        ip: clientIp,
+        userAgent,
+        success: false,
+      });
       return NextResponse.json(
         {
           error: {
@@ -58,9 +94,33 @@ export async function POST(request: NextRequest) {
     });
 
     if (error || !data.session || !data.user) {
+      const ipFailRes = await checkPersistentRateLimit(ipFailKey, 20, 3600);
       await recordLoginHistory({ email, ip: clientIp, userAgent, success: false });
       const lockStatus = await recordUserFailedLoginByEmail(email);
+
+      if (!ipFailRes.allowed) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "RATE_LIMITED",
+              message:
+                "Địa chỉ mạng này đã đăng nhập sai quá 20 lần trong 1 giờ. Vui lòng thử lại sau 1 giờ.",
+            },
+          },
+          { status: 429 }
+        );
+      }
+
       if (lockStatus.locked) {
+        await logAudit({
+          tenantId: null,
+          actorUserId: lockCheck.userId ?? null,
+          action: "auth.login.locked",
+          entityType: "user",
+          entityId: lockCheck.userId ?? null,
+          detail: { email, lockedUntilAt: lockStatus.lockedUntilAt },
+          ip: clientIp,
+        });
         return NextResponse.json(
           {
             error: {
@@ -71,6 +131,16 @@ export async function POST(request: NextRequest) {
           { status: 429 }
         );
       }
+
+      await logAudit({
+        tenantId: null,
+        actorUserId: lockCheck.userId ?? null,
+        action: "auth.login.failed",
+        entityType: "user",
+        entityId: lockCheck.userId ?? null,
+        detail: { email },
+        ip: clientIp,
+      });
 
       return NextResponse.json(
         {

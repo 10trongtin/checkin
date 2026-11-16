@@ -15,14 +15,14 @@ export async function POST(
   try {
     const ip = getClientIp(request);
 
-    // High-watermark DDoS ceiling per IP (allows 300+ concurrent venue/Wave-1 signups without false 429)
-    const ipCeilingCheck = checkRateLimit(`register:ip:${ip}`, 600, 60);
-    if (!ipCeilingCheck.allowed) {
+    // Rate limit per SPEC v3 §12.3: max 5 submits / 10 minutes / IP -> 429
+    const ipLimitCheck = checkRateLimit(`register:ip:${ip}`, 5, 600);
+    if (!ipLimitCheck.allowed) {
       return NextResponse.json(
         {
           error: {
             code: "RATE_LIMITED",
-            message: "Quá nhiều yêu cầu đăng ký từ địa chỉ mạng của bạn. Vui lòng thử lại sau 1 phút.",
+            message: "Bạn đã gửi quá 5 lượt đăng ký trong 10 phút từ địa chỉ mạng này. Vui lòng thử lại sau.",
           },
         },
         { status: 429 }
