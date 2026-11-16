@@ -100,3 +100,99 @@ export function maskFullName(fullName: string): string {
 export function hashConsentText(text: string): string {
   return crypto.createHash("sha256").update(text.trim(), "utf8").digest("hex");
 }
+
+export interface CustomFieldDefinition {
+  key: string;
+  label?: string;
+  type?: "text" | "number" | "select";
+  required?: boolean;
+  enabled?: boolean;
+  options?: string[];
+}
+
+export type CustomFieldsValidationResult =
+  | { valid: true; sanitized: Record<string, string | number> }
+  | {
+      valid: false;
+      code: "MISSING_CUSTOM_FIELD" | "INVALID_CUSTOM_FIELD";
+      message: string;
+      fields: Record<string, string>;
+    };
+
+/**
+ * Validates and sanitizes configured event formConfig.customFields (#18).
+ * Reused identically by both public registration and booth walk-in registration.
+ */
+export function validateAndSanitizeCustomFields(
+  rawFormConfig: any,
+  rawInputCustom: any,
+  enforceRequired = true
+): CustomFieldsValidationResult {
+  const configuredCustomFields: CustomFieldDefinition[] = Array.isArray(rawFormConfig?.customFields)
+    ? rawFormConfig.customFields.filter((f: any) => f && f.key && f.enabled !== false)
+    : [];
+
+  const sanitized: Record<string, string | number> = {};
+  const inputCustom =
+    rawInputCustom && typeof rawInputCustom === "object" && !Array.isArray(rawInputCustom)
+      ? rawInputCustom
+      : {};
+
+  for (const cf of configuredCustomFields) {
+    const rawVal = inputCustom[cf.key];
+    const cleanVal =
+      rawVal !== undefined && rawVal !== null ? stripHtml(String(rawVal)).trim() : "";
+
+    if (enforceRequired && cf.required && !cleanVal) {
+      return {
+        valid: false,
+        code: "MISSING_CUSTOM_FIELD",
+        message: `Vui lòng điền thông tin: ${cf.label || cf.key}`,
+        fields: {
+          [`customFields.${cf.key}`]: `Vui lòng nhập ${cf.label || cf.key}`,
+        },
+      };
+    }
+
+    if (cleanVal !== "") {
+      if (cf.type === "number") {
+        const numVal = Number(cleanVal);
+        if (!Number.isFinite(numVal)) {
+          return {
+            valid: false,
+            code: "INVALID_CUSTOM_FIELD",
+            message: `Trường "${cf.label || cf.key}" phải là số hợp lệ`,
+            fields: {
+              [`customFields.${cf.key}`]: "Vui lòng nhập giá trị số hợp lệ",
+            },
+          };
+        }
+        sanitized[cf.key] = numVal;
+      } else if (cf.type === "select" && Array.isArray(cf.options) && cf.options.length > 0) {
+        const allowedOptions = cf.options.map((o) => String(o));
+        if (!allowedOptions.includes(cleanVal)) {
+          return {
+            valid: false,
+            code: "INVALID_CUSTOM_FIELD",
+            message: `Giá trị lựa chọn không hợp lệ cho trường "${cf.label || cf.key}"`,
+            fields: {
+              [`customFields.${cf.key}`]: "Giá trị không thuộc danh sách cho phép",
+            },
+          };
+        }
+        sanitized[cf.key] = cleanVal;
+      } else {
+        sanitized[cf.key] = cleanVal;
+      }
+    }
+  }
+
+  for (const [k, v] of Object.entries(inputCustom)) {
+    if (sanitized[k] === undefined && v !== undefined && v !== null) {
+      const cleaned = stripHtml(String(v)).trim();
+      if (cleaned !== "") sanitized[k] = cleaned;
+    }
+  }
+
+  return { valid: true, sanitized };
+}

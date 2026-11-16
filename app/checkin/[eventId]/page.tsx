@@ -55,9 +55,25 @@ export default function ReceptionCheckinPage() {
   const [manualLookupLoading, setManualLookupLoading] = useState(false);
 
   // Walk-in form state (all consent checkboxes default to false)
-  const [eventConfig, setEventConfig] = useState({
+  const [eventConfig, setEventConfig] = useState<{
+    slug: string;
+    tenantId: string;
+    slotsEnabled: boolean;
+    companionsEnabled: boolean;
+    customFields: Array<{
+      key: string;
+      label?: string;
+      type?: "text" | "number" | "select";
+      required?: boolean;
+      enabled?: boolean;
+      options?: string[];
+    }>;
+  }>({
+    slug: "",
+    tenantId: "",
     slotsEnabled: false,
     companionsEnabled: false,
+    customFields: [],
   });
   const [agencies, setAgencies] = useState<any[]>([]);
   const [attendeeTypes, setAttendeeTypes] = useState<any[]>([]);
@@ -77,6 +93,10 @@ export default function ReceptionCheckinPage() {
     forceOverCapacity: false,
     overrideReason: "",
   });
+  const [walkInCustomFields, setWalkInCustomFields] = useState<Record<string, string>>({});
+  const [walkInAvatarUrl, setWalkInAvatarUrl] = useState<string>("");
+  const [walkInAvatarPreview, setWalkInAvatarPreview] = useState<string>("");
+  const [walkInAvatarUploading, setWalkInAvatarUploading] = useState<boolean>(false);
   const [walkInError, setWalkInError] = useState<string | null>(null);
   const [walkInCapacityBlocked, setWalkInCapacityBlocked] = useState(false);
 
@@ -174,9 +194,15 @@ export default function ReceptionCheckinPage() {
         if (res.ok) {
           const data = await res.json();
           if (data.userRole) setUserRole(String(data.userRole));
+          const rawCustom = Array.isArray(data.event?.formConfig?.customFields)
+            ? data.event.formConfig.customFields.filter((f: any) => f && f.key && f.enabled !== false)
+            : [];
           setEventConfig({
+            slug: String(data.event?.slug || ""),
+            tenantId: String(data.event?.tenantId || ""),
             slotsEnabled: Boolean(data.event?.slotsEnabled),
             companionsEnabled: Boolean(data.event?.companionsEnabled),
+            customFields: rawCustom,
           });
           setAgencies(data.agencies || []);
           setAttendeeTypes(data.attendeeTypes || []);
@@ -738,6 +764,47 @@ export default function ReceptionCheckinPage() {
     setCameraRestartNonce((n) => n + 1);
   };
 
+  const handleWalkInAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setWalkInError(null);
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setWalkInError("Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP (<= 5MB).");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setWalkInError("Dung lượng ảnh vượt quá 5MB.");
+      return;
+    }
+    setWalkInAvatarUploading(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      if (eventConfig.slug) form.append("eventSlug", eventConfig.slug);
+      if (eventConfig.tenantId) form.append("tenantId", eventConfig.tenantId);
+
+      const res = await fetch("/api/public/uploads/avatar", {
+        method: "POST",
+        body: form,
+      });
+      const json = await res.json();
+      if (!res.ok || !json.avatarUrl) {
+        setWalkInError(json.error?.message || "Tải ảnh đại diện thất bại.");
+        return;
+      }
+      setWalkInAvatarUrl(json.avatarUrl);
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") setWalkInAvatarPreview(reader.result);
+      };
+      reader.readAsDataURL(file);
+    } catch {
+      setWalkInError("Lỗi kết nối khi tải ảnh đại diện.");
+    } finally {
+      setWalkInAvatarUploading(false);
+    }
+  };
+
   // Walk-in Submit
   const handleWalkInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -757,6 +824,19 @@ export default function ReceptionCheckinPage() {
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setWalkInError("Vui lòng nhập địa chỉ email hợp lệ.");
+      return;
+    }
+
+    for (const cf of eventConfig.customFields) {
+      const val = (walkInCustomFields[cf.key] || "").trim();
+      if (cf.required && !val) {
+        setWalkInError(`Vui lòng điền thông tin bắt buộc: ${cf.label || cf.key}.`);
+        return;
+      }
+    }
+
+    if (walkInAvatarUploading) {
+      setWalkInError("Ảnh đại diện đang được tải lên, vui lòng đợi giây lát.");
       return;
     }
 
@@ -780,10 +860,12 @@ export default function ReceptionCheckinPage() {
           fullName: walkInForm.fullName.trim(),
           phone: walkInForm.phone.trim(),
           email: trimmedEmail,
+          avatarUrl: walkInAvatarUrl || undefined,
           agencyId: walkInForm.agencyId,
           attendeeTypeId: walkInForm.attendeeTypeId,
           timeSlotId: walkInForm.timeSlotId || undefined,
           plannedGuestCount: eventConfig.companionsEnabled ? walkInForm.plannedGuestCount : 0,
+          customFields: walkInCustomFields,
           checkInNow: walkInForm.checkInNow,
           forceOverCapacity: walkInForm.forceOverCapacity,
           overrideReason: walkInForm.forceOverCapacity ? walkInForm.overrideReason.trim() : undefined,
@@ -801,6 +883,9 @@ export default function ReceptionCheckinPage() {
         setShowWalkInModal(false);
         setWalkInCapacityBlocked(false);
         setWalkInError(null);
+        setWalkInCustomFields({});
+        setWalkInAvatarUrl("");
+        setWalkInAvatarPreview("");
         setWalkInForm((prev) => ({
           ...prev,
           fullName: "",
@@ -1869,6 +1954,156 @@ export default function ReceptionCheckinPage() {
                   </select>
                 </div>
               </div>
+
+              <div>
+                <label
+                  style={{
+                    display: "block",
+                    fontSize: "12px",
+                    marginBottom: "4px",
+                    color: "#94A3B8",
+                  }}
+                >
+                  Ảnh đại diện (tuỳ chọn, hiện trên LCD khi khách đồng ý)
+                </label>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                  <div
+                    style={{
+                      width: "44px",
+                      height: "44px",
+                      borderRadius: "50%",
+                      overflow: "hidden",
+                      backgroundColor: "#1E293B",
+                      border: "1px solid #334155",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {walkInAvatarPreview ? (
+                      <img
+                        src={walkInAvatarPreview}
+                        alt="Ảnh khách"
+                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                      />
+                    ) : (
+                      <span style={{ fontSize: "16px", color: "#64748B" }}>👤</span>
+                    )}
+                  </div>
+                  <label
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "6px",
+                      border: "1px solid #475569",
+                      backgroundColor: "#1E293B",
+                      color: "#E2E8F0",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {walkInAvatarUploading ? "Đang tải..." : "Chọn ảnh tải lên"}
+                    <input
+                      data-testid="walkin-avatar-input"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleWalkInAvatarChange}
+                      style={{ display: "none" }}
+                    />
+                  </label>
+                  {walkInAvatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalkInAvatarUrl("");
+                        setWalkInAvatarPreview("");
+                      }}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        color: "#F87171",
+                        fontSize: "12px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Xoá ảnh
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {eventConfig.customFields.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                  {eventConfig.customFields.map((cf) => {
+                    const val = walkInCustomFields[cf.key] || "";
+                    return (
+                      <div key={cf.key}>
+                        <label
+                          style={{
+                            display: "block",
+                            fontSize: "12px",
+                            marginBottom: "4px",
+                            color: "#94A3B8",
+                          }}
+                        >
+                          {cf.label || cf.key} {cf.required ? "*" : ""}
+                        </label>
+                        {cf.type === "select" ? (
+                          <select
+                            data-testid={`walkin-cf-${cf.key}`}
+                            required={Boolean(cf.required)}
+                            value={val}
+                            onChange={(e) =>
+                              setWalkInCustomFields((prev) => ({
+                                ...prev,
+                                [cf.key]: e.target.value,
+                              }))
+                            }
+                            style={{
+                              width: "100%",
+                              padding: "8px 10px",
+                              borderRadius: "6px",
+                              border: "1px solid #334155",
+                              background: "#1E293B",
+                              color: "#fff",
+                            }}
+                          >
+                            <option value="">-- Chọn {cf.label || cf.key} --</option>
+                            {(Array.isArray(cf.options) ? cf.options : []).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            data-testid={`walkin-cf-${cf.key}`}
+                            type={cf.type === "number" ? "number" : "text"}
+                            required={Boolean(cf.required)}
+                            value={val}
+                            onChange={(e) =>
+                              setWalkInCustomFields((prev) => ({
+                                ...prev,
+                                [cf.key]: e.target.value,
+                              }))
+                            }
+                            placeholder={`Nhập ${cf.label || cf.key}…`}
+                            style={{
+                              width: "100%",
+                              padding: "8px 10px",
+                              borderRadius: "6px",
+                              border: "1px solid #334155",
+                              background: "#1E293B",
+                              color: "#fff",
+                            }}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {(eventConfig.slotsEnabled || timeSlots.length > 0) && timeSlots.length > 0 && (
                 <div>

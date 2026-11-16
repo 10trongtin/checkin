@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { NextRequest } from "next/server";
 import { eq, and, sql } from "drizzle-orm";
+import { GET as getCheckinContextApi } from "@/app/api/checkin/context/route";
+import { POST as postWalkInApi } from "@/app/api/checkin/walk-in/route";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { signTicket } from "@/lib/ticket/crypto";
@@ -856,6 +859,165 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
       );
       expect(storageSrc).toContain("uploadAvatarImage: Supabase Storage upload failed");
       expect(storageSrc).toContain("uploadAvatarImage: Supabase Storage client unavailable");
+    });
+  });
+
+  // =========================================================================
+  // 9. Walk-In customFields, Avatar Upload & Full AttendeeTypes (FIX-04 / BUG-04)
+  // =========================================================================
+  describe("Walk-In Modal & API Sync: customFields, avatarUrl & attendeeTypes (FIX-04)", () => {
+    it("returns formConfig + all attendeeTypes in /api/checkin/context and validates/persists customFields + avatarUrl in /api/checkin/walk-in", async () => {
+      const [evCustom] = await db
+        .insert(schema.events)
+        .values({
+          tenantId,
+          createdBy: userId,
+          name: "Sự kiện Walk-in CustomFields",
+          slug: `su-kien-walkin-cf-${Date.now()}`,
+          startsAt: new Date().toISOString(),
+          endsAt: new Date(Date.now() + 3600000).toISOString(),
+          location: "Picity Booth",
+          registrationDeadline: new Date().toISOString(),
+          status: "OPEN",
+          formConfig: {
+            customFields: [
+              { key: "company", label: "Tên công ty", type: "text", required: true, enabled: true },
+              {
+                key: "tier",
+                label: "Hạng căn hộ",
+                type: "select",
+                required: false,
+                enabled: true,
+                options: ["1PN", "2PN"],
+              },
+            ],
+          },
+        })
+        .returning();
+
+      const [agCustom] = await db
+        .insert(schema.agencies)
+        .values({ tenantId, eventId: evCustom.id, name: "Sàn Booth CF" })
+        .returning();
+      const [vipType] = await db
+        .insert(schema.attendeeTypes)
+        .values({
+          tenantId,
+          eventId: evCustom.id,
+          code: "VIP_INTERNAL",
+          name: "VIP Nội Bộ",
+          colorHex: "#F59E0B",
+          publicSelectable: false,
+          sortOrder: 1,
+        })
+        .returning();
+      const [guestType] = await db
+        .insert(schema.attendeeTypes)
+        .values({
+          tenantId,
+          eventId: evCustom.id,
+          code: "KHACH",
+          name: "Khách thường",
+          colorHex: "#1E90FF",
+          publicSelectable: true,
+          sortOrder: 2,
+        })
+        .returning();
+
+      await db.insert(schema.eventAssignments).values({
+        tenantId,
+        userId,
+        eventId: evCustom.id,
+        assignmentRole: "RECEPTIONIST",
+      });
+
+      try {
+        const ctxRes = await getCheckinContextApi(
+          new NextRequest(`http://localhost:3000/api/checkin/context?eventId=${evCustom.id}`, {
+            headers: { "x-user-id": userId, "x-tenant-id": tenantId },
+          })
+        );
+        expect(ctxRes.status).toBe(200);
+        const ctxJson = await ctxRes.json();
+        expect(ctxJson.event?.slug).toBe(evCustom.slug);
+        expect(ctxJson.event?.formConfig?.customFields).toHaveLength(2);
+        expect(ctxJson.attendeeTypes.map((t: any) => t.id)).toEqual([vipType.id, guestType.id]);
+
+        // Missing required customField -> 422 MISSING_CUSTOM_FIELD
+        const missingCfRes = await postWalkInApi(
+          new NextRequest("http://localhost:3000/api/checkin/walk-in", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-user-id": userId,
+              "x-tenant-id": tenantId,
+            },
+            body: JSON.stringify({
+              eventId: evCustom.id,
+              fullName: "Nguyễn Thiếu CF",
+              phone: "0941234567",
+              email: "thieucf@picity.vn",
+              agencyId: agCustom.id,
+              attendeeTypeId: vipType.id,
+              customFields: { tier: "1PN" },
+              consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+            }),
+          })
+        );
+        expect(missingCfRes.status).toBe(422);
+        expect((await missingCfRes.json()).error?.code).toBe("MISSING_CUSTOM_FIELD");
+
+        // Valid walk-in with avatarUrl + sanitized customFields -> 201
+        const avatarProxy = `/api/public/uploads/avatar?path=${tenantId}/11111111-1111-4111-8111-111111111111.png`;
+        const okRes = await postWalkInApi(
+          new NextRequest("http://localhost:3000/api/checkin/walk-in", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-user-id": userId,
+              "x-tenant-id": tenantId,
+            },
+            body: JSON.stringify({
+              eventId: evCustom.id,
+              fullName: "Lê Đủ Walk-in",
+              phone: "0941234568",
+              email: "duwalkin@picity.vn",
+              avatarUrl: avatarProxy,
+              agencyId: agCustom.id,
+              attendeeTypeId: vipType.id,
+              customFields: { company: "<b>Picity Group</b>", tier: "2PN" },
+              checkInNow: true,
+              consents: [
+                { purposeKey: "EVENT_PROCESSING", granted: true },
+                { purposeKey: "LCD_DISPLAY", granted: true },
+              ],
+            }),
+          })
+        );
+        expect(okRes.status).toBe(201);
+        const okJson = await okRes.json();
+        expect(okJson.success).toBe(true);
+        expect(okJson.checkinResult?.avatarUrl).toBe(avatarProxy);
+
+        const [savedReg] = await db
+          .select()
+          .from(schema.registrations)
+          .where(eq(schema.registrations.id, okJson.registrationId));
+        expect(savedReg.avatarUrl).toBe(avatarProxy);
+        expect((savedReg.customFields as any)?.company).toBe("Picity Group");
+        expect((savedReg.customFields as any)?.tier).toBe("2PN");
+
+        const checkinUiSrc = fs.readFileSync(
+          path.join(process.cwd(), "app", "checkin", "[eventId]", "page.tsx"),
+          "utf-8"
+        );
+        expect(checkinUiSrc).toContain('data-testid="walkin-avatar-input"');
+        expect(checkinUiSrc).toContain("walkin-cf-");
+        expect(checkinUiSrc).toContain("/api/public/uploads/avatar");
+        expect(checkinUiSrc).toContain("Email *");
+      } finally {
+        await db.delete(schema.events).where(eq(schema.events.id, evCustom.id));
+      }
     });
   });
 });

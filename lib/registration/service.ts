@@ -21,6 +21,7 @@ import {
   stripHtml,
   maskFullName,
   hashConsentText,
+  validateAndSanitizeCustomFields,
 } from "./validation";
 
 const DEFAULT_BRANDING: ResolvedBranding = {
@@ -570,81 +571,21 @@ export async function registerAttendee(
 
   // Validate and sanitize enabled customFields from formConfig (#18)
   const rawFormConfig = ((initialEvent as any).formConfig || {}) as Record<string, any>;
-  const configuredCustomFields: Array<{
-    key: string;
-    label?: string;
-    type?: "text" | "number" | "select";
-    required?: boolean;
-    enabled?: boolean;
-    options?: string[];
-  }> = Array.isArray(rawFormConfig.customFields)
-    ? rawFormConfig.customFields.filter((f: any) => f && f.key && f.enabled !== false)
-    : [];
-
-  const sanitizedCustomFields: Record<string, string | number> = {};
-  const inputCustom =
-    input.customFields && typeof input.customFields === "object" && !Array.isArray(input.customFields)
-      ? input.customFields
-      : {};
-
-  for (const cf of configuredCustomFields) {
-    const rawVal = inputCustom[cf.key];
-    const cleanVal =
-      rawVal !== undefined && rawVal !== null ? stripHtml(String(rawVal)).trim() : "";
-
-    if (!options?.isWalkIn && cf.required && !cleanVal) {
-      return {
-        success: false,
-        statusCode: 422,
-        code: "MISSING_CUSTOM_FIELD",
-        message: `Vui lòng điền thông tin: ${cf.label || cf.key}`,
-        fields: {
-          [`customFields.${cf.key}`]: `Vui lòng nhập ${cf.label || cf.key}`,
-        },
-      };
-    }
-
-    if (cleanVal !== "") {
-      if (cf.type === "number") {
-        const numVal = Number(cleanVal);
-        if (!Number.isFinite(numVal)) {
-          return {
-            success: false,
-            statusCode: 422,
-            code: "INVALID_CUSTOM_FIELD",
-            message: `Trường "${cf.label || cf.key}" phải là số hợp lệ`,
-            fields: {
-              [`customFields.${cf.key}`]: "Vui lòng nhập giá trị số hợp lệ",
-            },
-          };
-        }
-        sanitizedCustomFields[cf.key] = numVal;
-      } else if (cf.type === "select" && Array.isArray(cf.options) && cf.options.length > 0) {
-        const allowedOptions = cf.options.map((o) => String(o));
-        if (!allowedOptions.includes(cleanVal)) {
-          return {
-            success: false,
-            statusCode: 422,
-            code: "INVALID_CUSTOM_FIELD",
-            message: `Giá trị lựa chọn không hợp lệ cho trường "${cf.label || cf.key}"`,
-            fields: {
-              [`customFields.${cf.key}`]: "Giá trị không thuộc danh sách cho phép",
-            },
-          };
-        }
-        sanitizedCustomFields[cf.key] = cleanVal;
-      } else {
-        sanitizedCustomFields[cf.key] = cleanVal;
-      }
-    }
+  const cfResult = validateAndSanitizeCustomFields(
+    rawFormConfig,
+    input.customFields,
+    !options?.isWalkIn
+  );
+  if (!cfResult.valid) {
+    return {
+      success: false,
+      statusCode: 422,
+      code: cfResult.code,
+      message: cfResult.message,
+      fields: cfResult.fields,
+    };
   }
-
-  for (const [k, v] of Object.entries(inputCustom)) {
-    if (sanitizedCustomFields[k] === undefined && v !== undefined && v !== null) {
-      const cleaned = stripHtml(String(v)).trim();
-      if (cleaned !== "") sanitizedCustomFields[k] = cleaned;
-    }
-  }
+  const sanitizedCustomFields = cfResult.sanitized;
 
   const normalizedPhone = phoneValidation.normalized;
   const normalizedEmail = emailValidation.valid ? emailValidation.normalized : (input.email || "");

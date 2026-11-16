@@ -73,6 +73,7 @@ export interface WalkInRegistrationInput {
   attendeeTypeId: string;
   timeSlotId?: string;
   plannedGuestCount?: number;
+  avatarUrl?: string | null;
   checkInNow?: boolean;
   consents?: Array<{
     purposeKey: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING";

@@ -8,7 +8,11 @@ import { getSignedAvatarUrl } from "@/lib/storage";
 import { dispatchDataPush } from "@/lib/integrations/push";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { getEffectiveEventCapacity } from "@/lib/saas/limits";
-import { normalizePhone, normalizeAndValidateEmail } from "@/lib/registration/validation";
+import {
+  normalizePhone,
+  normalizeAndValidateEmail,
+  validateAndSanitizeCustomFields,
+} from "@/lib/registration/validation";
 import {
   CheckinResultCode,
   AttendeeTypeSummary,
@@ -414,6 +418,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     attendeeTypeId,
     timeSlotId,
     plannedGuestCount = 0,
+    avatarUrl = null,
     checkInNow = true,
     consents = [],
     customFields = {},
@@ -465,6 +470,29 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     ? Math.max(0, Math.min(10, Math.floor(plannedGuestCount || 0)))
     : 0;
   const partySize = 1 + safePlannedGuests;
+
+  const cfResult = validateAndSanitizeCustomFields(
+    (event as any).formConfig || {},
+    customFields,
+    true
+  );
+  if (!cfResult.valid) {
+    return {
+      success: false,
+      error: { code: cfResult.code, message: cfResult.message },
+    };
+  }
+  const sanitizedCustomFields = cfResult.sanitized;
+
+  const rawAvatar = typeof avatarUrl === "string" ? avatarUrl.trim() : "";
+  const sanitizedAvatarUrl =
+    rawAvatar &&
+    (rawAvatar.startsWith("/api/public/uploads/avatar") ||
+      rawAvatar.startsWith("/api/uploads/avatar") ||
+      rawAvatar.startsWith("https://") ||
+      rawAvatar.startsWith("data:image/"))
+      ? rawAvatar
+      : null;
 
   // 1b. Duplicate phone check (§6.5)
   const existingPhoneRegs = await db
@@ -688,6 +716,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       fullName: fullName.trim(),
       phone: cleanPhone,
       email: normalizedEmail,
+      avatarUrl: sanitizedAvatarUrl,
       plannedGuestCount: safePlannedGuests,
       checkedInPartySize: checkInNow ? effectivePartySize : null,
       registrationSource: "WALK_IN",
@@ -697,7 +726,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       checkedInAt: checkInNow ? nowIso : null,
       checkedInBy: checkInNow ? checkedInBy || null : null,
       checkinMethod: checkInNow ? "ADMIN" : null,
-      customFields,
+      customFields: sanitizedCustomFields,
     })
     .returning();
 

@@ -27,9 +27,12 @@ export async function GET(request: NextRequest) {
       db
         .select({
           id: schema.events.id,
+          tenantId: schema.events.tenantId,
+          slug: schema.events.slug,
           name: schema.events.name,
           slotsEnabled: schema.events.slotsEnabled,
           companionsEnabled: schema.events.companionsEnabled,
+          formConfig: schema.events.formConfig,
         })
         .from(schema.events)
         .where(
