@@ -601,35 +601,44 @@ export default function SuperTenantDetailPage() {
         )}
       </section>
 
-      {/* BLOCK 2: Chỉ số tổng hợp (Không PII khách đăng ký) */}
+      {/* BLOCK 2: Chỉ số tổng hợp & truy cập nhanh sự kiện (§10.6, §10.8 nhóm 10) */}
       <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-4">
         <div>
-          <h2 className="text-base font-bold text-slate-900">2. Chỉ số tổng hợp (Không lộ dữ liệu khách)</h2>
+          <h2 className="text-base font-bold text-slate-900">2. Chỉ số tổng hợp (Bấm số để mở danh sách)</h2>
           <p className="text-xs text-slate-500">
-            Super Admin chỉ xem số liệu đếm tổng hợp và tình trạng tên miền, không xem danh sách khách của tổ chức.
+            Mọi chỉ số bấm được tới danh sách sự kiện / tài khoản / giám sát tương ứng của tổ chức.
           </p>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-center">
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <Link
+            href={`/super?tab=events&tenantId=${tenantId}`}
+            className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
+          >
             <div className="text-[11px] font-semibold text-slate-500">Sự kiện (OPEN / Tổng)</div>
-            <div className="text-2xl font-black text-slate-900 mt-1">
+            <div className="text-2xl font-black text-blue-900 mt-1">
               {metrics.events.open} / {metrics.events.total}
             </div>
             <div className="text-[11px] text-slate-500">
               Nháp: {metrics.events.draft} • Đóng: {metrics.events.closed}
             </div>
-          </div>
+          </Link>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <Link
+            href={`/super?tab=events&tenantId=${tenantId}&status=OPEN`}
+            className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
+          >
             <div className="text-[11px] font-semibold text-slate-500">Đăng ký tháng này</div>
             <div className="text-2xl font-black text-slate-900 mt-1">
               {metrics.registrations.thisMonth}
             </div>
             <div className="text-[11px] text-slate-500">Tổng: {metrics.registrations.total}</div>
-          </div>
+          </Link>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <Link
+            href={`/super?tab=events&tenantId=${tenantId}`}
+            className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-emerald-500 transition-colors block"
+          >
             <div className="text-[11px] font-semibold text-slate-500">Đã đến / Tỉ lệ đến</div>
             <div className="text-2xl font-black text-emerald-700 mt-1">
               {metrics.registrations.checkedIn}
@@ -639,9 +648,12 @@ export default function SuperTenantDetailPage() {
                 ? `${metrics.registrations.attendanceRatePct}%`
                 : "—"}
             </div>
-          </div>
+          </Link>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <Link
+            href="/super?tab=ops"
+            className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
+          >
             <div className="text-[11px] font-semibold text-slate-500">Email tháng này</div>
             <div className="text-2xl font-black text-slate-900 mt-1">
               {metrics.emailThisMonth.sent}
@@ -649,9 +661,12 @@ export default function SuperTenantDetailPage() {
             <div className="text-[11px] text-rose-600">
               Lỗi/Bounce: {metrics.emailThisMonth.failed}
             </div>
-          </div>
+          </Link>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <a
+            href="#tenant-users-block"
+            className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
+          >
             <div className="text-[11px] font-semibold text-slate-500">Tài khoản nội bộ</div>
             <div className="text-2xl font-black text-slate-900 mt-1">
               {metrics.users.active} / {metrics.users.total}
@@ -659,7 +674,7 @@ export default function SuperTenantDetailPage() {
             <div className="text-[11px] text-slate-500">
               Max: {formatLimit(tenant.effectiveLimits.maxUsers)}
             </div>
-          </div>
+          </a>
         </div>
 
         {domains.length > 0 && (
@@ -696,7 +711,7 @@ export default function SuperTenantDetailPage() {
       </section>
 
       {/* BLOCK 3: Tài khoản nội bộ của tổ chức */}
-      <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      <section id="tenant-users-block" className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200">
           <h2 className="text-base font-bold text-slate-900">
             3. Tài khoản nội bộ của tổ chức ({users.length})

@@ -229,7 +229,7 @@ export async function listTenantsWithStats(query: ListTenantsQuery = {}) {
   for (const t of tenantRows) {
     const [eventStats] = await db
       .select({
-        total: sql<number>`count(*)::int`,
+        total: sql<number>`count(*) filter (where ${schema.events.status} <> 'DELETED')::int`,
         openCount: sql<number>`count(*) filter (where ${schema.events.status} = 'OPEN')::int`,
       })
       .from(schema.events)
@@ -1077,11 +1077,12 @@ export async function getTenantOverview(
 
   const [eventCounts] = await db
     .select({
-      total: sql<number>`count(*)::int`,
+      total: sql<number>`count(*) filter (where ${schema.events.status} <> 'DELETED')::int`,
       open: sql<number>`count(*) filter (where ${schema.events.status} = 'OPEN')::int`,
       draft: sql<number>`count(*) filter (where ${schema.events.status} = 'DRAFT')::int`,
       closed: sql<number>`count(*) filter (where ${schema.events.status} = 'CLOSED')::int`,
       archived: sql<number>`count(*) filter (where ${schema.events.status} = 'ARCHIVED')::int`,
+      deleted: sql<number>`count(*) filter (where ${schema.events.status} = 'DELETED')::int`,
     })
     .from(schema.events)
     .where(eq(schema.events.tenantId, tenantId));

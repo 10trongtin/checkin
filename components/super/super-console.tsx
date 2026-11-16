@@ -8,6 +8,7 @@ import { PlansSection, GlobalAccountsSection } from "./plans-accounts-sections";
 import { OpsSection, ComplianceSection } from "./ops-compliance-sections";
 import { CommsSection, BreakGlassSection } from "./comms-breakglass-sections";
 import { SystemTemplatesSection } from "./templates-branding-section";
+import { EventsSection } from "./events-section";
 
 interface TenantItem {
   id: string;
@@ -66,6 +67,8 @@ function formatLimit(value: number | null): string {
 
 export function SuperConsole() {
   const [activeTab, setActiveTab] = useState<SuperTabKey>("overview");
+  const [eventsInitTenantId, setEventsInitTenantId] = useState("");
+  const [eventsInitStatus, setEventsInitStatus] = useState("ALL");
   const [overview, setOverview] = useState<any>(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [catalogPlans, setCatalogPlans] = useState<any[]>([]);
@@ -240,6 +243,29 @@ export function SuperConsole() {
   }, []);
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const tabParam = sp.get("tab") as SuperTabKey | null;
+      const validTabs: SuperTabKey[] = [
+        "overview",
+        "tenants",
+        "plans",
+        "accounts",
+        "settings",
+        "ops",
+        "compliance",
+        "support",
+        "break-glass",
+        "events",
+      ];
+      if (tabParam && validTabs.includes(tabParam)) {
+        setActiveTab(tabParam);
+      }
+      const tid = sp.get("tenantId");
+      if (tid) setEventsInitTenantId(tid);
+      const st = sp.get("status");
+      if (st) setEventsInitStatus(st);
+    }
     loadOverview();
     loadTenants();
     loadCatalogPlans();
@@ -628,7 +654,7 @@ export function SuperConsole() {
         </button>
       </div>
 
-      {/* Tabs — 9 Functional Groups (§10.8) */}
+      {/* Tabs — 10 Functional Groups (§10.8) */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         {(
           [
@@ -641,6 +667,7 @@ export function SuperConsole() {
             { key: "compliance", label: "7. Bảo mật & Tuân thủ" },
             { key: "support", label: "8. Hỗ trợ & Thông báo" },
             { key: "break-glass", label: "9. Break-glass" },
+            { key: "events", label: "10. Sự kiện" },
           ] as const
         ).map((tab) => (
           <button
@@ -1642,6 +1669,16 @@ export function SuperConsole() {
       {/* TAB 9: BREAK-GLASS EMERGENCY SUPPORT (Group 9 — §10.8) */}
       {activeTab === "break-glass" && (
         <BreakGlassSection tenants={tenants} onFeedback={setFeedback} />
+      )}
+
+      {/* TAB 10: GLOBAL EVENT MANAGEMENT (Group 10 — §10.8) */}
+      {activeTab === "events" && (
+        <EventsSection
+          tenants={tenants}
+          initialTenantId={eventsInitTenantId}
+          initialStatus={eventsInitStatus}
+          onFeedback={setFeedback}
+        />
       )}
 
       {/* CREATE TENANT MODAL (§17.11) */}

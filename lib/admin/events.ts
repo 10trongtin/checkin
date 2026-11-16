@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq, and, sql, desc, asc, or, ilike, inArray } from "drizzle-orm";
+import { eq, and, ne, sql, desc, asc, or, ilike, inArray } from "drizzle-orm";
 import { EVENT_PRESETS, DEFAULT_ATTENDEE_TYPES } from "@/lib/presets";
 import { resolveBranding } from "@/lib/registration/service";
 import { validateAndNormalizeBrandConfig } from "@/lib/admin/brand-settings";
@@ -103,7 +103,10 @@ export async function listAdminEvents(
   tenantId: string,
   options?: { search?: string; status?: string }
 ) {
-  let conditions: any[] = [eq(schema.events.tenantId, tenantId)];
+  let conditions: any[] = [
+    eq(schema.events.tenantId, tenantId),
+    ne(schema.events.status, "DELETED"),
+  ];
 
   if (options?.status) {
     conditions.push(eq(schema.events.status, options.status as any));
@@ -164,7 +167,13 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
   const eventList = await db
     .select()
     .from(schema.events)
-    .where(and(eq(schema.events.id, eventId), eq(schema.events.tenantId, tenantId)))
+    .where(
+      and(
+        eq(schema.events.id, eventId),
+        eq(schema.events.tenantId, tenantId),
+        ne(schema.events.status, "DELETED")
+      )
+    )
     .limit(1);
 
   if (eventList.length === 0) {

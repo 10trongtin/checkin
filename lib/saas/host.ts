@@ -137,7 +137,7 @@ export async function resolveHostTarget(
       })
       .from(schema.events)
       .innerJoin(schema.tenants, eq(schema.events.tenantId, schema.tenants.id))
-      .where(eq(schema.events.slug, slug))
+      .where(and(eq(schema.events.slug, slug), ne(schema.events.status, "DELETED")))
       .limit(1);
 
     if (rows.length > 0) {
@@ -192,7 +192,8 @@ export async function resolveHostTarget(
       .where(
         and(
           eq(schema.eventDomains.hostname, candidateHost),
-          ne(schema.eventDomains.status, "DISABLED")
+          ne(schema.eventDomains.status, "DISABLED"),
+          ne(schema.events.status, "DELETED")
         )
       )
       .limit(1);

@@ -13,7 +13,8 @@ export type SuperTabKey =
   | "ops"
   | "compliance"
   | "support"
-  | "break-glass";
+  | "break-glass"
+  | "events";
 
 interface OverviewSectionProps {
   overview: any;
@@ -73,7 +74,7 @@ export function OverviewSection({
 
         <button
           type="button"
-          onClick={() => onNavigateTab("tenants")}
+          onClick={() => onNavigateTab("events")}
           className="text-left bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-blue-500 transition-colors cursor-pointer"
         >
           <span className="text-[11px] font-bold uppercase text-slate-500">

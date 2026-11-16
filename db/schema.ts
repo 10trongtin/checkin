@@ -37,6 +37,7 @@ export const eventStatusEnum = pgEnum("event_status", [
   "OPEN",
   "CLOSED",
   "ARCHIVED",
+  "DELETED",
 ]);
 export const registrationStatusEnum = pgEnum("registration_status", [
   "PENDING_APPROVAL",
@@ -260,12 +261,22 @@ export const events = pgTable(
     notifyOnRejection: boolean("notifyOnRejection").notNull().default(false),
     consentConfig: jsonb("consentConfig").notNull().default({ textVersion: "DRAFT-0.0", purposes: [] }),
     embedConfig: jsonb("embedConfig").notNull().default({ enabled: false, allowedOrigins: [] }),
+    deletedAt: timestamp("deletedAt", { withTimezone: true, mode: "string" }),
+    deletedBy: uuid("deletedBy"),
+    deleteReason: text("deleteReason"),
+    restoreDeadlineAt: timestamp("restoreDeadlineAt", { withTimezone: true, mode: "string" }),
+    preDeleteStatus: text("preDeleteStatus"),
+    cancelledAt: timestamp("cancelledAt", { withTimezone: true, mode: "string" }),
+    cancelReason: text("cancelReason"),
+    closedReason: text("closedReason"),
     createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
     updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   },
   (table) => [
     index("events_tenant_id_idx").on(table.tenantId),
     index("events_created_by_idx").on(table.createdBy),
+    index("events_deleted_at_idx").on(table.deletedAt),
+    index("events_restore_deadline_idx").on(table.restoreDeadlineAt),
   ]
 );
 

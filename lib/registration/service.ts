@@ -1,4 +1,4 @@
-import { eq, and, notInArray, sql, inArray } from "drizzle-orm";
+import { eq, and, ne, notInArray, sql, inArray } from "drizzle-orm";
 import { db, withTenantContext } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { generateTicketCode } from "@/lib/ticket/code";
@@ -63,7 +63,7 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
   const eventList = await db
     .select()
     .from(schema.events)
-    .where(eq(schema.events.slug, cleanSlug))
+    .where(and(eq(schema.events.slug, cleanSlug), ne(schema.events.status, "DELETED")))
     .limit(1);
 
   if (eventList.length === 0) {
@@ -249,7 +249,7 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
       location: event.location,
       coverImageUrl: event.coverImageUrl,
       capacityLeft,
-      status: event.status,
+      status: event.status as "DRAFT" | "OPEN" | "CLOSED" | "ARCHIVED",
       registrationDeadline: event.registrationDeadline,
     },
     formConfig: (event.formConfig as Record<string, any>) || {},

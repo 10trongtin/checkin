@@ -34,7 +34,7 @@ export async function getPlatformOverview() {
   const [eventAgg] = await db
     .select({
       openCount: sql<number>`count(*) filter (where ${schema.events.status} = 'OPEN')::int`,
-      totalCount: sql<number>`count(*)::int`,
+      totalCount: sql<number>`count(*) filter (where ${schema.events.status} <> 'DELETED')::int`,
     })
     .from(schema.events);
 

@@ -3,6 +3,7 @@ import { processNextJobs } from "@/lib/jobs/worker";
 import { scanAndScheduleReminders } from "@/lib/jobs/reminder";
 import { runBackgroundDomainHealthChecks } from "@/lib/saas/domains";
 import { recordCronHealth } from "@/lib/super/system-settings";
+import { purgeExpiredDeletedEvents } from "@/lib/super/events";
 
 export async function POST(request: NextRequest) {
   return handleCron(request);
@@ -53,6 +54,14 @@ async function handleCron(request: NextRequest) {
       domainChecks = { error: domainErr?.message || "Domain health check skipped" };
     }
 
+    // 4. Hard purge soft-deleted events past 30-day restore deadline (§10.8 Group 10)
+    let purgedDeletedEvents = 0;
+    try {
+      purgedDeletedEvents = await purgeExpiredDeletedEvents(null);
+    } catch {
+      // Non-fatal
+    }
+
     await recordCronHealth({
       lastStatus: "OK",
       processed: workerResult.processed,
@@ -73,6 +82,14 @@ async function handleCron(request: NextRequest) {
       domains: domainChecks,
     });
   } catch (error: any) {
+    // 4. Hard purge soft-deleted events past 30-day restore deadline (§10.8 Group 10)
+    let purgedDeletedEvents = 0;
+    try {
+      purgedDeletedEvents = await purgeExpiredDeletedEvents(null);
+    } catch {
+      // Non-fatal
+    }
+
     await recordCronHealth({
       lastStatus: "ERROR",
       lastError: error?.message || "Failed to execute cron jobs",
