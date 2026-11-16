@@ -33,7 +33,9 @@ export async function PATCH(
         status: body.status,
         suspendedReason: body.suspendedReason,
         plan: body.plan,
+        planKey: body.planKey,
         planLimits: body.planLimits,
+        featureFlags: body.featureFlags,
       },
       getClientIp(request)
     );

@@ -9,6 +9,46 @@ export interface PlanLimits {
   maxUsers: number;
 }
 
+export interface TenantFeatureFlags {
+  customDomainsEnabled: boolean;
+  embedFormEnabled: boolean;
+  integrationsEnabled: boolean;
+  walkInEnabled: boolean;
+  bulkRemindersEnabled: boolean;
+}
+
+export const DEFAULT_FEATURE_FLAGS: TenantFeatureFlags = {
+  customDomainsEnabled: true,
+  embedFormEnabled: true,
+  integrationsEnabled: true,
+  walkInEnabled: true,
+  bulkRemindersEnabled: true,
+};
+
+export function resolveFeatureFlags(raw: unknown): TenantFeatureFlags {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, any>) : {};
+  return {
+    customDomainsEnabled:
+      obj.customDomainsEnabled !== undefined
+        ? Boolean(obj.customDomainsEnabled)
+        : DEFAULT_FEATURE_FLAGS.customDomainsEnabled,
+    embedFormEnabled:
+      obj.embedFormEnabled !== undefined
+        ? Boolean(obj.embedFormEnabled)
+        : DEFAULT_FEATURE_FLAGS.embedFormEnabled,
+    integrationsEnabled:
+      obj.integrationsEnabled !== undefined
+        ? Boolean(obj.integrationsEnabled)
+        : DEFAULT_FEATURE_FLAGS.integrationsEnabled,
+    walkInEnabled:
+      obj.walkInEnabled !== undefined ? Boolean(obj.walkInEnabled) : DEFAULT_FEATURE_FLAGS.walkInEnabled,
+    bulkRemindersEnabled:
+      obj.bulkRemindersEnabled !== undefined
+        ? Boolean(obj.bulkRemindersEnabled)
+        : DEFAULT_FEATURE_FLAGS.bulkRemindersEnabled,
+  };
+}
+
 export const DEFAULT_PLAN_LIMITS: Record<string, PlanLimits> = {
   INTERNAL: {
     maxOpenEvents: Infinity,
@@ -37,14 +77,18 @@ export const DEFAULT_PLAN_LIMITS: Record<string, PlanLimits> = {
 };
 
 /**
- * Resolves plan limits for a tenant, combining defaults with custom overrides (§17.9).
+ * Resolves plan limits for a tenant, combining plan_catalog + defaults + custom overrides (§17.9, §10.8).
  */
-export async function getTenantPlanLimits(tenantId: string): Promise<{ plan: string; limits: PlanLimits }> {
+export async function getTenantPlanLimits(
+  tenantId: string
+): Promise<{ plan: string; planKey: string; limits: PlanLimits; featureFlags: TenantFeatureFlags }> {
   const [t] = await db
     .select({
       id: schema.tenants.id,
       plan: schema.tenants.plan,
+      planKey: schema.tenants.planKey,
       planLimits: schema.tenants.planLimits,
+      featureFlags: schema.tenants.featureFlags,
       allowCustomDomains: schema.tenants.allowCustomDomains,
       maxCustomDomainsPerEvent: schema.tenants.maxCustomDomainsPerEvent,
     })
@@ -55,35 +99,67 @@ export async function getTenantPlanLimits(tenantId: string): Promise<{ plan: str
   if (!t) {
     return {
       plan: "INTERNAL",
+      planKey: "INTERNAL",
       limits: DEFAULT_PLAN_LIMITS.INTERNAL,
+      featureFlags: DEFAULT_FEATURE_FLAGS,
     };
   }
 
-  const baseLimits = DEFAULT_PLAN_LIMITS[t.plan] || DEFAULT_PLAN_LIMITS.INTERNAL;
+  const effectivePlanKey = (t.planKey || t.plan || "INTERNAL").toUpperCase();
+  let baseLimits: PlanLimits = DEFAULT_PLAN_LIMITS[t.plan] || DEFAULT_PLAN_LIMITS.INTERNAL;
+
+  try {
+    const [catalog] = await db
+      .select()
+      .from(schema.planCatalog)
+      .where(eq(schema.planCatalog.key, effectivePlanKey))
+      .limit(1);
+
+    if (catalog) {
+      baseLimits = {
+        maxOpenEvents: catalog.maxOpenEvents ?? Infinity,
+        maxRegistrationsPerEvent: catalog.maxRegistrationsPerEvent ?? Infinity,
+        maxCustomDomainsPerEvent: catalog.maxCustomDomainsPerEvent ?? Infinity,
+        maxUsers: catalog.maxUsers ?? Infinity,
+      };
+    }
+  } catch (err: any) {
+    if (err?.code !== "42P01" && err?.cause?.code !== "42P01") {
+      throw err;
+    }
+  }
+
   const custom = (t.planLimits as Partial<PlanLimits>) || {};
+  const featureFlags = resolveFeatureFlags(t.featureFlags);
 
   let resolvedMaxCustomDomains =
     t.maxCustomDomainsPerEvent !== null && t.maxCustomDomainsPerEvent !== undefined
       ? t.maxCustomDomainsPerEvent
-      : custom.maxCustomDomainsPerEvent !== undefined
+      : custom.maxCustomDomainsPerEvent !== undefined && custom.maxCustomDomainsPerEvent !== null
         ? custom.maxCustomDomainsPerEvent
         : baseLimits.maxCustomDomainsPerEvent;
 
-  if (t.allowCustomDomains === false) {
+  if (t.allowCustomDomains === false || featureFlags.customDomainsEnabled === false) {
     resolvedMaxCustomDomains = 0;
   }
 
   return {
     plan: t.plan,
+    planKey: effectivePlanKey,
     limits: {
-      maxOpenEvents: custom.maxOpenEvents !== undefined ? custom.maxOpenEvents : baseLimits.maxOpenEvents,
+      maxOpenEvents:
+        custom.maxOpenEvents !== undefined && custom.maxOpenEvents !== null
+          ? custom.maxOpenEvents
+          : baseLimits.maxOpenEvents,
       maxRegistrationsPerEvent:
-        custom.maxRegistrationsPerEvent !== undefined
+        custom.maxRegistrationsPerEvent !== undefined && custom.maxRegistrationsPerEvent !== null
           ? custom.maxRegistrationsPerEvent
           : baseLimits.maxRegistrationsPerEvent,
       maxCustomDomainsPerEvent: resolvedMaxCustomDomains,
-      maxUsers: custom.maxUsers !== undefined ? custom.maxUsers : baseLimits.maxUsers,
+      maxUsers:
+        custom.maxUsers !== undefined && custom.maxUsers !== null ? custom.maxUsers : baseLimits.maxUsers,
     },
+    featureFlags,
   };
 }
 

@@ -41,6 +41,10 @@ export function AdminNav() {
     avatarUrl: string | null;
     mustChangePassword: boolean;
   } | null>(null);
+  const [announcements, setAnnouncements] = useState<
+    Array<{ id: string; title: string; content: string; severity: string }>
+  >([]);
+  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -61,6 +65,15 @@ export function AdminNav() {
         });
         if (u.mustChangePassword && pathname !== "/admin/profile") {
           router.replace("/admin/profile?forceChangePassword=1");
+        }
+      })
+      .catch(() => {});
+
+    fetch("/api/admin/announcements")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (active && Array.isArray(json?.announcements)) {
+          setAnnouncements(json.announcements);
         }
       })
       .catch(() => {});
@@ -212,6 +225,37 @@ export function AdminNav() {
             Tài khoản cá nhân
           </Link>
         </nav>
+      )}
+
+      {announcements.filter((a) => !dismissedIds.includes(a.id)).length > 0 && (
+        <div className="border-t border-slate-200 bg-slate-50 px-4 py-2 space-y-1.5">
+          {announcements
+            .filter((a) => !dismissedIds.includes(a.id))
+            .map((a) => (
+              <div
+                key={a.id}
+                className={`max-w-7xl mx-auto rounded-lg px-3 py-2 text-xs flex items-center justify-between gap-3 ${
+                  a.severity === "URGENT"
+                    ? "bg-rose-50 text-rose-800 border border-rose-200"
+                    : a.severity === "WARNING"
+                      ? "bg-amber-50 text-amber-800 border border-amber-200"
+                      : "bg-blue-50 text-blue-900 border border-blue-200"
+                }`}
+              >
+                <div>
+                  <span className="font-bold">{a.title}: </span>
+                  <span>{a.content}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDismissedIds((prev) => [...prev, a.id])}
+                  className="text-[11px] font-bold underline shrink-0 cursor-pointer"
+                >
+                  Ẩn
+                </button>
+              </div>
+            ))}
+        </div>
       )}
     </header>
   );

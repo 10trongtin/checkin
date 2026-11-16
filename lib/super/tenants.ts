@@ -10,10 +10,15 @@ import {
   updateSystemSettings,
 } from "@/lib/super/system-settings";
 import {
+  DEFAULT_FEATURE_FLAGS,
   DEFAULT_PLAN_LIMITS,
   getTenantPlanLimits,
   PlanLimits,
+  resolveFeatureFlags,
+  TenantFeatureFlags,
 } from "@/lib/saas/limits";
+import { getCatalogPlanByKey } from "@/lib/super/plans";
+import * as XLSX from "xlsx";
 import { normalizeAndValidateEmail, normalizePhone } from "@/lib/registration/validation";
 import {
   adminResetTenantUserPassword,
@@ -254,7 +259,7 @@ export async function listTenantsWithStats(query: ListTenantsQuery = {}) {
       .from(schema.eventDomains)
       .where(eq(schema.eventDomains.tenantId, t.id));
 
-    const { limits } = await getTenantPlanLimits(t.id);
+    const { limits, planKey, featureFlags } = await getTenantPlanLimits(t.id);
     const expiryAlert = computePlanExpiryAlert(t.planExpiresAt);
 
     enriched.push({
@@ -263,8 +268,10 @@ export async function listTenantsWithStats(query: ListTenantsQuery = {}) {
       slug: t.slug,
       status: t.status as TenantStatusType,
       plan: t.plan as TenantPlanType,
+      planKey,
       planLimits: t.planLimits || null,
       effectiveLimits: serializeLimits(limits),
+      featureFlags,
       primaryDomain: t.primaryDomain,
       contactName: t.contactName,
       contactPhone: t.contactPhone,
@@ -411,7 +418,9 @@ export interface CreateTenantInput {
   name: string;
   slug?: string;
   plan?: TenantPlanType;
+  planKey?: string;
   planLimits?: Partial<PlanLimits> | null;
+  featureFlags?: Partial<TenantFeatureFlags>;
   contactName: string;
   contactPhone: string;
   contactEmail: string;
@@ -437,7 +446,11 @@ export async function createTenantWithAdmin(
   const cleanContactEmailRaw = input.contactEmail?.trim();
   const cleanAdminName = input.adminName?.trim();
   const cleanAdminEmail = input.adminEmail?.trim().toLowerCase();
-  const plan = input.plan || "STANDARD";
+  const requestedPlanKey = (input.planKey || input.plan || "STANDARD").trim().toUpperCase();
+  let plan: TenantPlanType = VALID_PLANS.includes(requestedPlanKey as TenantPlanType)
+    ? (requestedPlanKey as TenantPlanType)
+    : "CUSTOM";
+  let resolvedPlanKey = requestedPlanKey;
 
   if (
     !cleanName ||
@@ -475,7 +488,20 @@ export async function createTenantWithAdmin(
     throw createSuperError("Email Admin đầu tiên không đúng định dạng.", 422, "VALIDATION_ERROR");
   }
 
-  if (!VALID_PLANS.includes(plan)) {
+  const catalogPlan = await getCatalogPlanByKey(requestedPlanKey).catch(() => null);
+  if (catalogPlan) {
+    if (!catalogPlan.isActive) {
+      throw createSuperError(
+        `Gói dịch vụ "${catalogPlan.name}" đã ngừng cung cấp cho tổ chức mới.`,
+        422,
+        "PLAN_INACTIVE"
+      );
+    }
+    resolvedPlanKey = catalogPlan.key;
+    plan = VALID_PLANS.includes(catalogPlan.key as TenantPlanType)
+      ? (catalogPlan.key as TenantPlanType)
+      : "CUSTOM";
+  } else if (!VALID_PLANS.includes(requestedPlanKey as TenantPlanType)) {
     throw createSuperError("Gói dịch vụ không hợp lệ.", 422, "INVALID_PLAN");
   }
 
@@ -538,13 +564,25 @@ export async function createTenantWithAdmin(
     ? { ...input.planLimits }
     : null;
   if (effectivePlanLimits?.maxCustomDomainsPerEvent === undefined) {
-    const basePlanLimits = DEFAULT_PLAN_LIMITS[plan] || DEFAULT_PLAN_LIMITS.STANDARD;
+    const basePlanLimits = catalogPlan
+      ? {
+          maxOpenEvents: catalogPlan.maxOpenEvents ?? Infinity,
+          maxRegistrationsPerEvent: catalogPlan.maxRegistrationsPerEvent ?? Infinity,
+          maxCustomDomainsPerEvent: catalogPlan.maxCustomDomainsPerEvent ?? Infinity,
+          maxUsers: catalogPlan.maxUsers ?? Infinity,
+        }
+      : DEFAULT_PLAN_LIMITS[plan] || DEFAULT_PLAN_LIMITS.STANDARD;
     if (!effectiveAllowCustomDomains) {
       effectivePlanLimits = { ...(effectivePlanLimits || {}), maxCustomDomainsPerEvent: 0 };
     } else if (basePlanLimits.maxCustomDomainsPerEvent === 0) {
       effectivePlanLimits = { ...(effectivePlanLimits || {}), maxCustomDomainsPerEvent: 1 };
     }
   }
+
+  const resolvedFlags = resolveFeatureFlags({
+    ...DEFAULT_FEATURE_FLAGS,
+    ...(input.featureFlags || {}),
+  });
 
   const created = await db.transaction(async (tx) => {
     const [tenant] = await tx
@@ -554,7 +592,9 @@ export async function createTenantWithAdmin(
         slug,
         status: "ACTIVE",
         plan,
+        planKey: resolvedPlanKey,
         planLimits: effectivePlanLimits,
+        featureFlags: resolvedFlags,
         contactName: cleanContactName,
         contactPhone: phoneCheck.normalized,
         contactEmail: contactEmailCheck.normalized,
@@ -659,7 +699,9 @@ export interface UpdateTenantInput {
   status?: TenantStatusType;
   suspendedReason?: string;
   plan?: TenantPlanType;
+  planKey?: string;
   planLimits?: Partial<PlanLimits> | null;
+  featureFlags?: Partial<TenantFeatureFlags>;
 }
 
 export async function updateTenant(
@@ -678,8 +720,26 @@ export async function updateTenant(
     throw createSuperError("Tổ chức không tồn tại", 404, "TENANT_NOT_FOUND");
   }
 
-  if (input.plan && !VALID_PLANS.includes(input.plan)) {
+  let nextCatalogPlanKey: string | undefined;
+  let nextMappedPlan: TenantPlanType | undefined = input.plan;
+  if (input.planKey !== undefined && input.planKey !== null) {
+    const cleanKey = input.planKey.trim().toUpperCase();
+    const cat = await getCatalogPlanByKey(cleanKey).catch(() => null);
+    if (cat) {
+      nextCatalogPlanKey = cat.key;
+      nextMappedPlan = VALID_PLANS.includes(cat.key as TenantPlanType)
+        ? (cat.key as TenantPlanType)
+        : "CUSTOM";
+    } else if (VALID_PLANS.includes(cleanKey as TenantPlanType)) {
+      nextCatalogPlanKey = cleanKey;
+      nextMappedPlan = cleanKey as TenantPlanType;
+    } else {
+      throw createSuperError("Gói dịch vụ không hợp lệ", 422, "INVALID_PLAN");
+    }
+  } else if (input.plan && !VALID_PLANS.includes(input.plan)) {
     throw createSuperError("Gói dịch vụ không hợp lệ", 422, "INVALID_PLAN");
+  } else if (input.plan) {
+    nextCatalogPlanKey = input.plan;
   }
 
   if (input.status && !["ACTIVE", "SUSPENDED"].includes(input.status)) {
@@ -789,7 +849,12 @@ export async function updateTenant(
         ? null
         : Math.max(0, Math.floor(Number(input.maxCustomDomainsPerEvent)));
   }
-  if (input.plan !== undefined) updateFields.plan = input.plan;
+  if (nextMappedPlan !== undefined) updateFields.plan = nextMappedPlan;
+  if (nextCatalogPlanKey !== undefined) updateFields.planKey = nextCatalogPlanKey;
+  if (input.featureFlags !== undefined) {
+    const beforeFlags = resolveFeatureFlags(existing.featureFlags);
+    updateFields.featureFlags = resolveFeatureFlags({ ...beforeFlags, ...input.featureFlags });
+  }
   if (input.planLimits !== undefined) {
     updateFields.planLimits = input.planLimits;
     if (
@@ -845,6 +910,7 @@ export async function updateTenant(
 
   if (
     (input.plan && input.plan !== existing.plan) ||
+    (nextCatalogPlanKey && nextCatalogPlanKey !== (existing.planKey || existing.plan)) ||
     input.planLimits !== undefined ||
     input.planExpiresAt !== undefined ||
     input.allowCustomDomains !== undefined ||
@@ -859,12 +925,29 @@ export async function updateTenant(
       detail: {
         previousPlan: existing.plan,
         newPlan: updated.plan,
+        previousPlanKey: existing.planKey || existing.plan,
+        newPlanKey: updated.planKey || updated.plan,
         previousLimits: existing.planLimits,
         newLimits: updated.planLimits,
         previousExpiresAt: existing.planExpiresAt,
         newExpiresAt: updated.planExpiresAt,
         allowCustomDomains: updated.allowCustomDomains,
         maxCustomDomainsPerEvent: updated.maxCustomDomainsPerEvent,
+      },
+      ip,
+    });
+  }
+
+  if (input.featureFlags !== undefined) {
+    await logAudit({
+      tenantId,
+      actorUserId,
+      action: "tenant.feature_flags.update",
+      entityType: "tenant",
+      entityId: tenantId,
+      detail: {
+        before: resolveFeatureFlags(existing.featureFlags),
+        after: resolveFeatureFlags(updated.featureFlags),
       },
       ip,
     });
@@ -1073,7 +1156,7 @@ export async function getTenantOverview(
       detail: a.detail,
     }));
 
-  const { limits } = await getTenantPlanLimits(tenantId);
+  const { limits, planKey, featureFlags } = await getTenantPlanLimits(tenantId);
   const registeredCount = regCounts?.registered ?? 0;
   const checkedInCount = regCounts?.checkedIn ?? 0;
   const attendanceRatePct =
@@ -1099,8 +1182,10 @@ export async function getTenantOverview(
       slug: tenant.slug,
       status: tenant.status,
       plan: tenant.plan,
+      planKey,
       planLimits: tenant.planLimits || null,
       effectiveLimits: serializeLimits(limits),
+      featureFlags,
       primaryDomain: tenant.primaryDomain,
       contactName: tenant.contactName,
       contactPhone: tenant.contactPhone,
@@ -1539,6 +1624,32 @@ export async function updateSystemEmailSettings(
   });
 
   return await getSystemEmailSettingsView();
+}
+
+export async function exportTenantsExcelBuffer(query: ListTenantsQuery = {}): Promise<Buffer> {
+  const result = await listTenantsWithStats({ ...query, page: 1, pageSize: 5000 });
+  const rows = result.items.map((t) => ({
+    "Tên tổ chức": t.name,
+    Slug: t.slug,
+    "Trạng thái": t.status === "ACTIVE" ? "Hoạt động" : "Tạm khoá",
+    "Gói dịch vụ": t.planKey || t.plan,
+    "Hết hạn gói": t.planExpiresAt || "Không giới hạn",
+    "Người liên hệ": t.contactName || "",
+    "SĐT liên hệ": t.contactPhone || "",
+    "Email liên hệ": t.contactEmail || "",
+    "Sự kiện OPEN": t.stats.openEvents,
+    "Tổng sự kiện": t.stats.eventsTotal,
+    "Tài khoản nội bộ": `${t.stats.usersActive}/${t.stats.usersTotal}`,
+    "Đăng ký tháng này": t.stats.registrationsThisMonth,
+    "Tổng đăng ký": t.stats.registrationsTotal,
+    "Domain riêng": t.stats.customDomainsCount,
+    "Ngày tạo": t.createdAt,
+  }));
+
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Tenants");
+  return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
 
 export { DEFAULT_PLAN_LIMITS };

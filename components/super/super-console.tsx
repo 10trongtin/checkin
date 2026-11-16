@@ -3,6 +3,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
+import { OverviewSection, SuperTabKey } from "./overview-section";
+import { PlansSection, GlobalAccountsSection } from "./plans-accounts-sections";
+import { OpsSection, ComplianceSection } from "./ops-compliance-sections";
+import { CommsSection, BreakGlassSection } from "./comms-breakglass-sections";
+import { SystemTemplatesSection } from "./templates-branding-section";
 
 interface TenantItem {
   id: string;
@@ -10,6 +15,8 @@ interface TenantItem {
   slug: string;
   status: "ACTIVE" | "SUSPENDED";
   plan: "INTERNAL" | "STANDARD" | "PREMIUM" | "CUSTOM";
+  planKey?: string;
+  featureFlags?: Record<string, boolean>;
   effectiveLimits: {
     maxOpenEvents: number | null;
     maxRegistrationsPerEvent: number | null;
@@ -58,7 +65,13 @@ function formatLimit(value: number | null): string {
 }
 
 export function SuperConsole() {
-  const [activeTab, setActiveTab] = useState<"tenants" | "settings" | "admins" | "audit">("tenants");
+  const [activeTab, setActiveTab] = useState<SuperTabKey>("overview");
+  const [overview, setOverview] = useState<any>(null);
+  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [catalogPlans, setCatalogPlans] = useState<any[]>([]);
+  const [flagsTarget, setFlagsTarget] = useState<TenantItem | null>(null);
+  const [editFlags, setEditFlags] = useState<Record<string, boolean>>({});
+  const [savingFlags, setSavingFlags] = useState(false);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [summary, setSummary] = useState<SummaryKPIs>({
     totalTenants: 0,
@@ -203,15 +216,41 @@ export function SuperConsole() {
     }
   }, [auditTenantFilter, auditActionFilter, auditFrom, auditTo]);
 
-  useEffect(() => {
-    loadTenants();
-  }, [loadTenants]);
+  const loadOverview = useCallback(async () => {
+    setOverviewLoading(true);
+    try {
+      const res = await fetch("/api/super/overview");
+      const json = await res.json();
+      if (res.ok) setOverview(json);
+    } catch {
+      // ignore
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, []);
+
+  const loadCatalogPlans = useCallback(async () => {
+    try {
+      const res = await fetch("/api/super/plans");
+      const json = await res.json();
+      if (res.ok) setCatalogPlans(json.plans || []);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
+    loadOverview();
+    loadTenants();
+    loadCatalogPlans();
+  }, [loadOverview, loadTenants, loadCatalogPlans]);
+
+  useEffect(() => {
+    if (activeTab === "overview") loadOverview();
     if (activeTab === "settings") loadSystemSettings();
-    if (activeTab === "admins") loadSuperAdmins();
-    if (activeTab === "audit") loadAuditLogs();
-  }, [activeTab, loadSystemSettings, loadSuperAdmins, loadAuditLogs]);
+    if (activeTab === "accounts") loadSuperAdmins();
+    if (activeTab === "compliance") loadAuditLogs();
+  }, [activeTab, loadOverview, loadSystemSettings, loadSuperAdmins, loadAuditLogs]);
 
   async function openAlertUsersDrilldown(kind: "pending" | "locked") {
     setAlertUsersModal({ kind, users: [], loading: true });
@@ -239,7 +278,7 @@ export function SuperConsole() {
         body: JSON.stringify({
           name: newName,
           slug: newSlug || undefined,
-          plan: newPlan,
+          planKey: newPlan,
           contactName: newContactName,
           contactPhone: newContactPhone,
           contactEmail: newContactEmail,
@@ -333,7 +372,7 @@ export function SuperConsole() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          plan: editPlan,
+          planKey: editPlan,
           planLimits: Object.keys(planLimits).length > 0 ? planLimits : null,
         }),
       });
@@ -397,6 +436,7 @@ export function SuperConsole() {
           security: sysSettings.security,
           operational: sysSettings.operational,
           systemEmailTemplates: sysSettings.systemEmailTemplates,
+          systemBranding: sysSettings.systemBranding,
           email: emailPayload,
         }),
       });
@@ -405,11 +445,34 @@ export function SuperConsole() {
       setSysSettings(json.settings);
       setSmtpPassInput("");
       setApiKeyInput("");
-      setFeedback({ type: "ok", message: "Đã lưu toàn bộ 4 nhóm cấu hình hệ thống." });
+      setFeedback({ type: "ok", message: "Đã lưu toàn bộ cấu hình & thương hiệu mặc định hệ thống." });
     } catch (err: any) {
       setFeedback({ type: "err", message: err.message });
     } finally {
       setSavingSettings(false);
+    }
+  }
+
+  async function handleSaveFeatureFlags(e: React.FormEvent) {
+    e.preventDefault();
+    if (!flagsTarget) return;
+    setSavingFlags(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/super/tenants/${flagsTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ featureFlags: editFlags }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Lỗi cập nhật Feature Flags");
+      setFlagsTarget(null);
+      setFeedback({ type: "ok", message: `Đã cập nhật Feature Flags cho "${flagsTarget.name}".` });
+      await loadTenants();
+    } catch (err: any) {
+      setFeedback({ type: "err", message: err.message });
+    } finally {
+      setSavingFlags(false);
     }
   }
 
@@ -471,10 +534,10 @@ export function SuperConsole() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            Bảng điều phối SaaS (Super Admin)
+            Bảng điều phối SaaS (Super Admin Console — 9 nhóm §10.8)
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Quản lý hồ sơ gói tổ chức, tài khoản điều hành, cấu hình 4 nhóm hệ thống và audit bảo mật.
+            Tổng quan vận hành, tổ chức, gói dịch vụ, tài khoản, cấu hình hệ thống, giám sát, tuân thủ, hỗ trợ &amp; Break-glass.
           </p>
         </div>
 
@@ -565,26 +628,35 @@ export function SuperConsole() {
         </button>
       </div>
 
-      {/* Tabs */}
+      {/* Tabs — 9 Functional Groups (§10.8) */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         {(
           [
-            { key: "tenants", label: `Tổ chức (${total})` },
-            { key: "settings", label: "Cấu hình hệ thống (4 nhóm)" },
-            { key: "admins", label: "Quản lý Super Admin" },
-            { key: "audit", label: "Nhật ký hệ thống" },
+            { key: "overview", label: "1. Tổng quan" },
+            { key: "tenants", label: `2. Khách thuê (${total})` },
+            { key: "plans", label: "3. Gói dịch vụ" },
+            { key: "accounts", label: "4. Tài khoản" },
+            { key: "settings", label: "5. Cấu hình & Mẫu" },
+            { key: "ops", label: "6. Giám sát & Queue" },
+            { key: "compliance", label: "7. Bảo mật & Tuân thủ" },
+            { key: "support", label: "8. Hỗ trợ & Thông báo" },
+            { key: "break-glass", label: "9. Break-glass" },
           ] as const
         ).map((tab) => (
           <button
             key={tab.key}
             type="button"
             onClick={() => setActiveTab(tab.key)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
               activeTab === tab.key
                 ? "text-white shadow-xs"
                 : "text-slate-600 bg-white border border-slate-200 hover:bg-slate-50"
             }`}
-            style={activeTab === tab.key ? { backgroundColor: "#0A2969" } : undefined}
+            style={
+              activeTab === tab.key
+                ? { backgroundColor: tab.key === "break-glass" ? "#b91c1c" : "#0A2969" }
+                : undefined
+            }
           >
             {tab.label}
           </button>
@@ -602,6 +674,16 @@ export function SuperConsole() {
         >
           {feedback.message}
         </div>
+      )}
+
+      {/* TAB 1: PLATFORM OVERVIEW (Group 1 — §10.8) */}
+      {activeTab === "overview" && (
+        <OverviewSection
+          overview={overview}
+          loading={overviewLoading}
+          onRefresh={loadOverview}
+          onNavigateTab={setActiveTab}
+        />
       )}
 
       {/* TAB 1: TENANTS LIST (API #21) */}
@@ -663,6 +745,12 @@ export function SuperConsole() {
               />
               Sắp hết hạn (≤30d)
             </label>
+            <a
+              href="/api/super/tenants/export.xlsx"
+              className="h-10 px-3.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-800 inline-flex items-center hover:bg-slate-100 shrink-0"
+            >
+              Xuất Excel
+            </a>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
@@ -793,6 +881,22 @@ export function SuperConsole() {
                               Gửi lại mời
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFlagsTarget(t);
+                              setEditFlags({
+                                customDomainsEnabled: t.featureFlags?.customDomainsEnabled ?? true,
+                                embedFormEnabled: t.featureFlags?.embedFormEnabled ?? true,
+                                integrationsEnabled: t.featureFlags?.integrationsEnabled ?? true,
+                                walkInEnabled: t.featureFlags?.walkInEnabled ?? true,
+                                bulkRemindersEnabled: t.featureFlags?.bulkRemindersEnabled ?? true,
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 cursor-pointer"
+                          >
+                            Flags
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -1235,6 +1339,84 @@ export function SuperConsole() {
             </div>
           </div>
 
+          {/* Group 5: Default System Branding */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-bold text-slate-900">
+              5. Thương hiệu mặc định hệ thống (System Default Branding)
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Màu chính (Primary Hex)</label>
+                <input
+                  type="text"
+                  value={sysSettings.systemBranding?.primaryColor || "#0A2969"}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      systemBranding: {
+                        ...(sysSettings.systemBranding || {}),
+                        primaryColor: e.target.value,
+                      },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Màu phụ (Secondary Hex)</label>
+                <input
+                  type="text"
+                  value={sysSettings.systemBranding?.secondaryColor || "#00D2D3"}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      systemBranding: {
+                        ...(sysSettings.systemBranding || {}),
+                        secondaryColor: e.target.value,
+                      },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Font mặc định</label>
+                <input
+                  type="text"
+                  value={sysSettings.systemBranding?.fontKey || "be-vietnam-pro"}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      systemBranding: {
+                        ...(sysSettings.systemBranding || {}),
+                        fontKey: e.target.value,
+                      },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Logo URL mặc định</label>
+                <input
+                  type="url"
+                  placeholder="https://..."
+                  value={sysSettings.systemBranding?.logoUrl || ""}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      systemBranding: {
+                        ...(sysSettings.systemBranding || {}),
+                        logoUrl: e.target.value || null,
+                      },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="flex justify-end">
             <button
               type="submit"
@@ -1248,9 +1430,23 @@ export function SuperConsole() {
         </form>
       )}
 
-      {/* TAB 3: SUPER ADMINS (API #34) */}
-      {activeTab === "admins" && (
+      {activeTab === "settings" && <SystemTemplatesSection onFeedback={setFeedback} />}
+
+      {/* TAB 3: PLAN CATALOG (Group 3 — §10.8) */}
+      {activeTab === "plans" && <PlansSection onFeedback={setFeedback} />}
+
+      {/* TAB 4: ACCOUNTS & SUPER ADMINS (Group 4 — §10.8) */}
+      {activeTab === "accounts" && (
         <div className="space-y-6">
+          <div className="space-y-2">
+            <h2 className="text-lg font-bold text-slate-900">
+              4. Quản lý tài khoản toàn hệ thống (Không xem / không đặt mật khẩu hộ)
+            </h2>
+            <GlobalAccountsSection onFeedback={setFeedback} />
+          </div>
+
+          <div className="pt-4 border-t border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Danh sách Super Admin điều hành (API #34)</h3>
           <form
             onSubmit={handleCreateSuperAdmin}
             className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row gap-3 items-end text-xs"
@@ -1353,12 +1549,19 @@ export function SuperConsole() {
               </tbody>
             </table>
           </div>
+          </div>
         </div>
       )}
 
-      {/* TAB 4: GLOBAL AUDIT LOGS (§10.6) */}
-      {activeTab === "audit" && (
-        <div className="space-y-4">
+      {/* TAB 6: MONITORING & OPS (Group 6 — §10.8) */}
+      {activeTab === "ops" && <OpsSection onFeedback={setFeedback} />}
+
+      {/* TAB 7: SECURITY, COMPLIANCE & IMMUTABLE AUDIT LOGS (Group 7 — §10.8) */}
+      {activeTab === "compliance" && (
+        <div className="space-y-6">
+          <ComplianceSection tenants={tenants} onFeedback={setFeedback} />
+          <div className="space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Nhật ký kiểm toán hệ thống (Bất biến — không xoá/sửa)</h3>
           <div className="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
             <select
               value={auditTenantFilter}
@@ -1427,7 +1630,18 @@ export function SuperConsole() {
               </tbody>
             </table>
           </div>
+          </div>
         </div>
+      )}
+
+      {/* TAB 8: SUPPORT & ANNOUNCEMENTS (Group 8 — §10.8) */}
+      {activeTab === "support" && (
+        <CommsSection tenants={tenants} plans={catalogPlans} onFeedback={setFeedback} />
+      )}
+
+      {/* TAB 9: BREAK-GLASS EMERGENCY SUPPORT (Group 9 — §10.8) */}
+      {activeTab === "break-glass" && (
+        <BreakGlassSection tenants={tenants} onFeedback={setFeedback} />
       )}
 
       {/* CREATE TENANT MODAL (§17.11) */}
@@ -1474,10 +1688,22 @@ export function SuperConsole() {
                     onChange={(e) => setNewPlan(e.target.value as any)}
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
                   >
-                    <option value="STANDARD">STANDARD</option>
-                    <option value="PREMIUM">PREMIUM</option>
-                    <option value="INTERNAL">INTERNAL</option>
-                    <option value="CUSTOM">CUSTOM</option>
+                    {catalogPlans.filter((p) => p.isActive).length > 0 ? (
+                      catalogPlans
+                        .filter((p) => p.isActive)
+                        .map((p) => (
+                          <option key={p.key} value={p.key}>
+                            {p.key} — {p.name}
+                          </option>
+                        ))
+                    ) : (
+                      <>
+                        <option value="STANDARD">STANDARD</option>
+                        <option value="PREMIUM">PREMIUM</option>
+                        <option value="INTERNAL">INTERNAL</option>
+                        <option value="CUSTOM">CUSTOM</option>
+                      </>
+                    )}
                   </select>
                 </div>
               </div>
@@ -1675,10 +1901,22 @@ export function SuperConsole() {
                   onChange={(e) => setEditPlan(e.target.value as any)}
                   className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
                 >
-                  <option value="INTERNAL">INTERNAL</option>
-                  <option value="STANDARD">STANDARD</option>
-                  <option value="PREMIUM">PREMIUM</option>
-                  <option value="CUSTOM">CUSTOM</option>
+                  {catalogPlans.filter((p) => p.isActive || p.key === editPlan).length > 0 ? (
+                    catalogPlans
+                      .filter((p) => p.isActive || p.key === editPlan)
+                      .map((p) => (
+                        <option key={p.key} value={p.key}>
+                          {p.key} — {p.name}
+                        </option>
+                      ))
+                  ) : (
+                    <>
+                      <option value="INTERNAL">INTERNAL</option>
+                      <option value="STANDARD">STANDARD</option>
+                      <option value="PREMIUM">PREMIUM</option>
+                      <option value="CUSTOM">CUSTOM</option>
+                    </>
+                  )}
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -1852,6 +2090,57 @@ export function SuperConsole() {
               </table>
             )}
           </div>
+        </div>
+      )}
+
+      {/* FEATURE FLAGS MODAL (§10.8 Group 5) */}
+      {flagsTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+          <form
+            onSubmit={handleSaveFeatureFlags}
+            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4 text-xs"
+          >
+            <h3 className="text-base font-bold text-slate-900">
+              Feature Flags — {flagsTarget.name}
+            </h3>
+            <div className="space-y-2.5">
+              {(
+                [
+                  { key: "customDomainsEnabled", label: "Cho phép Custom Domain" },
+                  { key: "embedFormEnabled", label: "Cho phép nhúng Form (§26)" },
+                  { key: "integrationsEnabled", label: "Cho phép Webhook / Tích hợp CRM" },
+                  { key: "walkInEnabled", label: "Cho phép Walk-in tại quầy lễ tân" },
+                  { key: "bulkRemindersEnabled", label: "Cho phép Job nhắc lịch tự động" },
+                ] as const
+              ).map((item) => (
+                <label key={item.key} className="flex items-center gap-2 font-medium text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editFlags[item.key])}
+                    onChange={(e) => setEditFlags({ ...editFlags, [item.key]: e.target.checked })}
+                  />
+                  {item.label}
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setFlagsTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 font-semibold cursor-pointer"
+              >
+                Huỷ
+              </button>
+              <button
+                type="submit"
+                disabled={savingFlags}
+                className="px-4 py-2 rounded-xl text-white font-bold cursor-pointer disabled:opacity-50"
+                style={{ backgroundColor: "#0A2969" }}
+              >
+                {savingFlags ? "Đang lưu…" : "Lưu Feature Flags"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

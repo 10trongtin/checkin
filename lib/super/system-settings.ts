@@ -25,6 +25,13 @@ export interface SystemOperationalDefaults {
   maintenanceMode: boolean;
 }
 
+export interface SystemBrandingDefaults {
+  primaryColor: string;
+  secondaryColor: string;
+  fontKey: string;
+  logoUrl: string | null;
+}
+
 export interface SystemSettingsView {
   saas: {
     allowNewTenantCustomDomains: boolean;
@@ -40,6 +47,8 @@ export interface SystemSettingsView {
   security: SystemSecurityPolicy;
   operational: SystemOperationalDefaults;
   systemEmailTemplates: Record<string, any>;
+  systemBranding: SystemBrandingDefaults;
+  cronHealth: Record<string, any>;
 }
 
 const DEFAULT_SECURITY_POLICY: SystemSecurityPolicy = {
@@ -57,6 +66,13 @@ const DEFAULT_OPERATIONAL_DEFAULTS: SystemOperationalDefaults = {
   maintenanceMode: false,
 };
 
+const DEFAULT_SYSTEM_BRANDING: SystemBrandingDefaults = {
+  primaryColor: "#0A2969",
+  secondaryColor: "#00D2D3",
+  fontKey: "be-vietnam-pro",
+  logoUrl: null,
+};
+
 const SETTINGS_CACHE_TTL_MS = 15_000;
 const SYSTEM_CONFIG_AUDIT_ACTION = "system.config.change";
 
@@ -71,6 +87,8 @@ declare global {
         security: SystemSecurityPolicy;
         operational: SystemOperationalDefaults;
         systemEmailTemplates: Record<string, any>;
+        systemBranding: SystemBrandingDefaults;
+        cronHealth: Record<string, any>;
         expiresAt: number;
       }
     | undefined;
@@ -92,6 +110,8 @@ function enrichSettingsView(raw: {
   security: SystemSecurityPolicy;
   operational: SystemOperationalDefaults;
   systemEmailTemplates: Record<string, any>;
+  systemBranding: SystemBrandingDefaults;
+  cronHealth: Record<string, any>;
 }): SystemSettingsView {
   const rootDomain = getSaasRootDomain();
   const rootDomainOwned = isOwnedRootDomain(rootDomain);
@@ -115,6 +135,8 @@ function enrichSettingsView(raw: {
     security: raw.security,
     operational: raw.operational,
     systemEmailTemplates: raw.systemEmailTemplates,
+    systemBranding: raw.systemBranding,
+    cronHealth: raw.cronHealth,
   };
 }
 
@@ -126,9 +148,12 @@ function normalizeStoredState(row: {
   securityPolicy?: any;
   operationalDefaults?: any;
   systemEmailTemplates?: any;
+  systemBranding?: any;
+  cronHealth?: any;
 }) {
   const sec = (row.securityPolicy || {}) as Partial<SystemSecurityPolicy>;
   const ops = (row.operationalDefaults || {}) as Partial<SystemOperationalDefaults>;
+  const brand = (row.systemBranding || {}) as Partial<SystemBrandingDefaults>;
   const plan =
     row.defaultPlan === "INTERNAL" ||
     row.defaultPlan === "STANDARD" ||
@@ -179,6 +204,23 @@ function normalizeStoredState(row: {
       row.systemEmailTemplates && typeof row.systemEmailTemplates === "object"
         ? row.systemEmailTemplates
         : {},
+    systemBranding: {
+      primaryColor:
+        typeof brand.primaryColor === "string" && /^#[0-9a-fA-F]{6}$/.test(brand.primaryColor)
+          ? brand.primaryColor
+          : DEFAULT_SYSTEM_BRANDING.primaryColor,
+      secondaryColor:
+        typeof brand.secondaryColor === "string" && /^#[0-9a-fA-F]{6}$/.test(brand.secondaryColor)
+          ? brand.secondaryColor
+          : DEFAULT_SYSTEM_BRANDING.secondaryColor,
+      fontKey:
+        typeof brand.fontKey === "string" && brand.fontKey.trim()
+          ? brand.fontKey.trim()
+          : DEFAULT_SYSTEM_BRANDING.fontKey,
+      logoUrl: typeof brand.logoUrl === "string" && brand.logoUrl.trim() ? brand.logoUrl.trim() : null,
+    },
+    cronHealth:
+      row.cronHealth && typeof row.cronHealth === "object" ? (row.cronHealth as Record<string, any>) : {},
   };
 }
 
@@ -265,6 +307,7 @@ export interface UpdateSystemSettingsInput {
   security?: Partial<SystemSecurityPolicy>;
   operational?: Partial<SystemOperationalDefaults>;
   systemEmailTemplates?: Record<string, any>;
+  systemBranding?: Partial<SystemBrandingDefaults>;
 }
 
 export async function updateSystemSettings(
@@ -351,6 +394,27 @@ export async function updateSystemSettings(
       ? { ...before.systemEmailTemplates, ...input.systemEmailTemplates }
       : before.systemEmailTemplates;
 
+  const nextBranding: SystemBrandingDefaults = {
+    primaryColor:
+      typeof input.systemBranding?.primaryColor === "string" &&
+      /^#[0-9a-fA-F]{6}$/.test(input.systemBranding.primaryColor)
+        ? input.systemBranding.primaryColor
+        : before.systemBranding.primaryColor,
+    secondaryColor:
+      typeof input.systemBranding?.secondaryColor === "string" &&
+      /^#[0-9a-fA-F]{6}$/.test(input.systemBranding.secondaryColor)
+        ? input.systemBranding.secondaryColor
+        : before.systemBranding.secondaryColor,
+    fontKey:
+      typeof input.systemBranding?.fontKey === "string" && input.systemBranding.fontKey.trim()
+        ? input.systemBranding.fontKey.trim()
+        : before.systemBranding.fontKey,
+    logoUrl:
+      input.systemBranding?.logoUrl !== undefined
+        ? input.systemBranding.logoUrl?.trim() || null
+        : before.systemBranding.logoUrl,
+  };
+
   const snapshot = {
     allowNewTenantCustomDomains: nextAllowCustom,
     defaultMaxCustomDomainsPerEvent: nextMaxDomains,
@@ -359,6 +423,7 @@ export async function updateSystemSettings(
     securityPolicy: nextSecurity,
     operationalDefaults: nextOperational,
     systemEmailTemplates: nextTemplates,
+    systemBranding: nextBranding,
   };
 
   try {
@@ -392,6 +457,8 @@ export async function updateSystemSettings(
     security: nextSecurity,
     operational: nextOperational,
     systemEmailTemplates: nextTemplates,
+    systemBranding: nextBranding,
+    cronHealth: before.cronHealth,
     expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,
   };
 
@@ -411,6 +478,7 @@ export async function updateSystemSettings(
         wildcardSubdomainConfigured: before.saas.wildcardSubdomainConfigured,
         securityPolicy: before.security,
         operationalDefaults: before.operational,
+        systemBranding: before.systemBranding,
       },
       after: snapshot,
     },
@@ -425,5 +493,47 @@ export async function updateSystemSettings(
     security: nextSecurity,
     operational: nextOperational,
     systemEmailTemplates: nextTemplates,
+    systemBranding: nextBranding,
+    cronHealth: before.cronHealth,
   });
+}
+
+export async function recordCronHealth(health: {
+  lastStatus: "OK" | "ERROR";
+  lastRunAt?: string;
+  processed?: number;
+  succeeded?: number;
+  failed?: number;
+  remindersScheduled?: number;
+  lastError?: string | null;
+}) {
+  const payload = {
+    lastRunAt: health.lastRunAt || new Date().toISOString(),
+    lastStatus: health.lastStatus,
+    processed: health.processed ?? 0,
+    succeeded: health.succeeded ?? 0,
+    failed: health.failed ?? 0,
+    remindersScheduled: health.remindersScheduled ?? 0,
+    lastError: health.lastError ?? null,
+  };
+
+  try {
+    await db
+      .insert(schema.platformSettings)
+      .values({
+        key: "default",
+        cronHealth: payload,
+        updatedAt: new Date().toISOString(),
+      })
+      .onConflictDoUpdate({
+        target: schema.platformSettings.key,
+        set: {
+          cronHealth: payload,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+    invalidateSystemSettingsCache();
+  } catch {
+    // Non-fatal telemetry update
+  }
 }

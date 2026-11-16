@@ -148,7 +148,9 @@ export const tenants = pgTable(
     slug: text("slug").notNull().unique(),
     status: tenantStatusEnum("status").notNull().default("ACTIVE"),
     plan: tenantPlanEnum("plan").notNull().default("INTERNAL"),
+    planKey: text("planKey"),
     planLimits: jsonb("planLimits"),
+    featureFlags: jsonb("featureFlags").notNull().default({}),
     primaryDomain: text("primaryDomain"),
     contactName: text("contactName"),
     contactPhone: text("contactPhone"),
@@ -675,6 +677,12 @@ export const platformSettings = pgTable(
       maintenanceMode: false,
     }),
     systemEmailTemplates: jsonb("systemEmailTemplates").notNull().default({}),
+    systemBranding: jsonb("systemBranding").notNull().default({
+      primaryColor: "#0A2969",
+      secondaryColor: "#00D2D3",
+      fontKey: "be-vietnam-pro",
+    }),
+    cronHealth: jsonb("cronHealth").notNull().default({}),
     updatedBy: uuid("updatedBy").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
     updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
@@ -733,6 +741,103 @@ export const authRateLimits = pgTable("auth_rate_limits", {
   resetAt: timestamp("resetAt", { withTimezone: true, mode: "string" }).notNull(),
   updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
 });
+
+// 24. plan_catalog (Nhóm 3 §10.8 — Quản lý gói dịch vụ)
+export const planCatalog = pgTable(
+  "plan_catalog",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    key: text("key").notNull().unique(),
+    name: text("name").notNull(),
+    description: text("description"),
+    maxOpenEvents: integer("maxOpenEvents"),
+    maxRegistrationsPerEvent: integer("maxRegistrationsPerEvent"),
+    maxCustomDomainsPerEvent: integer("maxCustomDomainsPerEvent"),
+    maxUsers: integer("maxUsers"),
+    isActive: boolean("isActive").notNull().default(true),
+    isSystem: boolean("isSystem").notNull().default(false),
+    sortOrder: integer("sortOrder").notNull().default(0),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [index("plan_catalog_is_active_idx").on(table.isActive)]
+);
+
+// 25. tenant_announcements (Nhóm 8 §10.8 — Thông báo toàn hệ thống / theo gói / theo tenant)
+export const tenantAnnouncements = pgTable(
+  "tenant_announcements",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    targetScope: text("targetScope").notNull().default("ALL"),
+    targetPlanKey: text("targetPlanKey"),
+    targetTenantId: uuid("targetTenantId").references(() => tenants.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    severity: text("severity").notNull().default("INFO"),
+    isActive: boolean("isActive").notNull().default(true),
+    startsAt: timestamp("startsAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    expiresAt: timestamp("expiresAt", { withTimezone: true, mode: "string" }),
+    createdBy: uuid("createdBy").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("tenant_announcements_target_tenant_idx").on(table.targetTenantId),
+    index("tenant_announcements_created_by_idx").on(table.createdBy),
+  ]
+);
+
+// 26. support_requests (Nhóm 8 §10.8 — Theo dõi yêu cầu hỗ trợ ngoài hệ thống)
+export const supportRequests = pgTable(
+  "support_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    subject: text("subject").notNull(),
+    description: text("description").notNull(),
+    channel: text("channel").notNull().default("EMAIL"),
+    priority: text("priority").notNull().default("NORMAL"),
+    status: text("status").notNull().default("OPEN"),
+    internalNotes: text("internalNotes"),
+    createdBy: uuid("createdBy").references(() => users.id, { onDelete: "set null" }),
+    updatedBy: uuid("updatedBy").references(() => users.id, { onDelete: "set null" }),
+    resolvedAt: timestamp("resolvedAt", { withTimezone: true, mode: "string" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("support_requests_tenant_id_idx").on(table.tenantId),
+    index("support_requests_created_by_idx").on(table.createdBy),
+  ]
+);
+
+// 27. break_glass_sessions (Nhóm 9 §10.8 — Truy cập hỗ trợ khẩn cấp tối đa 30 phút)
+export const breakGlassSessions = pgTable(
+  "break_glass_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    superAdminId: uuid("superAdminId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    scopeNote: text("scopeNote"),
+    notifiedEmails: jsonb("notifiedEmails").notNull().default([]),
+    startedAt: timestamp("startedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    expiresAt: timestamp("expiresAt", { withTimezone: true, mode: "string" }).notNull(),
+    endedAt: timestamp("endedAt", { withTimezone: true, mode: "string" }),
+    endedBy: uuid("endedBy").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("break_glass_sessions_super_admin_idx").on(table.superAdminId),
+    index("break_glass_sessions_tenant_id_idx").on(table.tenantId),
+    index("break_glass_sessions_expires_at_idx").on(table.expiresAt),
+  ]
+);
 
 // -----------------------------------------------------------------------------
 // Relations

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { processNextJobs } from "@/lib/jobs/worker";
 import { scanAndScheduleReminders } from "@/lib/jobs/reminder";
 import { runBackgroundDomainHealthChecks } from "@/lib/saas/domains";
+import { recordCronHealth } from "@/lib/super/system-settings";
 
 export async function POST(request: NextRequest) {
   return handleCron(request);
@@ -52,6 +53,18 @@ async function handleCron(request: NextRequest) {
       domainChecks = { error: domainErr?.message || "Domain health check skipped" };
     }
 
+    await recordCronHealth({
+      lastStatus: "OK",
+      processed: workerResult.processed,
+      succeeded: workerResult.succeeded,
+      failed: workerResult.failed,
+      remindersScheduled:
+        typeof (reminderResult as any)?.scheduled === "number"
+          ? (reminderResult as any).scheduled
+          : 0,
+      lastError: null,
+    });
+
     return NextResponse.json({
       success: true,
       timestamp: new Date().toISOString(),
@@ -60,6 +73,10 @@ async function handleCron(request: NextRequest) {
       domains: domainChecks,
     });
   } catch (error: any) {
+    await recordCronHealth({
+      lastStatus: "ERROR",
+      lastError: error?.message || "Failed to execute cron jobs",
+    });
     return NextResponse.json(
       {
         error: {

@@ -67,6 +67,7 @@ export async function PATCH(request: NextRequest) {
         security: body?.security,
         operational: body?.operational,
         systemEmailTemplates: body?.systemEmailTemplates,
+        systemBranding: body?.systemBranding,
       },
       ip
     );
