@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateLcdToken, getLcdState, getLatestLcdWelcomeSnapshot } from "@/lib/lcd/service";
+import { validateLcdPreviewCookie } from "@/lib/lcd/preview-cookie";
 import { lcdBus, LcdWelcomeMessage } from "@/lib/lcd/events";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,9 @@ export async function GET(
   const { searchParams } = new URL(request.url);
   const token = searchParams.get("token") || request.headers.get("x-lcd-token") || undefined;
 
-  const { valid, event } = await validateLcdToken(eventId, token);
+  const { valid, event } = token
+    ? await validateLcdToken(eventId, token)
+    : await validateLcdPreviewCookie(request, eventId);
   if (!valid || !event) {
     return NextResponse.json(
       { error: { code: "INVALID_LCD_TOKEN", message: "Sai token hiển thị màn hình LCD" } },

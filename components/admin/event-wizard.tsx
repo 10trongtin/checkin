@@ -61,14 +61,17 @@ const WIZARD_BRAND_FONTS = [
 
 interface EventWizardProps {
   initialEventId?: string;
+  initialStep?: number;
 }
 
-export function EventWizard({ initialEventId }: EventWizardProps) {
+export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   const router = useRouter();
   const draftStorageKey = `picity_wizard_draft_${initialEventId || "new"}`;
+  const resolvedInitialStep =
+    initialStep && initialStep >= 1 && initialStep <= 5 ? initialStep : 1;
 
-  const [step, setStep] = useState(1);
-  const [highestReachedStep, setHighestReachedStep] = useState(1);
+  const [step, setStep] = useState(resolvedInitialStep);
+  const [highestReachedStep, setHighestReachedStep] = useState(resolvedInitialStep);
   const [returnToReview, setReturnToReview] = useState(false);
   const [step2FocusTarget, setStep2FocusTarget] = useState<{
     section?: string;
@@ -173,8 +176,11 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   const [issuedLcdUrl, setIssuedLcdUrl] = useState<string | null>(null);
   const [copiedLcdUrl, setCopiedLcdUrl] = useState(false);
   const [lcdBusy, setLcdBusy] = useState(false);
+  const [lcdRotateConfirmOpen, setLcdRotateConfirmOpen] = useState(false);
+  const [lcdRevokeConfirmOpen, setLcdRevokeConfirmOpen] = useState(false);
 
   // Step 5 State (Dry Run & Open)
+  const [justPublishedInSession, setJustPublishedInSession] = useState(false);
   const [dryRunRunning, setDryRunRunning] = useState(false);
   const [dryRunResult, setDryRunResult] = useState<{
     ready: boolean;
@@ -416,25 +422,27 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     };
   }, []);
 
-  // Check for saved draft on mount (§18.15)
+  // Check for saved draft on mount (§18.15) — never hijack explicit ?step=N deep-links
   useEffect(() => {
     if (typeof window === "undefined") return;
-    try {
-      const raw = window.localStorage.getItem(draftStorageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && (parsed.name?.trim() || parsed.eventId || (parsed.step && parsed.step > 1))) {
-          setPendingDraft(parsed);
+    if (!initialStep) {
+      try {
+        const raw = window.localStorage.getItem(draftStorageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && (parsed.name?.trim() || parsed.eventId || (parsed.step && parsed.step > 1))) {
+            setPendingDraft(parsed);
+          }
         }
+      } catch {
+        // Ignore malformed draft
       }
-    } catch {
-      // Ignore malformed draft
     }
     const timer = setTimeout(() => {
       skipDraftSyncRef.current = false;
     }, 400);
     return () => clearTimeout(timer);
-  }, [draftStorageKey]);
+  }, [draftStorageKey, initialStep]);
 
   // Auto-save draft on any field/step change (§18.15)
   useEffect(() => {
@@ -893,7 +901,11 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
   // Handle Save Step 4
   async function handleSaveStep4() {
     if (!eventId) return;
-    if (assignedReceptionistsCount === 0 && !confirmAssignReceptionistLater) {
+    if (
+      eventStatus === "DRAFT" &&
+      assignedReceptionistsCount === 0 &&
+      !confirmAssignReceptionistLater
+    ) {
       setError("Còn thiếu: gán ít nhất 1 lễ tân hoặc tick xác nhận sẽ gán sau.");
       return;
     }
@@ -915,6 +927,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
 
       await hydrateEvent(eventId);
       setDryRunResult(null);
+      setJustPublishedInSession(false);
       triggerStepToast("Xong bước 4 — sẵn sàng kiểm tra lại tất cả");
       setReturnToReview(false);
       setStep(5);
@@ -1003,6 +1016,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
       if (!res.ok) throw new Error(data.error?.message || "Chưa thể mở đăng ký sự kiện");
 
       setIsPublished(true);
+      setJustPublishedInSession(true);
       setEventStatus("OPEN");
       if (typeof window !== "undefined") {
         window.localStorage.removeItem(draftStorageKey);
@@ -1016,7 +1030,78 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
     }
   }
 
+  async function handleIssueOrRotateLcdToken() {
+    if (!eventId) return;
+    try {
+      setLcdBusy(true);
+      setError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/lcd-token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rotate: hasLcdToken }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error?.message || "Chưa tạo được link màn chào mới");
+      }
+      setHasLcdToken(true);
+      setIssuedLcdUrl(json.lcdUrl || null);
+      setLcdRotateConfirmOpen(false);
+    } catch (err: any) {
+      setError(err.message || "Chưa tạo được link màn chào");
+    } finally {
+      setLcdBusy(false);
+    }
+  }
+
+  async function handleRevokeLcdToken() {
+    if (!eventId) return;
+    try {
+      setLcdBusy(true);
+      setError(null);
+      const res = await fetch(`/api/admin/events/${eventId}/lcd-token`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error?.message || "Chưa ngắt được kết nối màn chào");
+      }
+      setHasLcdToken(false);
+      setIssuedLcdUrl(null);
+      setLcdRevokeConfirmOpen(false);
+    } catch (err: any) {
+      setError(err.message || "Chưa ngắt được kết nối màn chào");
+    } finally {
+      setLcdBusy(false);
+    }
+  }
+
   const currentStepMeta = STEP_META.find((s) => s.num === step) || STEP_META[0];
+  const stepValidMap: Record<number, boolean> = {
+    1: !step1Blocker && Boolean(eventId || (name.trim() && startsAt && endsAt && location.trim())),
+    2:
+      Boolean(eventId) &&
+      dbAgencies.some((a) => a.isActive) &&
+      (!slotsEnabled || timeSlots.some((s) => s.isActive)) &&
+      (registrationMode !== "INVITE_ONLY" || inviteCount > 0 || confirmImportLater) &&
+      !(formConfig.customFields || []).some(
+        (f) =>
+          f.type === "select" &&
+          (!Array.isArray(f.options) || f.options.filter((o) => o.trim()).length === 0)
+      ),
+    3:
+      Boolean(eventId) &&
+      (templateMode === "CUSTOM_IMAGE" || Boolean(selectedTemplateId || selectedTemplateKey)) &&
+      (!integrationEnabled || /^https:\/\//i.test(destinationUrl.trim())),
+    4:
+      Boolean(eventId) &&
+      welcomeDuration >= 5 &&
+      welcomeDuration <= 30 &&
+      (eventStatus !== "DRAFT" ||
+        assignedReceptionistsCount > 0 ||
+        confirmAssignReceptionistLater),
+    5: isPublished || eventStatus === "OPEN",
+  };
   const canNavigateToStep = (targetNum: number) => {
     if (targetNum === step) return true;
     if (targetNum <= highestReachedStep) return eventId !== null || targetNum === 1;
@@ -1116,7 +1201,10 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         <div className="grid grid-cols-5 gap-2">
           {STEP_META.map((st) => {
             const isCurrent = step === st.num;
-            const isCompleted = st.num < step || (st.num <= highestReachedStep && st.num !== step);
+            const isCompleted =
+              st.num !== step &&
+              Boolean(stepValidMap[st.num]) &&
+              (st.num < step || st.num <= highestReachedStep);
             const isClickable = canNavigateToStep(st.num);
             return (
               <button
@@ -1874,9 +1962,15 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         const step4Blocker =
           welcomeDuration < 5 || welcomeDuration > 30
             ? "Thời lượng màn chào phải trong khoảng 5 đến 30 giây"
-            : assignedReceptionistsCount === 0 && !confirmAssignReceptionistLater
+            : eventStatus === "DRAFT" &&
+              assignedReceptionistsCount === 0 &&
+              !confirmAssignReceptionistLater
             ? "Còn thiếu: gán ít nhất 1 lễ tân hoặc tick xác nhận sẽ gán sau"
             : null;
+        const step4ReminderOnly =
+          eventStatus !== "DRAFT" &&
+          assignedReceptionistsCount === 0 &&
+          !confirmAssignReceptionistLater;
         return (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1977,97 +2071,133 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
 
             {/* Mã mở màn hình chào (§10.2, API #38 — token chỉ hiện 1 lần lúc tạo/xoay) */}
             {eventId && (
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-bold text-slate-900">
-                      Mã mở màn hình chào tại sảnh
+                      Màn hình chào TV tại sảnh (LCD)
                     </div>
                     <div className="text-[11px] text-slate-600 mt-0.5">
                       {hasLcdToken
-                        ? "Đã có đường dẫn mở màn hình chào đang hoạt động (mã chỉ hiện 1 lần lúc cấp mới)."
-                        : "Chưa có mã hoặc đã ngắt kết nối — cấp mã mới để mở màn hình TV."}
+                        ? "Đã có link mở màn hình chào đang hoạt động (chỉ hiển thị mã TV 1 lần lúc cấp mới)."
+                        : "Đã ngắt kết nối hoặc chưa cấp link cho TV ngoài — hãy cấp link mới nếu dùng trên TV riêng."}
                     </div>
                   </div>
-                  {userRole === "ADMIN" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={`/api/admin/events/${eventId}/lcd-open`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white shadow-xs hover:opacity-95"
+                      style={{ backgroundColor: "#0A2969" }}
+                    >
+                      🖥️ Mở màn chào
+                    </a>
+                    {userRole === "ADMIN" && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={lcdBusy}
+                          onClick={() => {
+                            if (hasLcdToken) {
+                              setLcdRevokeConfirmOpen(false);
+                              setLcdRotateConfirmOpen(true);
+                            } else {
+                              void handleIssueOrRotateLcdToken();
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                        >
+                          {lcdBusy
+                            ? "Đang tạo..."
+                            : hasLcdToken
+                            ? "Tạo link màn chào mới"
+                            : "Cấp link màn chào"}
+                        </button>
+                        {hasLcdToken && (
+                          <button
+                            type="button"
+                            disabled={lcdBusy}
+                            onClick={() => {
+                              setLcdRotateConfirmOpen(false);
+                              setLcdRevokeConfirmOpen(true);
+                            }}
+                            className="px-3 py-1.5 rounded-lg text-xs font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-50"
+                          >
+                            Ngắt kết nối
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Hộp xác nhận 2 bước khi tạo link màn chào mới */}
+                {lcdRotateConfirmOpen && (
+                  <div
+                    role="alertdialog"
+                    aria-label="Xác nhận tạo link màn chào mới"
+                    className="bg-amber-50 border border-amber-300 rounded-xl p-3.5 space-y-2.5 text-xs text-amber-950"
+                  >
+                    <p className="font-medium leading-relaxed">
+                      {"Link màn chào đang dùng sẽ ngừng hoạt động ngay — TV/màn hình đang mở bằng link cũ sẽ hiện 'Sai token hiển thị'. Bạn có chắc muốn tạo link mới không?"}
+                    </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         disabled={lcdBusy}
-                        onClick={async () => {
-                          try {
-                            setLcdBusy(true);
-                            setError(null);
-                            const res = await fetch(
-                              `/api/admin/events/${eventId}/lcd-token`,
-                              {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ rotate: hasLcdToken }),
-                              }
-                            );
-                            const json = await res.json();
-                            if (!res.ok) {
-                              throw new Error(
-                                json.error?.message || "Chưa tạo được link màn chào mới"
-                              );
-                            }
-                            setHasLcdToken(true);
-                            setIssuedLcdUrl(json.lcdUrl || null);
-                          } catch (err: any) {
-                            setError(err.message || "Chưa tạo được link màn chào");
-                          } finally {
-                            setLcdBusy(false);
-                          }
-                        }}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-white cursor-pointer disabled:opacity-50"
-                        style={{ backgroundColor: "#0A2969" }}
+                        onClick={handleIssueOrRotateLcdToken}
+                        className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer disabled:opacity-50"
                       >
-                        {lcdBusy
-                          ? "Đang tạo..."
-                          : hasLcdToken
-                          ? "Tạo link màn chào mới"
-                          : "Cấp link màn chào"}
+                        {lcdBusy ? "Đang tạo..." : "Tạo link mới"}
                       </button>
-                      {hasLcdToken && (
-                        <button
-                          type="button"
-                          disabled={lcdBusy}
-                          onClick={async () => {
-                            try {
-                              setLcdBusy(true);
-                              setError(null);
-                              const res = await fetch(
-                                `/api/admin/events/${eventId}/lcd-token`,
-                                { method: "DELETE" }
-                              );
-                              const json = await res.json();
-                              if (!res.ok) {
-                                throw new Error(
-                                  json.error?.message || "Chưa ngắt được kết nối màn chào"
-                                );
-                              }
-                              setHasLcdToken(false);
-                              setIssuedLcdUrl(null);
-                            } catch (err: any) {
-                              setError(err.message || "Chưa ngắt được kết nối màn chào");
-                            } finally {
-                              setLcdBusy(false);
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg text-xs font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-50"
-                        >
-                          Ngắt kết nối
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={lcdBusy}
+                        onClick={() => setLcdRotateConfirmOpen(false)}
+                        className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Giữ link cũ
+                      </button>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
+
+                {/* Hộp xác nhận riêng cho Ngắt kết nối */}
+                {lcdRevokeConfirmOpen && (
+                  <div
+                    role="alertdialog"
+                    aria-label="Xác nhận ngắt kết nối màn chào"
+                    className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 space-y-2.5 text-xs text-rose-950"
+                  >
+                    <p className="font-medium leading-relaxed">
+                      Ngắt kết nối sẽ làm mọi TV/màn hình chào đang mở ngừng hiển thị ngay cho tới khi cấp lại link mới.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={lcdBusy}
+                        onClick={handleRevokeLcdToken}
+                        className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer disabled:opacity-50"
+                      >
+                        {lcdBusy ? "Đang ngắt..." : "Xác nhận ngắt kết nối"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={lcdBusy}
+                        onClick={() => setLcdRevokeConfirmOpen(false)}
+                        className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Huỷ
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {issuedLcdUrl && (
                   <div className="bg-white border border-emerald-200 rounded-xl p-3 space-y-2">
                     <div className="text-[11px] font-bold text-emerald-800">
-                      Link mở màn hình chào mới (chỉ hiển thị 1 lần lúc tạo — hãy sao chép hoặc mở trên TV ngay):
+                      Link mở màn hình chào mới cho TV ngoài (chỉ hiển thị 1 lần lúc tạo — hãy sao chép ngay):
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="flex-1 min-w-0 truncate font-mono text-[11px] text-slate-800 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
@@ -2084,15 +2214,6 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                       >
                         {copiedLcdUrl ? "✓ Đã sao chép" : "Sao chép"}
                       </button>
-                      <a
-                        href={issuedLcdUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-white shrink-0"
-                        style={{ backgroundColor: "#0A2969" }}
-                      >
-                        Mở màn chào ↗
-                      </a>
                     </div>
                   </div>
                 )}
@@ -2132,6 +2253,11 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
               {step4Blocker && (
                 <div className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
                   {step4Blocker}
+                </div>
+              )}
+              {!step4Blocker && step4ReminderOnly && (
+                <div className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
+                  Nhắc nhẹ: Sự kiện chưa có tài khoản lễ tân nào — nhớ gán tại Người dùng trước giờ đón khách.
                 </div>
               )}
               <p className="text-[11px] text-slate-500 text-right">
@@ -2204,7 +2330,9 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
         const card4Issue =
           welcomeDuration < 5 ||
           welcomeDuration > 30 ||
-          (assignedReceptionistsCount === 0 && !confirmAssignReceptionistLater);
+          (eventStatus === "DRAFT" &&
+            assignedReceptionistsCount === 0 &&
+            !confirmAssignReceptionistLater);
 
         const hasAnyReviewIssue = card1Issue || card2Issue || card3Issue || card4Issue;
 
@@ -2213,6 +2341,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
           focusSection?: string,
           focusFieldKey?: string
         ) => {
+          setJustPublishedInSession(false);
           setReturnToReview(true);
           if (targetStep === 2 && focusSection) {
             setStep2FocusTarget({ section: focusSection, fieldKey: focusFieldKey });
@@ -2381,7 +2510,7 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
               </p>
             </div>
 
-            {!isPublished ? (
+            {!justPublishedInSession ? (
               <>
                 {/* 4 Summary Cards ("Kiểm tra lại tất cả", §10.3 & §18.15) */}
                 <div className="space-y-3">
@@ -2617,23 +2746,61 @@ export function EventWizard({ initialEventId }: EventWizardProps) {
                 </div>
 
                 {/* Publish Action Area */}
-                <div className="pt-4 border-t border-slate-100 flex flex-col items-center space-y-2">
-                  <button
-                    type="button"
-                    onClick={handlePublishEvent}
-                    disabled={!dryRunResult?.ready || hasAnyReviewIssue || loading}
-                    className={`px-8 py-3 rounded-xl font-bold text-sm text-white shadow-md transition-colors ${
-                      dryRunResult?.ready && !hasAnyReviewIssue && !loading
-                        ? "bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
-                        : "bg-slate-300 cursor-not-allowed"
-                    }`}
-                  >
-                    {loading ? "Đang mở đăng ký…" : "🚀 Mở đăng ký sự kiện"}
-                  </button>
-                  {!dryRunResult?.ready && (
-                    <p className="text-[11px] text-slate-500">
-                      Cần chạy thử 1 lượt đạt trước khi mở đăng ký chính thức.
-                    </p>
+                <div className="pt-4 border-t border-slate-100 flex flex-col items-center space-y-2.5">
+                  {eventStatus === "OPEN" ? (
+                    <div className="w-full rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="text-xs text-emerald-950 space-y-1">
+                        <div className="font-bold">Sự kiện đang mở đăng ký</div>
+                        {publicUrl && (
+                          <div className="font-mono text-[11px] text-slate-700 break-all">
+                            {publicUrl}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {publicUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(publicUrl);
+                              setCopiedPublicUrl(true);
+                              setTimeout(() => setCopiedPublicUrl(false), 2500);
+                            }}
+                            className="px-3.5 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
+                            style={{ backgroundColor: "#0A2969" }}
+                          >
+                            {copiedPublicUrl ? "✓ Đã sao chép link" : "Sao chép link"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setJustPublishedInSession(true)}
+                          className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white border border-emerald-300 text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                        >
+                          Xem màn hình chia sẻ cho Sale
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handlePublishEvent}
+                        disabled={!dryRunResult?.ready || hasAnyReviewIssue || loading}
+                        className={`px-8 py-3 rounded-xl font-bold text-sm text-white shadow-md transition-colors ${
+                          dryRunResult?.ready && !hasAnyReviewIssue && !loading
+                            ? "bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
+                            : "bg-slate-300 cursor-not-allowed"
+                        }`}
+                      >
+                        {loading ? "Đang mở đăng ký…" : "🚀 Mở đăng ký sự kiện"}
+                      </button>
+                      {!dryRunResult?.ready && (
+                        <p className="text-[11px] text-slate-500">
+                          Cần chạy thử 1 lượt đạt trước khi mở đăng ký chính thức.
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
               </>

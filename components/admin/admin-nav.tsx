@@ -40,8 +40,10 @@ export const ADMIN_NAV_ITEMS: readonly NavMainItem[] = [
     children: [
       { href: "/admin/settings/brand", label: "Thương hiệu" },
       { href: "/admin/settings/email", label: "Tích hợp Email" },
-      { href: "/admin/audit-logs", label: "Nhật ký" },
+      { href: "/admin/audit-logs", label: "Nhật ký hoạt động" },
       { href: "/admin/guide", label: "Hướng dẫn nhanh" },
+      { href: "/admin/settings#domains", label: "Tên miền riêng" },
+      { href: "/admin/settings#embed", label: "Nhúng vào website" },
     ],
   },
   { key: "profile", href: "/admin/profile", label: "Tài khoản" },
@@ -136,6 +138,7 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
   >([]);
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const [pendingBadgeCount, setPendingBadgeCount] = useState(0);
+  const [latestEventId, setLatestEventId] = useState<string | null>(null);
   const [alerts, setAlerts] = useState<TenantOverviewAlert[]>([]);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -261,6 +264,9 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
         if (typeof json.badges?.pendingApprovalsCount === "number") {
           setPendingBadgeCount(json.badges.pendingApprovalsCount);
         }
+        if (json.quickLinks?.latestEventId) {
+          setLatestEventId(String(json.quickLinks.latestEventId));
+        }
         if (Array.isArray(json.alerts)) {
           setAlerts(json.alerts);
         }
@@ -290,11 +296,98 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
       return (
         pathname.startsWith("/admin/settings") ||
         pathname.startsWith("/admin/audit-logs") ||
-        pathname.startsWith("/admin/guide")
+        pathname.startsWith("/admin/guide") ||
+        pathname.includes("/domains") ||
+        pathname.includes("/embed")
+      );
+    }
+    if (item.key === "events") {
+      return (
+        (pathname === "/admin/events" || pathname.startsWith("/admin/events/")) &&
+        !pathname.includes("/domains") &&
+        !pathname.includes("/embed")
       );
     }
     return pathname === item.href || pathname.startsWith(`${item.href}/`);
   };
+
+  const resolveSubHref = (rawHref: string): string => {
+    if (rawHref === "/admin/settings#domains") {
+      return latestEventId ? `/admin/events/${latestEventId}/domains` : "/admin/settings";
+    }
+    if (rawHref === "/admin/settings#embed") {
+      return latestEventId ? `/admin/events/${latestEventId}/embed` : "/admin/settings";
+    }
+    return rawHref;
+  };
+
+  const buildBreadcrumbs = (): Array<{ label: string; href: string }> => {
+    const items: Array<{ label: string; href: string }> = [{ label: "Tổng quan", href: "/admin" }];
+    if (pathname === "/admin" || pathname === "/admin/") return items;
+    if (pathname === "/admin/events") {
+      items.push({ label: "Sự kiện", href: "/admin/events" });
+      return items;
+    }
+    if (pathname === "/admin/events/new") {
+      items.push({ label: "Sự kiện", href: "/admin/events" });
+      items.push({ label: "Tạo mới", href: "/admin/events/new" });
+      return items;
+    }
+    const eventMatch = pathname.match(/^\/admin\/events\/([^/]+)\/([^/]+)/);
+    if (eventMatch) {
+      const evId = eventMatch[1];
+      const section = eventMatch[2];
+      items.push({ label: "Sự kiện", href: "/admin/events" });
+      items.push({ label: "Tổng quan sự kiện", href: `/admin/events/${evId}/dashboard` });
+      if (section === "registrations") {
+        items.push({ label: "Đăng ký", href: `/admin/events/${evId}/registrations` });
+      } else if (section === "approvals") {
+        items.push({ label: "Đăng ký", href: `/admin/events/${evId}/registrations` });
+        items.push({ label: "Chờ duyệt", href: `/admin/events/${evId}/approvals` });
+      } else if (section === "wizard") {
+        items.push({ label: "Cấu hình sự kiện", href: `/admin/events/${evId}/wizard` });
+      } else if (section === "domains") {
+        items.push({ label: "Tên miền riêng", href: `/admin/events/${evId}/domains` });
+      } else if (section === "embed") {
+        items.push({ label: "Nhúng vào website", href: `/admin/events/${evId}/embed` });
+      }
+      return items;
+    }
+    if (pathname.startsWith("/admin/users")) {
+      items.push({ label: "Người dùng", href: "/admin/users" });
+      return items;
+    }
+    if (pathname === "/admin/settings") {
+      items.push({ label: "Cài đặt", href: "/admin/settings" });
+      return items;
+    }
+    if (pathname.startsWith("/admin/settings/brand")) {
+      items.push({ label: "Cài đặt", href: "/admin/settings" });
+      items.push({ label: "Thương hiệu", href: "/admin/settings/brand" });
+      return items;
+    }
+    if (pathname.startsWith("/admin/settings/email")) {
+      items.push({ label: "Cài đặt", href: "/admin/settings" });
+      items.push({ label: "Tích hợp Email", href: "/admin/settings/email" });
+      return items;
+    }
+    if (pathname.startsWith("/admin/audit-logs")) {
+      items.push({ label: "Cài đặt", href: "/admin/settings" });
+      items.push({ label: "Nhật ký hoạt động", href: "/admin/audit-logs" });
+      return items;
+    }
+    if (pathname.startsWith("/admin/guide")) {
+      items.push({ label: "Cài đặt", href: "/admin/settings" });
+      items.push({ label: "Hướng dẫn nhanh", href: "/admin/guide" });
+      return items;
+    }
+    if (pathname.startsWith("/admin/profile")) {
+      items.push({ label: "Tài khoản", href: "/admin/profile" });
+      return items;
+    }
+    return items;
+  };
+  const breadcrumbs = buildBreadcrumbs();
 
   const displayName = currentUser?.name || "Tài khoản quản trị";
   const displayRole = currentUser?.role
@@ -383,15 +476,19 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
                   )}
                 </Link>
 
-                {/* Tầng 2: menu con gọn gàng khi đang mở nhánh và thanh bên không thu gọn */}
-                {!sidebarCollapsed && active && item.children && (
+                {/* Tầng 2: luôn hiển thị rõ ràng khi thanh bên mở rộng (không bị ẩn khi rời trang) */}
+                {!sidebarCollapsed && item.children && (
                   <div className="ml-8 pl-2 border-l border-slate-200 space-y-0.5 py-0.5">
                     {item.children.map((sub) => {
-                      const subActive = pathname === sub.href;
+                      const targetHref = resolveSubHref(sub.href);
+                      const subActive =
+                        pathname === targetHref ||
+                        (sub.href === "/admin/settings#domains" && pathname.includes("/domains")) ||
+                        (sub.href === "/admin/settings#embed" && pathname.includes("/embed"));
                       return (
                         <Link
                           key={sub.href}
-                          href={sub.href}
+                          href={targetHref}
                           className={`block px-2.5 py-1.5 rounded-lg text-[11px] transition-colors ${
                             subActive
                               ? "font-bold text-blue-900 bg-blue-50"
@@ -631,6 +728,28 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
 
         {/* Page Content */}
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 md:pb-8 min-w-0">
+          {breadcrumbs.length > 1 && (
+            <nav
+              aria-label="Breadcrumb"
+              className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-slate-500"
+            >
+              {breadcrumbs.map((crumb, idx) => {
+                const isLast = idx === breadcrumbs.length - 1;
+                return (
+                  <React.Fragment key={`${crumb.href}-${crumb.label}`}>
+                    {idx > 0 && <span className="text-slate-300">/</span>}
+                    {isLast ? (
+                      <span className="font-semibold text-slate-800">{crumb.label}</span>
+                    ) : (
+                      <Link href={crumb.href} className="hover:text-slate-900 hover:underline">
+                        {crumb.label}
+                      </Link>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </nav>
+          )}
           {children}
         </main>
       </div>

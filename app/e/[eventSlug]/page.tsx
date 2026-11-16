@@ -254,7 +254,7 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
               className="inline-flex items-center justify-center h-12 px-7 rounded-xl text-slate-950 font-bold text-sm sm:text-base shadow-lg transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               style={{ backgroundColor: secondaryColor }}
             >
-              Đăng ký ngay
+              Điền thông tin đăng ký ↓
             </a>
           </div>
         </div>
@@ -318,7 +318,11 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
           {/* Collapsible "Xem thêm" for Agenda / Intro / FAQ */}
           <details className="group pt-2 border-t border-slate-100">
             <summary className="list-none cursor-pointer flex items-center justify-between py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 select-none">
-              <span>Xem thêm (lịch trình &amp; câu hỏi thường gặp)</span>
+              <span>
+                {agendaList.length > 0
+                  ? "Xem thêm (lịch trình & câu hỏi thường gặp)"
+                  : "Xem thêm (giới thiệu & câu hỏi thường gặp)"}
+              </span>
               <span className="transition-transform group-open:rotate-180 text-slate-400">▼</span>
             </summary>
 
@@ -383,7 +387,9 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
         {landingConfig.footerContact && (
           <p className="text-slate-500 font-medium">{landingConfig.footerContact}</p>
         )}
-        <p>© {new Date().getFullYear()} {event.name}. Bảo mật dữ liệu cá nhân theo quy định pháp luật.</p>
+        <p>
+          © {new Date().getFullYear()} {event.name}. Bảo mật dữ liệu cá nhân theo quy định pháp luật.
+        </p>
       </footer>
     </div>
   );

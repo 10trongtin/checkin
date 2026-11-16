@@ -63,6 +63,7 @@ export default function LcdDisplayPage() {
   const eventId = params.eventId as string;
 
   const [token, setToken] = useState<string>("");
+  const [authInitialized, setAuthInitialized] = useState(false);
   const [tokenError, setTokenError] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -148,7 +149,7 @@ export default function LcdDisplayPage() {
     [preloadAvatar]
   );
 
-  // 1. Token Initialization & Persistence — requires explicit lcdConfig.token, never fallback to eventId
+  // 1. Token Initialization & Persistence (supports explicit ?token= OR HttpOnly preview session cookie)
   useEffect(() => {
     let activeToken = searchParams.get("token")?.trim() || null;
     if (!activeToken && typeof window !== "undefined") {
@@ -160,18 +161,16 @@ export default function LcdDisplayPage() {
       sessionStorage.setItem(`lcd_token_${eventId}`, activeToken);
     } else {
       setToken("");
-      setTokenError(true);
-      setLoading(false);
     }
+    setAuthInitialized(true);
   }, [eventId, searchParams]);
 
   // 2. Fetch State via Polling / Hydration
   const fetchState = useCallback(
     async (authToken: string) => {
       try {
-        const res = await fetch(
-          `/api/lcd/${eventId}/state?token=${encodeURIComponent(authToken)}`
-        );
+        const query = authToken ? `?token=${encodeURIComponent(authToken)}` : "";
+        const res = await fetch(`/api/lcd/${eventId}/state${query}`);
         if (!res.ok) {
           if (res.status === 403) setTokenError(true);
           return;
@@ -205,15 +204,14 @@ export default function LcdDisplayPage() {
 
   // 3. Setup SSE Stream & Fallback Polling (<= 2s latency)
   useEffect(() => {
-    if (!token) return;
+    if (!authInitialized) return;
 
     fetchState(token);
 
     let eventSource: EventSource | null = null;
     try {
-      eventSource = new EventSource(
-        `/api/lcd/${eventId}/stream?token=${encodeURIComponent(token)}`
-      );
+      const streamQuery = token ? `?token=${encodeURIComponent(token)}` : "";
+      eventSource = new EventSource(`/api/lcd/${eventId}/stream${streamQuery}`);
 
       eventSource.addEventListener("state", (e) => {
         try {
@@ -258,7 +256,7 @@ export default function LcdDisplayPage() {
       if (eventSource) eventSource.close();
       clearInterval(pollInterval);
     };
-  }, [eventId, token, fetchState, enqueueWelcome]);
+  }, [eventId, token, authInitialized, fetchState, enqueueWelcome]);
 
   // 3b. Supabase Realtime Broadcast subscription for cross-instance LCD welcome
   useEffect(() => {

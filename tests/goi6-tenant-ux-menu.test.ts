@@ -489,10 +489,11 @@ describe("SPEC v3 GÓI 6 — Hướng dẫn tạo sự kiện, Thông báo, Hư�
       path.join(root, "components", "admin", "event-tabs-bar.tsx"),
       "utf8"
     );
-    expect(tabsSrc).toContain("Tổng quan");
+    expect(tabsSrc).toContain("Tổng quan sự kiện");
     expect(tabsSrc).toContain("Đăng ký");
-    expect(tabsSrc).toContain("Lễ tân & LCD");
-    expect(tabsSrc).toContain("Cài đặt");
+    expect(tabsSrc).toContain("Cấu hình sự kiện");
+    expect(tabsSrc).toContain("Mở trang lễ tân");
+    expect(tabsSrc).toContain("Mở màn chào");
   });
 
   it("5. Hướng dẫn nhanh (/admin/guide) has exact 6 §18.16 items & Wizard contains verbatim copy, Tiếp theo lines, and Điền ví dụ sẵn", () => {

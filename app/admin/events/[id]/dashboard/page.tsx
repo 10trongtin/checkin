@@ -297,16 +297,25 @@ export default function EventDashboardPage() {
           <Link
             href={`/checkin/${eventId}`}
             target="_blank"
+            rel="noreferrer"
             className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-800 border border-slate-200 shadow-xs hover:bg-slate-50"
           >
-            📱 Màn hình Quét QR
+            📱 Mở trang lễ tân
           </Link>
-          <Link
-            href={`/admin/events/${eventId}/wizard?step=4`}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow-xs"
+          <a
+            href={`/api/admin/events/${eventId}/lcd-open`}
+            target="_blank"
+            rel="noreferrer"
+            className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow-xs hover:opacity-95"
             style={{ backgroundColor: "#0A2969" }}
           >
-            🖥️ Màn hình chào LCD
+            🖥️ Mở màn chào
+          </a>
+          <Link
+            href={`/admin/events/${eventId}/wizard?step=4`}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shadow-xs hover:bg-slate-50"
+          >
+            Cài đặt màn chào
           </Link>
           {stats.pendingApprovals > 0 && (
             <Link
@@ -479,10 +488,8 @@ export default function EventDashboardPage() {
           >
             {stats.checkedIn}
           </div>
-          <span className="text-[11px] text-slate-400 mt-1">
-            {stats.checkedIn > 0
-              ? `Tổng người dự kiến đã đến: ${stats.checkedInPeople}`
-              : "đã check-in tại quầy (bấm xem)"}
+          <span className="text-[11px] text-slate-500 mt-1">
+            Đã đến: {stats.checkedIn} lượt đăng ký ({stats.checkedInPeople} người)
           </span>
         </Link>
 
@@ -517,25 +524,15 @@ export default function EventDashboardPage() {
               download
               className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-white text-blue-900 shadow-sm hover:bg-slate-100 transition-colors"
             >
-              📥 Xuất Excel (2 trang tính)
+              📥 Xuất Excel đầy đủ
             </a>
-            <div className="grid grid-cols-2 gap-1.5">
-              <a
-                href={`/api/admin/events/${eventId}/fallback-list?groupBy=agency&format=xlsx`}
-                download
-                className="inline-flex items-center justify-center py-1.5 px-2 rounded-lg text-[11px] font-bold bg-blue-800/80 text-white hover:bg-blue-700"
-              >
-                📋 Dự phòng (.xlsx)
-              </a>
-              <a
-                href={`/api/admin/events/${eventId}/fallback-list?groupBy=agency&format=print`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center justify-center py-1.5 px-2 rounded-lg text-[11px] font-bold bg-blue-800/80 text-white hover:bg-blue-700"
-              >
-                🖨️ Bản in giấy
-              </a>
-            </div>
+            <a
+              href={`/api/admin/events/${eventId}/fallback-list?groupBy=agency&format=xlsx`}
+              download
+              className="inline-flex items-center justify-center w-full py-2 px-4 rounded-xl text-xs font-bold bg-blue-800/80 text-white hover:bg-blue-700 transition-colors"
+            >
+              📋 Danh sách dự phòng khi mất mạng
+            </a>
           </div>
         </div>
       </div>

@@ -187,7 +187,9 @@ export default function AdminEventsPage() {
           </p>
           {planUsage && (
             <div className="mt-2 inline-flex flex-wrap items-center gap-2 text-[11px] bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-slate-600">
-              <span className="font-bold text-slate-800">Gói {planUsage.plan}</span>
+              <span className="font-bold text-slate-800">
+                Gói {planUsage.plan === "FREE" ? "Free" : planUsage.plan}
+              </span>
               <span>•</span>
               <span>
                 Sự kiện mở: <strong>{planUsage.usage.openEvents}</strong>/

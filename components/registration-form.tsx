@@ -74,7 +74,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [agencyId, setAgencyId] = useState(agencies[0]?.id || "");
+  const [agencyId, setAgencyId] = useState("");
   const [timeSlotId, setTimeSlotId] = useState(
     timeSlots.find((s) => s.capacityLeft === null || s.capacityLeft > 0)?.id ||
       timeSlots[0]?.id ||
@@ -679,6 +679,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                   : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
               }`}
             >
+              <option value="">— Chọn sàn —</option>
               {agencies.map((agency) => (
                 <option key={agency.id} value={agency.id}>
                   {agency.name}
@@ -734,7 +735,11 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             className="group rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden"
           >
             <summary className="flex items-center justify-between px-4 py-3 cursor-pointer select-none text-sm font-semibold text-slate-700 hover:text-slate-900 list-none">
-              <span>Thêm thông tin (loại khách, người đi cùng, ảnh đại diện…)</span>
+              <span>
+                {eventData.companionsEnabled
+                  ? "Thêm thông tin (loại khách, người đi cùng, ảnh đại diện…)"
+                  : "Thêm thông tin (loại khách, ảnh đại diện…)"}
+              </span>
               <span
                 aria-hidden="true"
                 className="text-xs text-slate-500 transition-transform duration-200 group-open:rotate-180"
@@ -781,7 +786,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               {eventData.companionsEnabled && (
                 <div>
                   <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                    Số người đi cùng dự kiến
+                    Số người đi cùng dự kiến (0–10)
                   </label>
                   <div className="flex items-center space-x-3">
                     <button
@@ -952,7 +957,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                   href="/privacy"
                   target="_blank"
                   rel="noreferrer"
-                  className="font-semibold underline hover:opacity-80"
+                  className="ml-1 font-semibold underline hover:opacity-80"
                   style={{ color: primaryColor }}
                 >
                   Chính sách quyền riêng tư
@@ -981,7 +986,11 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             )}
             <button
               type="submit"
-              disabled={isSubmitting || isPartyOverCapacity}
+              disabled={
+                isSubmitting ||
+                isPartyOverCapacity ||
+                (primaryConsentRequired && !Boolean(consents["EVENT_PROCESSING"]))
+              }
               className="w-full h-14 flex items-center justify-center rounded-xl text-white font-bold text-base shadow-lg transition-opacity hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               style={{ backgroundColor: primaryColor }}
             >
@@ -994,6 +1003,11 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 "Đăng ký ngay"
               )}
             </button>
+            {primaryConsentRequired && !Boolean(consents["EVENT_PROCESSING"]) && (
+              <p className="mt-1.5 text-center text-xs font-medium text-slate-600">
+                Tick vào ô đồng ý để gửi đăng ký
+              </p>
+            )}
           </div>
         </form>
       )}

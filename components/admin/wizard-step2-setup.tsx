@@ -587,15 +587,16 @@ export function WizardStep2Setup({
         </label>
       </div>
 
-      {/* 3. Time Slots CRUD (#26) */}
-      <div
-        id="wizard-step2-timeslots"
-        className={`border rounded-xl p-4 space-y-3 ${
-          focusTarget?.section === "timeSlots"
-            ? "border-amber-400 ring-2 ring-amber-200"
-            : "border-slate-200"
-        }`}
-      >
+      {/* 3. Time Slots CRUD (#26 — chỉ hiện khi bật Chia theo khung giờ) */}
+      {(slotsEnabled || focusTarget?.section === "timeSlots") && (
+        <div
+          id="wizard-step2-timeslots"
+          className={`border rounded-xl p-4 space-y-3 ${
+            focusTarget?.section === "timeSlots"
+              ? "border-amber-400 ring-2 ring-amber-200"
+              : "border-slate-200"
+          }`}
+        >
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-xs font-bold text-slate-900">
@@ -705,7 +706,8 @@ export function WizardStep2Setup({
             </button>
           </div>
         </div>
-      </div>
+        </div>
+      )}
 
       {/* 4. Agencies & Quotas CRUD */}
       <div
@@ -1068,8 +1070,9 @@ export function WizardStep2Setup({
         </div>
       </div>
 
-      {/* 7. Invite List Excel Import (#27) */}
-      <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+      {/* 7. Invite List Excel Import (#27 — chỉ hiện khi chọn Theo danh sách mời) */}
+      {registrationMode === "INVITE_ONLY" && (
+        <div className="border border-slate-200 rounded-xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-bold text-slate-900">
@@ -1141,7 +1144,8 @@ export function WizardStep2Setup({
             ))}
           </div>
         )}
-      </div>
+        </div>
+      )}
 
       <div className="pt-4 border-t border-slate-100 space-y-2">
         {step2Blocker && (

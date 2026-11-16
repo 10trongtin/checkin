@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getLcdState, validateLcdToken } from "@/lib/lcd/service";
+import { validateLcdPreviewCookie } from "@/lib/lcd/preview-cookie";
 
 /**
  * API #8 (Fallback Polling): GET /api/lcd/[eventId]/state (§9.3, §10.2)
- * Polling state endpoint authenticated by LCD token.
+ * Polling state endpoint authenticated by LCD token or HttpOnly admin preview cookie.
  */
 export async function GET(
   request: NextRequest,
@@ -21,7 +22,18 @@ export async function GET(
     const { searchParams } = new URL(request.url);
     const token = searchParams.get("token") || request.headers.get("x-lcd-token") || undefined;
 
-    const state = await getLcdState(eventId, token);
+    const authResult = token
+      ? await validateLcdToken(eventId, token)
+      : await validateLcdPreviewCookie(request, eventId);
+
+    if (!authResult.valid || !authResult.event) {
+      return NextResponse.json(
+        { error: { code: "INVALID_LCD_TOKEN", message: "Sai token hiển thị màn hình LCD" } },
+        { status: 403 }
+      );
+    }
+
+    const state = await getLcdState(eventId, token, authResult.event);
     if (!state) {
       return NextResponse.json(
         { error: { code: "INVALID_LCD_TOKEN", message: "Sai token hiển thị màn hình LCD" } },

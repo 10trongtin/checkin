@@ -433,14 +433,15 @@ function doPost(e) {
   );
 
   function applyStep3Example() {
-    if (isTemplateLocked) return;
-    setTemplateMode("SYSTEM");
-    if (defaultFirstTemplate) {
-      setSelectedTemplateId(defaultFirstTemplate.id);
-      setSelectedTemplateKey(defaultFirstTemplate.key);
-    } else {
-      setSelectedTemplateId("");
-      setSelectedTemplateKey("navy-sang-trong");
+    if (!isTemplateLocked) {
+      setTemplateMode("SYSTEM");
+      if (defaultFirstTemplate) {
+        setSelectedTemplateId(defaultFirstTemplate.id);
+        setSelectedTemplateKey(defaultFirstTemplate.key);
+      } else {
+        setSelectedTemplateId("");
+        setSelectedTemplateKey("navy-sang-trong");
+      }
     }
     setReminder24h(true);
     setReminder3h(true);
@@ -459,7 +460,7 @@ function doPost(e) {
         <WizardExampleBar
           hasExistingData={hasStep3Data}
           onApplyExample={applyStep3Example}
-          disabled={loading || isTemplateLocked}
+          disabled={loading}
         />
       </div>
 

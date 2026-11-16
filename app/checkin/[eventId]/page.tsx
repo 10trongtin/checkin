@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import jsQR from "jsqr";
 import { LogoutButton } from "@/components/admin/logout-button";
@@ -35,6 +36,7 @@ export default function ReceptionCheckinPage() {
   // Scanner & State
   const [scanning] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [userRole, setUserRole] = useState<string>("");
   const [torchOn, setTorchOn] = useState(false);
   const [stats, setStats] = useState({ registered: 0, checkedIn: 0 });
   const [lastResult, setLastResult] = useState<ScanResult | null>(null);
@@ -171,6 +173,7 @@ export default function ReceptionCheckinPage() {
         const res = await fetch(`/api/checkin/context?eventId=${encodeURIComponent(eventId)}`);
         if (res.ok) {
           const data = await res.json();
+          if (data.userRole) setUserRole(String(data.userRole));
           setEventConfig({
             slotsEnabled: Boolean(data.event?.slotsEnabled),
             companionsEnabled: Boolean(data.event?.companionsEnabled),
@@ -740,13 +743,20 @@ export default function ReceptionCheckinPage() {
     e.preventDefault();
     setWalkInError(null);
 
+    const trimmedEmail = walkInForm.email.trim().toLowerCase();
     if (
       !walkInForm.fullName.trim() ||
       !walkInForm.phone.trim() ||
+      !trimmedEmail ||
       !walkInForm.agencyId ||
       !walkInForm.attendeeTypeId
     ) {
-      setWalkInError("Vui lòng điền đủ họ tên, số điện thoại, Sàn và loại khách.");
+      setWalkInError("Vui lòng điền đủ họ tên, số điện thoại, email, Sàn và loại khách.");
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setWalkInError("Vui lòng nhập địa chỉ email hợp lệ.");
       return;
     }
 
@@ -769,7 +779,7 @@ export default function ReceptionCheckinPage() {
           eventId,
           fullName: walkInForm.fullName.trim(),
           phone: walkInForm.phone.trim(),
-          email: walkInForm.email.trim() || undefined,
+          email: trimmedEmail,
           agencyId: walkInForm.agencyId,
           attendeeTypeId: walkInForm.attendeeTypeId,
           timeSlotId: walkInForm.timeSlotId || undefined,
@@ -856,7 +866,24 @@ export default function ReceptionCheckinPage() {
           gap: "12px",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          {(userRole === "ADMIN" || userRole === "EVENT_MANAGER") && (
+            <Link
+              href={`/admin/events/${eventId}/dashboard`}
+              style={{
+                padding: "5px 10px",
+                borderRadius: "8px",
+                backgroundColor: "rgba(255,255,255,0.12)",
+                border: "1px solid rgba(255,255,255,0.22)",
+                color: "#F8FAFC",
+                fontSize: "12px",
+                fontWeight: 700,
+                textDecoration: "none",
+              }}
+            >
+              ← Về quản trị
+            </Link>
+          )}
           <div
             style={{
               width: 10,
@@ -1161,7 +1188,7 @@ export default function ReceptionCheckinPage() {
           </button>
         </form>
 
-        {/* Compact Auxiliary Bar: Tra tay 2 bước | Đăng ký tại quầy | Khi mất mạng | Đăng xuất */}
+        {/* Compact Auxiliary Bar: Đăng ký tại quầy | Danh sách dự phòng khi mất mạng | Đăng xuất */}
         <div
           style={{
             display: "flex",
@@ -1173,26 +1200,6 @@ export default function ReceptionCheckinPage() {
           }}
         >
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-            <button
-              type="button"
-              onClick={() => {
-                setManualLookupError(null);
-                setShowManualModal(true);
-              }}
-              style={{
-                padding: "8px 12px",
-                backgroundColor: "rgba(255,255,255,0.08)",
-                border: "1px solid rgba(255,255,255,0.16)",
-                color: "#E2E8F0",
-                borderRadius: "10px",
-                cursor: "pointer",
-                fontSize: "12px",
-                fontWeight: 600,
-              }}
-            >
-              Tra tay
-            </button>
-
             <button
               type="button"
               onClick={() => {
@@ -1236,7 +1243,7 @@ export default function ReceptionCheckinPage() {
                 fontWeight: 600,
               }}
             >
-              Khi mất mạng
+              Danh sách dự phòng khi mất mạng
             </button>
           </div>
 
@@ -1778,10 +1785,12 @@ export default function ReceptionCheckinPage() {
                     color: "#94A3B8",
                   }}
                 >
-                  Email (tuỳ chọn tại quầy)
+                  Email *
                 </label>
                 <input
                   type="email"
+                  required
+                  placeholder="khach@congty.com"
                   value={walkInForm.email}
                   onChange={(e) => setWalkInForm({ ...walkInForm, email: e.target.value })}
                   style={{

@@ -29,12 +29,21 @@ export async function POST(request: NextRequest) {
       overrideReason,
     } = body;
 
-    if (!eventId || !fullName || !phone || !agencyId || !attendeeTypeId) {
+    const trimmedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+    if (
+      !eventId ||
+      !fullName ||
+      !phone ||
+      !trimmedEmail ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail) ||
+      !agencyId ||
+      !attendeeTypeId
+    ) {
       return NextResponse.json(
         {
           error: {
             code: "VALIDATION_ERROR",
-            message: "Họ tên, số điện thoại, sự kiện, Sàn và loại khách là bắt buộc",
+            message: "Họ tên, số điện thoại, email hợp lệ, sự kiện, Sàn và loại khách là bắt buộc",
           },
         },
         { status: 422 }

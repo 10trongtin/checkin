@@ -10,7 +10,7 @@ import {
   agencies,
 } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { SYSTEM_INVITATION_TEMPLATES } from "@/lib/templates";
 import { DEFAULT_ATTENDEE_TYPES, EVENT_PRESETS } from "@/lib/presets";
@@ -283,7 +283,9 @@ async function runSeed() {
           templateKey: "navy-sang-trong",
         },
         lcdConfig: {
-          token: randomBytes(16).toString("hex"),
+          tokenHash: createHash("sha256")
+            .update(randomBytes(24).toString("hex"))
+            .digest("hex"),
           standbyMessage: "Chào mừng Quý khách đến với sự kiện",
           welcomeDurationSeconds: 10,
         },
@@ -310,7 +312,13 @@ async function runSeed() {
           standbyMessage: "Chào mừng Quý khách đến với sự kiện",
           welcomeDurationSeconds: 10,
           ...prevLcd,
-          token: prevLcd.token || randomBytes(16).toString("hex"),
+          ...(prevLcd.tokenHash
+            ? {}
+            : {
+                tokenHash: createHash("sha256")
+                  .update(randomBytes(24).toString("hex"))
+                  .digest("hex"),
+              }),
         },
       })
       .where(eq(events.id, sampleEventId));

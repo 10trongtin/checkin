@@ -101,6 +101,7 @@ export async function GET(request: NextRequest) {
     const eventMeta = eventRows[0] || null;
 
     return NextResponse.json({
+      userRole: ctx.role,
       event: eventMeta,
       stats: {
         registered: regCounts[0]?.totalRegistered || 0,
