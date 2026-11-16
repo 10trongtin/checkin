@@ -54,6 +54,17 @@ export const userRoleEnum = pgEnum("user_role", [
   "RECEPTIONIST",
   "VIEWER",
 ]);
+export const userInviteStateEnum = pgEnum("user_invite_state", [
+  "PENDING",
+  "ACCEPTED",
+  "EXPIRED",
+  "FAILED",
+]);
+export const authTokenPurposeEnum = pgEnum("auth_token_purpose", [
+  "INVITE",
+  "PASSWORD_RESET",
+  "EMAIL_CHANGE",
+]);
 export const emailTypeEnum = pgEnum("email_type", ["INVITATION", "REMINDER", "THANK_YOU"]);
 export const emailStatusEnum = pgEnum("email_status", ["QUEUED", "SENT", "FAILED", "BOUNCED"]);
 export const emailSentByEnum = pgEnum("email_sent_by", ["SYSTEM", "USER_SELF", "ADMIN"]);
@@ -139,6 +150,19 @@ export const tenants = pgTable(
     plan: tenantPlanEnum("plan").notNull().default("INTERNAL"),
     planLimits: jsonb("planLimits"),
     primaryDomain: text("primaryDomain"),
+    contactName: text("contactName"),
+    contactPhone: text("contactPhone"),
+    contactEmail: text("contactEmail"),
+    address: text("address"),
+    notes: text("notes"),
+    registrationSource: text("registrationSource").notNull().default("MANUAL"),
+    planStartedAt: timestamp("planStartedAt", { withTimezone: true, mode: "string" }),
+    planExpiresAt: timestamp("planExpiresAt", { withTimezone: true, mode: "string" }),
+    allowCustomDomains: boolean("allowCustomDomains").notNull().default(true),
+    maxCustomDomainsPerEvent: integer("maxCustomDomainsPerEvent"),
+    suspendedAt: timestamp("suspendedAt", { withTimezone: true, mode: "string" }),
+    suspendedBy: uuid("suspendedBy"),
+    suspendedReason: text("suspendedReason"),
     brandConfig: jsonb("brandConfig").notNull().default({}),
     createdBy: uuid("createdBy"),
     createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
@@ -146,6 +170,8 @@ export const tenants = pgTable(
   },
   (table) => [
     index("tenants_created_by_idx").on(table.createdBy),
+    index("tenants_suspended_by_idx").on(table.suspendedBy),
+    index("tenants_plan_expires_at_idx").on(table.planExpiresAt),
   ]
 );
 
@@ -158,14 +184,25 @@ export const users = pgTable(
     authUserId: uuid("authUserId").unique(),
     name: text("name").notNull(),
     email: text("email").notNull().unique(),
+    phone: text("phone"),
+    avatarUrl: text("avatarUrl"),
     role: userRoleEnum("role").notNull(),
     isActive: boolean("isActive").notNull().default(true),
+    inviteState: userInviteStateEnum("inviteState").notNull().default("ACCEPTED"),
+    inviteExpiresAt: timestamp("inviteExpiresAt", { withTimezone: true, mode: "string" }),
+    mustChangePassword: boolean("mustChangePassword").notNull().default(false),
+    passwordChangedAt: timestamp("passwordChangedAt", { withTimezone: true, mode: "string" }),
+    failedLoginCount: integer("failedLoginCount").notNull().default(0),
+    lockedUntilAt: timestamp("lockedUntilAt", { withTimezone: true, mode: "string" }),
     lastLoginAt: timestamp("lastLoginAt", { withTimezone: true, mode: "string" }),
+    createdBy: uuid("createdBy"),
     createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
     updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   },
   (table) => [
     index("users_tenant_id_idx").on(table.tenantId),
+    index("users_created_by_idx").on(table.createdBy),
+    index("users_invite_state_idx").on(table.inviteState),
   ]
 );
 
@@ -645,6 +682,58 @@ export const platformSettings = pgTable(
   (table) => [index("platform_settings_updated_by_idx").on(table.updatedBy)]
 );
 
+// 21. user_sessions (§11.2, §12.3, §17.8)
+export const userSessions = pgTable(
+  "user_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "cascade" }),
+    userAgent: text("userAgent"),
+    ip: text("ip"),
+    lastActiveAt: timestamp("lastActiveAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    expiresAt: timestamp("expiresAt", { withTimezone: true, mode: "string" }).notNull(),
+    revokedAt: timestamp("revokedAt", { withTimezone: true, mode: "string" }),
+    revokeReason: text("revokeReason"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("user_sessions_user_id_idx").on(table.userId),
+    index("user_sessions_tenant_id_idx").on(table.tenantId),
+    index("user_sessions_expires_at_idx").on(table.expiresAt),
+  ]
+);
+
+// 22. auth_tokens (48h invite, 1h password reset, 24h email change)
+export const authTokens = pgTable(
+  "auth_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+    purpose: authTokenPurposeEnum("purpose").notNull(),
+    tokenHash: text("tokenHash").notNull().unique(),
+    targetEmail: text("targetEmail"),
+    expiresAt: timestamp("expiresAt", { withTimezone: true, mode: "string" }).notNull(),
+    usedAt: timestamp("usedAt", { withTimezone: true, mode: "string" }),
+    revokedAt: timestamp("revokedAt", { withTimezone: true, mode: "string" }),
+    createdBy: uuid("createdBy").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("auth_tokens_user_id_idx").on(table.userId),
+    index("auth_tokens_created_by_idx").on(table.createdBy),
+    index("auth_tokens_purpose_idx").on(table.purpose),
+  ]
+);
+
+// 23. auth_rate_limits (persistent rate limit for forgot-password / auth endpoints)
+export const authRateLimits = pgTable("auth_rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(1),
+  resetAt: timestamp("resetAt", { withTimezone: true, mode: "string" }).notNull(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+});
+
 // -----------------------------------------------------------------------------
 // Relations
 // -----------------------------------------------------------------------------
@@ -667,6 +756,26 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   }),
   assignments: many(eventAssignments),
   createdEvents: many(events),
+  sessions: many(userSessions),
+  authTokens: many(authTokens),
+}));
+
+export const userSessionsRelations = relations(userSessions, ({ one }) => ({
+  user: one(users, {
+    fields: [userSessions.userId],
+    references: [users.id],
+  }),
+  tenant: one(tenants, {
+    fields: [userSessions.tenantId],
+    references: [tenants.id],
+  }),
+}));
+
+export const authTokensRelations = relations(authTokens, ({ one }) => ({
+  user: one(users, {
+    fields: [authTokens.userId],
+    references: [users.id],
+  }),
 }));
 
 export const eventsRelations = relations(events, ({ one, many }) => ({

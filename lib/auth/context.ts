@@ -5,8 +5,10 @@ import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import {
   ACCESS_TOKEN_COOKIE,
+  SESSION_ID_COOKIE,
   verifySupabaseAccessToken,
 } from "@/lib/auth/supabase";
+import { validateUserSession } from "@/lib/auth/sessions";
 import { isSaasEnabled } from "@/lib/saas/config";
 
 export type UserRole =
@@ -38,6 +40,33 @@ export interface SessionUser {
   role: UserRole;
   name: string;
   email: string;
+  sessionId?: string | null;
+  mustChangePassword?: boolean;
+  passwordChangedAt?: string | null;
+}
+
+function assertUserLoginEligible(u: {
+  isActive: boolean;
+  inviteState?: string | null;
+  lockedUntilAt?: string | null;
+}): void {
+  if (!u.isActive) {
+    throw createAuthError("Tài khoản đã bị tạm khoá", 403, "ACCOUNT_DISABLED");
+  }
+  if (u.inviteState && u.inviteState !== "ACCEPTED") {
+    throw createAuthError(
+      "Tài khoản chưa hoàn tất đặt mật khẩu từ lời mời.",
+      403,
+      "INVITE_NOT_ACCEPTED"
+    );
+  }
+  if (u.lockedUntilAt && new Date(u.lockedUntilAt).getTime() > Date.now()) {
+    throw createAuthError(
+      "Tài khoản tạm khoá, thử lại sau 15 phút hoặc liên hệ Admin.",
+      429,
+      "ACCOUNT_LOCKED"
+    );
+  }
 }
 
 function createAuthError(
@@ -53,7 +82,8 @@ function createAuthError(
 
 async function resolveSessionFromTokenAndHeaders(
   token: string | undefined,
-  testHeaders?: { userId?: string | null; tenantId?: string | null }
+  testHeaders?: { userId?: string | null; tenantId?: string | null },
+  sessionId?: string | null
 ): Promise<SessionUser> {
   // 1. Automated test harness support ONLY when NODE_ENV === "test"
   if (process.env.NODE_ENV === "test" && testHeaders) {
@@ -68,13 +98,7 @@ async function resolveSessionFromTokenAndHeaders(
 
       if (userList.length > 0) {
         const u = userList[0];
-        if (!u.isActive) {
-          throw createAuthError(
-            "Tài khoản đã bị tạm khoá",
-            403,
-            "ACCOUNT_DISABLED"
-          );
-        }
+        assertUserLoginEligible(u);
 
         const effectiveTenantId =
           u.role === "SUPER_ADMIN" ? null : headerTenantId || u.tenantId || null;
@@ -101,6 +125,9 @@ async function resolveSessionFromTokenAndHeaders(
           role: u.role as UserRole,
           name: u.name,
           email: u.email,
+          sessionId: sessionId ?? null,
+          mustChangePassword: u.mustChangePassword,
+          passwordChangedAt: u.passwordChangedAt,
         };
       }
     }
@@ -205,12 +232,17 @@ async function resolveSessionFromTokenAndHeaders(
   }
 
   const u = userRows[0];
-  if (!u.isActive) {
-    throw createAuthError(
-      "Tài khoản của bạn đã bị tạm khoá",
-      403,
-      "ACCOUNT_DISABLED"
-    );
+  assertUserLoginEligible(u);
+
+  if (sessionId) {
+    const sessionCheck = await validateUserSession(sessionId, u.id);
+    if (!sessionCheck.valid) {
+      throw createAuthError(
+        "Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại.",
+        401,
+        sessionCheck.reason || "SESSION_REVOKED"
+      );
+    }
   }
 
   // 4. Reject sessions belonging to SUSPENDED tenants (§17.8)
@@ -244,6 +276,9 @@ async function resolveSessionFromTokenAndHeaders(
     role: u.role as UserRole,
     name: u.name,
     email: u.email,
+    sessionId: sessionId ?? null,
+    mustChangePassword: u.mustChangePassword,
+    passwordChangedAt: u.passwordChangedAt,
   };
 }
 
@@ -254,15 +289,20 @@ export async function getSessionUser(
   request: NextRequest
 ): Promise<SessionUser> {
   const cookieToken = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value;
+  const sessionId = request.cookies.get(SESSION_ID_COOKIE)?.value ?? null;
   const authHeader = request.headers.get("authorization");
   const bearerToken = authHeader?.startsWith("Bearer ")
     ? authHeader.slice(7).trim()
     : undefined;
 
-  return resolveSessionFromTokenAndHeaders(cookieToken || bearerToken, {
-    userId: request.headers.get("x-user-id"),
-    tenantId: request.headers.get("x-tenant-id"),
-  });
+  return resolveSessionFromTokenAndHeaders(
+    cookieToken || bearerToken,
+    {
+      userId: request.headers.get("x-user-id"),
+      tenantId: request.headers.get("x-tenant-id"),
+    },
+    sessionId
+  );
 }
 
 /**
@@ -331,11 +371,12 @@ export async function getSuperAdminPageContext(): Promise<SuperAdminContext | nu
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(ACCESS_TOKEN_COOKIE)?.value;
+    const sessionId = cookieStore.get(SESSION_ID_COOKIE)?.value ?? null;
     if (!token) {
       return null;
     }
 
-    const session = await resolveSessionFromTokenAndHeaders(token);
+    const session = await resolveSessionFromTokenAndHeaders(token, undefined, sessionId);
     if (session.role !== "SUPER_ADMIN" || session.tenantId !== null) {
       return null;
     }
@@ -359,11 +400,12 @@ export async function getSessionPageUser(): Promise<SessionUser | null> {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(ACCESS_TOKEN_COOKIE)?.value;
+    const sessionId = cookieStore.get(SESSION_ID_COOKIE)?.value ?? null;
     if (!token) {
       return null;
     }
 
-    return await resolveSessionFromTokenAndHeaders(token);
+    return await resolveSessionFromTokenAndHeaders(token, undefined, sessionId);
   } catch {
     return null;
   }

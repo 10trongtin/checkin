@@ -4,10 +4,11 @@ import * as schema from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getSupabaseAuthClient, setAuthCookies } from "@/lib/auth/supabase";
 import {
-  isAccountLocked,
-  recordFailedLogin,
-  resetFailedLogins,
-} from "@/lib/security/rate-limit";
+  checkUserLockoutByEmail,
+  recordUserFailedLoginByEmail,
+  clearUserFailedLogins,
+} from "@/lib/auth/lockout";
+import { createUserSession } from "@/lib/auth/sessions";
 import { logAudit } from "@/lib/audit/log";
 import { getClientIp } from "@/lib/security/rate-limit";
 import { isSaasEnabled } from "@/lib/saas/config";
@@ -30,15 +31,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 1. Brute-force lockout check (§12.3: 5 failed attempts -> 15 min lock)
-    const lockCheck = isAccountLocked(email);
+    // 1. DB-backed brute-force lockout check (§12.3: 5 failed attempts -> 15 min lock)
+    const lockCheck = await checkUserLockoutByEmail(email);
     if (lockCheck.locked) {
       return NextResponse.json(
         {
           error: {
             code: "ACCOUNT_LOCKED",
-            message:
-              "Tài khoản tạm khoá 15 phút do nhập sai mật khẩu quá 5 lần. Vui lòng thử lại sau.",
+            message: "Tài khoản tạm khoá, thử lại sau 15 phút hoặc liên hệ Admin.",
           },
         },
         { status: 429 }
@@ -53,14 +53,13 @@ export async function POST(request: NextRequest) {
     });
 
     if (error || !data.session || !data.user) {
-      const lockStatus = recordFailedLogin(email);
+      const lockStatus = await recordUserFailedLoginByEmail(email);
       if (lockStatus.locked) {
         return NextResponse.json(
           {
             error: {
               code: "ACCOUNT_LOCKED",
-              message:
-                "Tài khoản tạm khoá 15 phút do nhập sai mật khẩu quá 5 lần.",
+              message: "Tài khoản tạm khoá, thử lại sau 15 phút hoặc liên hệ Admin.",
             },
           },
           { status: 429 }
@@ -71,7 +70,7 @@ export async function POST(request: NextRequest) {
         {
           error: {
             code: "INVALID_CREDENTIALS",
-            message: `Email hoặc mật khẩu không đúng (còn ${lockStatus.attemptsLeft} lần thử).`,
+            message: "Email hoặc mật khẩu không đúng.",
           },
         },
         { status: 401 }
@@ -131,6 +130,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (appUser.inviteState !== "ACCEPTED") {
+      return NextResponse.json(
+        {
+          error: {
+            code: "INVITE_NOT_ACCEPTED",
+            message: "Tài khoản chưa hoàn tất đặt mật khẩu từ lời mời.",
+          },
+        },
+        { status: 403 }
+      );
+    }
+
     // 3b. Check tenant status when user belongs to a tenant (§17.8)
     if (appUser.role !== "SUPER_ADMIN") {
       if (!appUser.tenantId) {
@@ -164,17 +175,26 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 4. Link authUserId if needed & update lastLoginAt
+    // 4. Link authUserId if needed, update lastLoginAt & reset brute-force counters (§12.3)
+    const nowIso = new Date().toISOString();
     await db
       .update(schema.users)
       .set({
         authUserId: data.user.id,
-        lastLoginAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        lastLoginAt: nowIso,
+        updatedAt: nowIso,
       })
       .where(eq(schema.users.id, appUser.id));
 
-    resetFailedLogins(email);
+    await clearUserFailedLogins(appUser.id);
+
+    const clientIp = getClientIp(request);
+    const createdSession = await createUserSession({
+      userId: appUser.id,
+      tenantId: appUser.role === "SUPER_ADMIN" ? null : appUser.tenantId || null,
+      userAgent: request.headers.get("user-agent"),
+      ip: clientIp,
+    });
 
     await logAudit({
       tenantId: appUser.tenantId || null,
@@ -182,7 +202,7 @@ export async function POST(request: NextRequest) {
       action: "user.login",
       entityType: "user",
       entityId: appUser.id,
-      ip: getClientIp(request),
+      ip: clientIp,
     });
 
     const response = NextResponse.json(
@@ -192,6 +212,8 @@ export async function POST(request: NextRequest) {
           name: appUser.name,
           email: appUser.email,
           role: appUser.role,
+          mustChangePassword: appUser.mustChangePassword,
+          passwordChangedAt: appUser.passwordChangedAt,
         },
         saasEnabled: isSaasEnabled(),
       },
@@ -202,7 +224,11 @@ export async function POST(request: NextRequest) {
       response,
       data.session.access_token,
       data.session.refresh_token,
-      data.session.expires_in
+      data.session.expires_in,
+      {
+        sessionId: createdSession.id,
+        sessionMaxAgeSeconds: createdSession.maxAgeSeconds,
+      }
     );
 
     return response;
