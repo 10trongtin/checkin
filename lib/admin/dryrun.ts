@@ -32,6 +32,15 @@ export interface DryRunErrorPanel {
   isSystemOrDryRunError: boolean;
 }
 
+export type DryRunStepStatusApi = "PASSED" | "FAILED" | "SKIPPED";
+
+export interface DryRunStepItem {
+  step: "registration" | "email" | "checkin" | "lcd";
+  status: DryRunStepStatusApi;
+  message: string;
+  fixAction?: DryRunFixAction;
+}
+
 export interface DryRunResult {
   ready: boolean;
   message: string;
@@ -47,6 +56,7 @@ export interface DryRunResult {
     checkin: DryRunStepState;
     lcd: DryRunStepState;
   };
+  steps: DryRunStepItem[];
   errorPanel?: DryRunErrorPanel;
   fixAction?: DryRunFixAction;
   metrics?: {
@@ -82,6 +92,38 @@ function formatVietnamDateTimeForError(isoOrDate: string | Date): string {
   }
 }
 
+function buildDryRunStepsArray(params: {
+  stepStates: DryRunResult["stepStates"];
+  failureMessage?: string;
+  fixAction?: DryRunFixAction;
+}): DryRunStepItem[] {
+  const mapStatus = (s: DryRunStepState): DryRunStepStatusApi =>
+    s === "PASS" ? "PASSED" : s === "FAIL" ? "FAILED" : "SKIPPED";
+
+  const labels: Record<DryRunStepItem["step"], string> = {
+    registration: "Đăng ký thử",
+    email: "Gửi email thiệp thử",
+    checkin: "Quét vé check-in thử",
+    lcd: "Màn hình chào LCD",
+  };
+
+  return (["registration", "email", "checkin", "lcd"] as const).map((step) => {
+    const st = params.stepStates[step];
+    const apiStatus = mapStatus(st);
+    return {
+      step,
+      status: apiStatus,
+      message:
+        apiStatus === "PASSED"
+          ? `${labels[step]} đạt`
+          : apiStatus === "FAILED"
+            ? params.failureMessage || `${labels[step]} chưa đạt`
+            : "Chưa chạy",
+      ...(apiStatus === "FAILED" && params.fixAction ? { fixAction: params.fixAction } : {}),
+    };
+  });
+}
+
 function makeFailureResult(params: {
   stepStates: DryRunResult["stepStates"];
   happened: string;
@@ -101,9 +143,11 @@ function makeFailureResult(params: {
     metrics,
   } = params;
 
+  const fullMessage = `${happened} ${actionNeeded}`.trim();
+
   return {
     ready: false,
-    message: `${happened} ${actionNeeded}`.trim(),
+    message: fullMessage,
     checks: {
       registration: stepStates.registration === "PASS",
       email: stepStates.email === "PASS",
@@ -111,6 +155,11 @@ function makeFailureResult(params: {
       lcd: stepStates.lcd === "PASS",
     },
     stepStates,
+    steps: buildDryRunStepsArray({
+      stepStates,
+      failureMessage: fullMessage,
+      fixAction: action,
+    }),
     errorPanel: {
       happened,
       actionNeeded,
@@ -833,11 +882,19 @@ export async function runEventDryRun(
       });
     }
 
+    const okStepStates: DryRunResult["stepStates"] = {
+      registration: "PASS",
+      email: "PASS",
+      checkin: "PASS",
+      lcd: "PASS",
+    };
+
     return {
       ready: true,
       message: "Đã sẵn sàng mở đăng ký",
       checks: { registration: true, email: true, checkin: true, lcd: true },
-      stepStates: { registration: "PASS", email: "PASS", checkin: "PASS", lcd: "PASS" },
+      stepStates: okStepStates,
+      steps: buildDryRunStepsArray({ stepStates: okStepStates }),
       metrics: {
         lcdElapsedMs,
         emailLogStatus,
