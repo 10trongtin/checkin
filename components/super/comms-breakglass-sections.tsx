@@ -14,6 +14,7 @@ export function CommsSection({
 }) {
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [supportRequests, setSupportRequests] = useState<any[]>([]);
+  const [selectedTicket, setSelectedTicket] = useState<any | null>(null);
   const [annForm, setAnnForm] = useState({
     targetScope: "ALL",
     targetPlanKey: "",
@@ -38,7 +39,13 @@ export function CommsSection({
       ]);
       const [annJson, ticJson] = await Promise.all([annRes.json(), ticRes.json()]);
       if (annRes.ok) setAnnouncements(annJson.announcements || []);
-      if (ticRes.ok) setSupportRequests(ticJson.tickets || []);
+      if (ticRes.ok) {
+        const nextTickets = ticJson.tickets || [];
+        setSupportRequests(nextTickets);
+        setSelectedTicket((prev: any) =>
+          prev ? nextTickets.find((t: any) => t.id === prev.id) || prev : null
+        );
+      }
     } catch {
       // ignore
     }
@@ -125,7 +132,9 @@ export function CommsSection({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, status }),
       });
-      if (!res.ok) throw new Error("Lỗi cập nhật trạng thái");
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error?.message || "Lỗi cập nhật trạng thái");
+      onFeedback({ type: "ok", message: "Đã cập nhật trạng thái phiếu hỗ trợ." });
       await loadComms();
     } catch (err: any) {
       onFeedback({ type: "err", message: err.message });
@@ -315,27 +324,137 @@ export function CommsSection({
 
         <div className="space-y-2">
           {supportRequests.map((s) => (
-            <div key={s.id} className="p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="font-bold text-slate-900">
-                  {s.tenantName} — {s.subject}
-                </div>
-                <div className="text-slate-600">{s.description}</div>
-              </div>
-              <select
-                value={s.status}
-                onChange={(e) => handleSupportStatus(s.id, e.target.value)}
-                className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-bold"
+            <div
+              key={s.id}
+              className="p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/70 transition-colors"
+            >
+              <button
+                type="button"
+                onClick={() => setSelectedTicket(s)}
+                className="text-left flex-1 min-w-[220px] cursor-pointer"
               >
-                <option value="OPEN">OPEN</option>
-                <option value="IN_PROGRESS">IN_PROGRESS</option>
-                <option value="RESOLVED">RESOLVED</option>
-                <option value="CLOSED">CLOSED</option>
-              </select>
+                <div className="font-bold text-slate-900">
+                  {s.tenantName || "Tổ chức"} — {s.subject || s.title}
+                </div>
+                <div className="text-slate-600 line-clamp-1">{s.description || s.content}</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  Tạo lúc {formatVietnamTimestamp(s.createdAt)} · Kênh {s.channel || "EMAIL"} · Ưu tiên{" "}
+                  {s.priority || "NORMAL"}
+                </div>
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid={`support-ticket-detail-btn-${s.id}`}
+                  onClick={() => setSelectedTicket(s)}
+                  className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
+                >
+                  Xem chi tiết
+                </button>
+                <select
+                  aria-label={`Trạng thái phiếu ${s.subject || s.title}`}
+                  value={s.status}
+                  onChange={(e) => handleSupportStatus(s.id, e.target.value)}
+                  className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-bold"
+                >
+                  <option value="OPEN">OPEN</option>
+                  <option value="IN_PROGRESS">IN_PROGRESS</option>
+                  <option value="RESOLVED">RESOLVED</option>
+                </select>
+              </div>
             </div>
           ))}
         </div>
       </div>
+
+      {/* Support Ticket Detail Modal (FIX-03) */}
+      {selectedTicket && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setSelectedTicket(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="support-ticket-detail-title"
+            data-testid="support-ticket-detail-modal"
+            className="bg-white w-full max-w-lg rounded-2xl border border-slate-200 shadow-2xl p-5 space-y-4 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  Phiếu hỗ trợ #{selectedTicket.id}
+                </div>
+                <h4 id="support-ticket-detail-title" className="text-sm font-bold text-slate-900 mt-0.5">
+                  {selectedTicket.subject || selectedTicket.title}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedTicket(null)}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 font-semibold hover:bg-slate-50 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 bg-slate-50 rounded-xl p-3 border border-slate-100">
+              <div>
+                <div className="text-[11px] text-slate-500 font-semibold">Tổ chức</div>
+                <div className="font-bold text-slate-900">{selectedTicket.tenantName || "—"}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500 font-semibold">Trạng thái</div>
+                <select
+                  value={selectedTicket.status}
+                  onChange={(e) => handleSupportStatus(selectedTicket.id, e.target.value)}
+                  className="mt-0.5 h-7 px-2 rounded-lg border border-slate-300 bg-white font-bold text-slate-900"
+                >
+                  <option value="OPEN">OPEN</option>
+                  <option value="IN_PROGRESS">IN_PROGRESS</option>
+                  <option value="RESOLVED">RESOLVED</option>
+                </select>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500 font-semibold">Kênh tiếp nhận</div>
+                <div className="font-semibold text-slate-800">{selectedTicket.channel || "EMAIL"}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500 font-semibold">Mức ưu tiên</div>
+                <div className="font-semibold text-slate-800">{selectedTicket.priority || "NORMAL"}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500 font-semibold">Tạo lúc</div>
+                <div className="text-slate-700">
+                  {selectedTicket.createdAt ? formatVietnamTimestamp(selectedTicket.createdAt) : "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500 font-semibold">Cập nhật gần nhất</div>
+                <div className="text-slate-700">
+                  {selectedTicket.updatedAt ? formatVietnamTimestamp(selectedTicket.updatedAt) : "—"}
+                </div>
+              </div>
+              <div className="col-span-2">
+                <div className="text-[11px] text-slate-500 font-semibold">Thời điểm xử lý xong</div>
+                <div className="text-slate-700">
+                  {selectedTicket.resolvedAt
+                    ? formatVietnamTimestamp(selectedTicket.resolvedAt)
+                    : "Chưa xử lý xong"}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-semibold text-slate-500 mb-1">Nội dung chi tiết</div>
+              <div className="p-3 rounded-xl border border-slate-200 bg-white text-slate-800 whitespace-pre-wrap leading-relaxed">
+                {selectedTicket.description || selectedTicket.content || "Không có mô tả."}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

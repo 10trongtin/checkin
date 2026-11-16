@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { NextRequest } from "next/server";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -298,6 +300,24 @@ describe("SPEC v3 GÓI 2 — Super Admin Endpoints #41-#47, Ctrl+K Search, §11 
       })
     );
     expect((await listed.json()).tickets.some((t: any) => t.id === tId)).toBe(true);
+
+    // FIX-03: rejects mismatched CLOSED status cleanly (422) and UI provides detail modal without CLOSED option
+    const rejectedClosed = await patchSupportTicketsRoute(
+      makeReq("http://admin.goi2.picity.vn/api/super/support-tickets", {
+        method: "PATCH",
+        headers: { "x-user-id": superAdminId },
+        body: { id: tId, status: "CLOSED" },
+      })
+    );
+    expect(rejectedClosed.status).toBe(422);
+
+    const commsSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "super", "comms-breakglass-sections.tsx"),
+      "utf-8"
+    );
+    expect(commsSrc).toContain("support-ticket-detail-modal");
+    expect(commsSrc).toContain("selectedTicket.resolvedAt");
+    expect(commsSrc).not.toContain('value="CLOSED"');
   });
 
   it("API #43 (/api/super/login-history): detects abnormal >=5 fails/15m and unseen IP, prunes >90d rows", async () => {

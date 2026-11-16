@@ -361,7 +361,7 @@ export async function updateSupportRequest(
   actorUserId: string,
   requestId: string,
   input: {
-    status?: "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
+    status?: "OPEN" | "IN_PROGRESS" | "RESOLVED";
     priority?: string;
     internalNotes?: string | null;
   },
@@ -382,10 +382,16 @@ export async function updateSupportRequest(
     updatedAt: nowIso,
   };
 
-  const normalizedStatus = input.status === "CLOSED" ? "RESOLVED" : input.status;
-  if (normalizedStatus && ["OPEN", "IN_PROGRESS", "RESOLVED"].includes(normalizedStatus)) {
-    updates.status = normalizedStatus;
-    if (normalizedStatus === "RESOLVED") {
+  if (input.status !== undefined) {
+    if (!["OPEN", "IN_PROGRESS", "RESOLVED"].includes(input.status)) {
+      throw createSupportError(
+        "Trạng thái hỗ trợ chỉ chấp nhận: OPEN, IN_PROGRESS, RESOLVED.",
+        422,
+        "VALIDATION_ERROR"
+      );
+    }
+    updates.status = input.status;
+    if (input.status === "RESOLVED") {
       updates.resolvedAt = existing.resolvedAt || nowIso;
       updates.resolvedBy = actorUserId;
     } else {
