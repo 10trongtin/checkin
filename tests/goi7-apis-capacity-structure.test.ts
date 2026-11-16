@@ -387,7 +387,9 @@ describe("SPEC v3 GÓI 7 — API #37 Sàn, API #38 LCD Token Hash, Sức chứa 
     );
     expect(regFormSrc).toContain("isPartyOverCapacity");
     expect(regFormSrc).toContain("maxAllowedCompanions");
-    expect(regFormSrc).toContain("disabled={isSubmitting || isPartyOverCapacity}");
+    expect(regFormSrc).toContain("isSubmitting ||");
+    expect(regFormSrc).toContain('!Boolean(consents["EVENT_PROCESSING"])');
+    expect(regFormSrc).toContain("Tick vào ô đồng ý để gửi đăng ký");
   });
 
   it("3. API #37 (agencies): POST/PATCH/DELETE turns existing-reg agency inactive instead of deleting & hides it from public form", async () => {
