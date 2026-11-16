@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, Suspense } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 function LoginForm() {
@@ -43,7 +44,14 @@ function LoginForm() {
           );
           return;
         }
+        if (data.user?.mustChangePassword) {
+          router.push("/profile?forceChangePassword=1");
+          router.refresh();
+          return;
+        }
         router.push(safeRedirect.startsWith("/admin") ? "/super" : safeRedirect);
+      } else if (data.user?.mustChangePassword) {
+        router.push("/admin/profile?forceChangePassword=1");
       } else if (data.user?.role === "RECEPTIONIST" && safeRedirect === "/admin/events") {
         router.push("/admin/events");
       } else {
@@ -113,12 +121,20 @@ function LoginForm() {
           </div>
 
           <div>
-            <label
-              htmlFor="login-password"
-              className="block text-xs font-bold text-slate-700 mb-1"
-            >
-              Mật khẩu
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label
+                htmlFor="login-password"
+                className="block text-xs font-bold text-slate-700"
+              >
+                Mật khẩu
+              </label>
+              <Link
+                href="/forgot-password"
+                className="text-xs font-semibold text-blue-900 hover:underline"
+              >
+                Quên mật khẩu?
+              </Link>
+            </div>
             <input
               id="login-password"
               name="password"

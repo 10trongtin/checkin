@@ -289,12 +289,19 @@ describe("Security, RBAC, and SaaS Limits — Task T7 (§11, §12, §15, §17.9)
     });
 
     it("allows modifying the first Admin after adding a second active Admin", async () => {
-      // 1. Create a second Admin
+      // 1. Create a second Admin (starts inactive with PENDING/FAILED invite until password set per §11.1)
       const secondAdmin = await createTenantUser(tenantId, adminUserId, {
         name: "Second Admin",
         email: `second-admin-${Date.now()}@picity.vn`,
         role: "ADMIN",
       });
+      expect(secondAdmin.isActive).toBe(false);
+
+      // Simulate invite accepted so second Admin becomes active
+      await db
+        .update(schema.users)
+        .set({ inviteState: "ACCEPTED", isActive: true })
+        .where(eq(schema.users.id, secondAdmin.id));
 
       // 2. Now the first Admin can be deactivated or downgraded safely
       const updatedFirst = await updateTenantUser(tenantId, secondAdmin.id, adminUserId, {
@@ -302,9 +309,12 @@ describe("Security, RBAC, and SaaS Limits — Task T7 (§11, §12, §15, §17.9)
       });
       expect(updatedFirst.isActive).toBe(false);
 
-      // Reactivate first admin and clean up second admin
+      // Reactivate first admin and lock second admin (users with audit history are locked, not hard-deleted)
       await updateTenantUser(tenantId, secondAdmin.id, adminUserId, { isActive: true });
-      await deleteTenantUser(tenantId, adminUserId, secondAdmin.id);
+      const lockedSecond = await updateTenantUser(tenantId, adminUserId, secondAdmin.id, {
+        isActive: false,
+      });
+      expect(lockedSecond.isActive).toBe(false);
     });
   });
 

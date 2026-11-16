@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { LogoutButton } from "./logout-button";
 
 const ADMIN_NAV_ITEMS = [
@@ -13,19 +13,70 @@ const ADMIN_NAV_ITEMS = [
   { href: "/admin/settings/email", label: "Tích hợp Email" },
 ] as const;
 
+const ROLE_DISPLAY: Record<string, string> = {
+  ADMIN: "Quản trị viên",
+  EVENT_MANAGER: "Quản lý sự kiện",
+  RECEPTIONIST: "Lễ tân",
+  VIEWER: "Xem báo cáo",
+  SUPER_ADMIN: "Super Admin",
+};
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "AD";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 /**
- * Responsive Admin Portal header & navigation bar with mobile drawer (§10.3–§10.5).
+ * Responsive Admin Portal header & navigation bar with real signed-in profile & mobile drawer (§10.3–§10.5, §11.1).
  */
 export function AdminNav() {
   const pathname = usePathname();
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState<{
+    name: string;
+    role: string;
+    avatarUrl: string | null;
+    mustChangePassword: boolean;
+  } | null>(null);
 
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
 
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active || !json?.user) return;
+        const u = json.user;
+        setCurrentUser({
+          name: u.name,
+          role: u.role,
+          avatarUrl: u.avatarUrl ?? null,
+          mustChangePassword: Boolean(u.mustChangePassword),
+        });
+        if (u.mustChangePassword && pathname !== "/admin/profile") {
+          router.replace("/admin/profile?forceChangePassword=1");
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [pathname, router]);
+
   const isActive = (href: string) =>
     pathname === href || pathname?.startsWith(`${href}/`);
+
+  const displayName = currentUser?.name || "Tài khoản quản trị";
+  const displayRole = currentUser?.role
+    ? ROLE_DISPLAY[currentUser.role] || currentUser.role
+    : "Đang tải…";
 
   return (
     <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
@@ -100,16 +151,31 @@ export function AdminNav() {
         </div>
 
         <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
-          <div className="hidden sm:flex flex-col text-right">
-            <span className="text-xs font-semibold text-slate-900">Ban Tổ Chức Picity</span>
-            <span className="text-[11px] text-slate-500 font-medium">Quản trị viên</span>
-          </div>
-          <div
-            className="hidden sm:flex w-8 h-8 rounded-full items-center justify-center text-xs font-bold text-white shadow-xs"
-            style={{ backgroundColor: "#0A2969" }}
+          <Link
+            href="/admin/profile"
+            title="Hồ sơ cá nhân & bảo mật"
+            className="flex items-center space-x-2.5 rounded-xl px-2 py-1 hover:bg-slate-100 transition-colors"
           >
-            AD
-          </div>
+            <div className="hidden sm:flex flex-col text-right">
+              <span className="text-xs font-semibold text-slate-900">{displayName}</span>
+              <span className="text-[11px] text-slate-500 font-medium">{displayRole}</span>
+            </div>
+            {currentUser?.avatarUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={currentUser.avatarUrl}
+                alt={displayName}
+                className="w-8 h-8 rounded-full object-cover border border-slate-200"
+              />
+            ) : (
+              <div
+                className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shadow-xs"
+                style={{ backgroundColor: "#0A2969" }}
+              >
+                {getInitials(displayName)}
+              </div>
+            )}
+          </Link>
           <LogoutButton />
         </div>
       </div>
@@ -134,6 +200,17 @@ export function AdminNav() {
               {item.label}
             </Link>
           ))}
+          <Link
+            href="/admin/profile"
+            className={`flex items-center min-h-11 px-3.5 py-2.5 rounded-xl text-sm transition-colors ${
+              isActive("/admin/profile")
+                ? "font-bold text-white"
+                : "font-medium text-slate-700 hover:bg-slate-100"
+            }`}
+            style={isActive("/admin/profile") ? { backgroundColor: "#0A2969" } : undefined}
+          >
+            Tài khoản cá nhân
+          </Link>
         </nav>
       )}
     </header>
