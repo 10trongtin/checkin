@@ -20,7 +20,7 @@ export interface DataPushPayload {
     attendeeTypeName?: string;
     timeSlotLabel?: string;
     plannedGuestCount: number;
-    actualGuestCount?: number | null;
+    checkedInPartySize?: number | null;
     status: string;
     registrationSource: string;
     createdAt: string;
@@ -121,7 +121,7 @@ export async function dispatchDataPush(params: {
         attendeeTypeName,
         timeSlotLabel,
         plannedGuestCount: reg.plannedGuestCount,
-        actualGuestCount: reg.actualGuestCount,
+        checkedInPartySize: reg.status === "CHECKED_IN" ? reg.checkedInPartySize : null,
         status: reg.status,
         registrationSource: reg.registrationSource,
         createdAt: reg.createdAt,

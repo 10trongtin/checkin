@@ -9,6 +9,8 @@ import { sendRegistrationEmail } from "@/lib/email/service";
 import { lcdBus, type LcdWelcomeMessage } from "@/lib/lcd/events";
 import { getLcdState } from "@/lib/lcd/service";
 
+export type DryRunStepState = "PASS" | "FAIL" | "NOT_RUN";
+
 export interface DryRunResult {
   ready: boolean;
   message: string;
@@ -17,6 +19,16 @@ export interface DryRunResult {
     email: boolean;
     checkin: boolean;
     lcd: boolean;
+  };
+  stepStates: {
+    registration: DryRunStepState;
+    email: DryRunStepState;
+    checkin: DryRunStepState;
+    lcd: DryRunStepState;
+  };
+  fixAction?: {
+    label: string;
+    step: number;
   };
   metrics?: {
     lcdElapsedMs: number;
@@ -44,8 +56,10 @@ export async function runEventDryRun(
   if (eventList.length === 0) {
     return {
       ready: false,
-      message: "Không tìm thấy sự kiện để chạy thử.",
+      message: "Không tìm thấy sự kiện để chạy thử. Vui lòng tạo hoặc tải lại sự kiện ở Bước 1.",
       checks: { registration: false, email: false, checkin: false, lcd: false },
+      stepStates: { registration: "FAIL", email: "NOT_RUN", checkin: "NOT_RUN", lcd: "NOT_RUN" },
+      fixAction: { label: "Quay về Bước 1", step: 1 },
     };
   }
 
@@ -67,8 +81,11 @@ export async function runEventDryRun(
   if (agencies.length === 0) {
     return {
       ready: false,
-      message: "Chưa có Sàn nào đang hoạt động cho sự kiện. Vui lòng thêm ít nhất 1 Sàn ở Bước 2.",
+      message:
+        "Sự kiện chưa có Sàn phân phối nào đang hoạt động nên khách chưa thể đăng ký. Vui lòng thêm ít nhất 1 Sàn ở Bước 2.",
       checks: { registration: false, email: false, checkin: false, lcd: false },
+      stepStates: { registration: "FAIL", email: "NOT_RUN", checkin: "NOT_RUN", lcd: "NOT_RUN" },
+      fixAction: { label: "Sửa danh sách Sàn", step: 2 },
     };
   }
 
@@ -103,8 +120,11 @@ export async function runEventDryRun(
     if (activeSlots.length === 0) {
       return {
         ready: false,
-        message: "Sự kiện đang bật chia khung giờ nhưng chưa có khung giờ hoạt động. Vui lòng tạo ở Bước 2.",
+        message:
+          "Sự kiện đang bật chia khung giờ nhưng chưa có khung giờ nào hoạt động — khách sẽ không chọn được giờ tham dự.",
         checks: { registration: false, email: false, checkin: false, lcd: false },
+        stepStates: { registration: "FAIL", email: "NOT_RUN", checkin: "NOT_RUN", lcd: "NOT_RUN" },
+        fixAction: { label: "Thêm khung giờ ở Bước 2", step: 2 },
       };
     }
     timeSlotId = activeSlots[0].id;
@@ -115,7 +135,7 @@ export async function runEventDryRun(
   const testPhone = `0999${Math.floor(100000 + Math.random() * 900000)}`;
   const targetEmail = (adminEmail || "").trim() || "admin@picity.vn";
 
-  // Build valid dummy values for all enabled required customFields in formConfig (§15.1)
+  // Build valid dummy values for all enabled required customFields in formConfig (§15.1, §18.8)
   const rawFormConfig = (event.formConfig && typeof event.formConfig === "object"
     ? event.formConfig
     : {}) as Record<string, any>;
@@ -123,10 +143,23 @@ export async function runEventDryRun(
   if (Array.isArray(rawFormConfig.customFields)) {
     for (const cf of rawFormConfig.customFields) {
       if (!cf || !cf.key || cf.enabled === false || !cf.required) continue;
-      if (cf.type === "number") {
+      if (cf.type === "select") {
+        const opts = Array.isArray(cf.options)
+          ? cf.options.map((o: any) => String(o || "").trim()).filter(Boolean)
+          : [];
+        if (opts.length === 0) {
+          return {
+            ready: false,
+            message: `Trường '${cf.label || cf.key}' đang bắt buộc nhưng chưa có lựa chọn — khách không thể hoàn tất đăng ký.`,
+            checks: { registration: false, email: false, checkin: false, lcd: false },
+            stepStates: { registration: "FAIL", email: "NOT_RUN", checkin: "NOT_RUN", lcd: "NOT_RUN" },
+            fixAction: { label: "Sửa trường đăng ký", step: 2 },
+            details: `Required select custom field "${cf.key}" has no options`,
+          };
+        }
+        dryRunCustomFields[String(cf.key)] = opts[0];
+      } else if (cf.type === "number") {
         dryRunCustomFields[String(cf.key)] = 1;
-      } else if (cf.type === "select" && Array.isArray(cf.options) && cf.options.length > 0) {
-        dryRunCustomFields[String(cf.key)] = String(cf.options[0]);
       } else {
         dryRunCustomFields[String(cf.key)] = "Giá trị chạy thử";
       }
@@ -157,11 +190,18 @@ export async function runEventDryRun(
     );
 
     if (!regResult.success) {
+      const errFields = "fields" in regResult ? regResult.fields : undefined;
+      const fieldMsg =
+        errFields && Object.keys(errFields).length > 0
+          ? ` (${Object.values(errFields).join("; ")})`
+          : "";
       return {
         ready: false,
-        message: `Đăng ký thử không thành công: ${regResult.message}`,
+        message: `Khách chưa đăng ký thử được${fieldMsg} — hệ thống chưa chuyển sang bước gửi thiệp và quét vé. Vui lòng kiểm tra lại cấu hình trường đăng ký hoặc thời hạn sự kiện.`,
         checks: { registration: false, email: false, checkin: false, lcd: false },
-        details: regResult.code,
+        stepStates: { registration: "FAIL", email: "NOT_RUN", checkin: "NOT_RUN", lcd: "NOT_RUN" },
+        fixAction: { label: "Sửa trường đăng ký", step: 2 },
+        details: `${regResult.code}: ${regResult.message}`,
       };
     }
 
@@ -281,27 +321,52 @@ export async function runEventDryRun(
       } else {
         if (timerId) clearTimeout(timerId);
         if (onWelcome) lcdBus.off(`welcome:${eventId}`, onWelcome);
-        lcdErrorDetail = `Không kiểm tra được LCD vì check-in thất bại (${verifyResult.result})`;
+        lcdErrorDetail = "Chưa kiểm tra được màn hình chào vì lượt quét vé thử chưa thành công";
       }
     }
 
     const allPassed = checkEmail && checkCheckin && checkLcd;
     const failureReasons: string[] = [];
-    if (!checkEmail) failureReasons.push(`Email: ${emailErrorDetail || "Thất bại"}`);
-    if (!checkCheckin) failureReasons.push("Check-in QR: Không thành công");
-    if (!checkLcd) failureReasons.push(`LCD: ${lcdErrorDetail || "Không đạt <= 2 giây"}`);
+    if (!checkEmail) failureReasons.push(`Email: ${emailErrorDetail || "Chưa gửi được thư thử"}`);
+    if (!checkCheckin) failureReasons.push("Quét vé tại quầy chưa xác nhận thành công");
+    if (!checkLcd && checkCheckin) {
+      failureReasons.push(`Màn hình chào: ${lcdErrorDetail || "Phản hồi chậm hơn 2 giây"}`);
+    }
+
+    let fixAction: DryRunResult["fixAction"];
+    let userConsequenceMessage = "Đã sẵn sàng mở đăng ký";
+    if (!allPassed) {
+      if (!checkEmail) {
+        userConsequenceMessage =
+          "Đăng ký thử đã tạo vé nhưng chưa gửi được email thiệp mời về hộp thư của bạn — khách có thể không nhận được thiệp qua email. Vui lòng kiểm tra lại cấu hình gửi Email hoặc gửi thử ở Bước 3.";
+        fixAction = { label: "Kiểm tra Email ở Bước 3", step: 3 };
+      } else if (!checkCheckin) {
+        userConsequenceMessage =
+          "Đã tạo vé và gửi email thử thành công nhưng quét vé thử chưa xác nhận được tại quầy — vui lòng kiểm tra lại thời gian sự kiện ở Bước 1.";
+        fixAction = { label: "Kiểm tra thông tin Bước 1", step: 1 };
+      } else {
+        userConsequenceMessage =
+          "Vé và quét check-in đã hoạt động nhưng màn hình chào chưa phản hồi kịp trong 2 giây — bạn vẫn mở đăng ký được, hãy kiểm tra lại cấu hình màn hình chào ở Bước 4.";
+        fixAction = { label: "Kiểm tra màn hình chào", step: 4 };
+      }
+    }
 
     return {
       ready: allPassed,
-      message: allPassed
-        ? "Đã sẵn sàng mở đăng ký"
-        : `Chạy thử phát hiện lỗi: ${failureReasons.join(" • ")}`,
+      message: userConsequenceMessage,
       checks: {
         registration: true,
         email: checkEmail,
         checkin: checkCheckin,
         lcd: checkLcd,
       },
+      stepStates: {
+        registration: "PASS",
+        email: checkEmail ? "PASS" : "FAIL",
+        checkin: checkCheckin ? "PASS" : "FAIL",
+        lcd: !checkCheckin ? "NOT_RUN" : checkLcd ? "PASS" : "FAIL",
+      },
+      fixAction,
       metrics: {
         lcdElapsedMs,
         emailLogStatus,
@@ -311,8 +376,12 @@ export async function runEventDryRun(
   } catch (err: any) {
     return {
       ready: false,
-      message: `Chạy thử gặp sự cố: ${err.message}`,
+      message:
+        "Quá trình chạy thử bị gián đoạn trước khi hoàn tất — dữ liệu thử đã được dọn sạch. Vui lòng kiểm tra lại thông tin sự kiện rồi bấm chạy thử lại.",
       checks: { registration: false, email: false, checkin: false, lcd: false },
+      stepStates: { registration: "FAIL", email: "NOT_RUN", checkin: "NOT_RUN", lcd: "NOT_RUN" },
+      fixAction: { label: "Xem lại Bước 1", step: 1 },
+      details: err?.message,
     };
   } finally {
     // Clean up test registration, logs, consents, deliveries, jobs & LCD cache (§10.3: tự xoá sau test)

@@ -81,6 +81,11 @@ interface DashboardStats {
       ticketCode: string | null;
     }>;
   };
+  operationalReadiness?: {
+    assignedReceptionistsCount: number;
+    fallbackListDownloaded: boolean;
+    landingUrl: string;
+  };
   updatedAt: string;
 }
 
@@ -111,6 +116,16 @@ export default function EventDashboardPage() {
   const [sendingEmailType, setSendingEmailType] = useState<"REMINDER" | "THANK_YOU" | null>(null);
   const [retryingDeliveryId, setRetryingDeliveryId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<{ ok: boolean; message: string } | null>(null);
+  const [manualSaleSent, setManualSaleSent] = useState(false);
+  const [manualFallbackDone, setManualFallbackDone] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setManualSaleSent(window.localStorage.getItem(`picity_ops_sale_sent_${eventId}`) === "1");
+    setManualFallbackDone(
+      window.localStorage.getItem(`picity_ops_fallback_done_${eventId}`) === "1"
+    );
+  }, [eventId]);
 
   const fetchData = useCallback(async () => {
     try {
@@ -216,6 +231,28 @@ export default function EventDashboardPage() {
     );
   }
 
+  // Show operational readiness banner 1 day before event starts (§18.15)
+  const startsMs = new Date(event.startsAt).getTime();
+  const hoursUntilStart = (startsMs - Date.now()) / (3600 * 1000);
+  const vnTomorrowDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+  }).format(new Date(Date.now() + 24 * 3600 * 1000));
+  const vnEventDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+  }).format(new Date(event.startsAt));
+  const showPreEventBanner =
+    event.status !== "CLOSED" &&
+    event.status !== "ARCHIVED" &&
+    !Number.isNaN(startsMs) &&
+    (vnEventDate === vnTomorrowDate || (hoursUntilStart > 0 && hoursUntilStart <= 36));
+
+  const fallbackReady = Boolean(stats.operationalReadiness?.fallbackListDownloaded) || manualFallbackDone;
+  const receptionReady = (stats.operationalReadiness?.assignedReceptionistsCount ?? 0) > 0;
+  const saleLinkReady = stats.registered > 0 || manualSaleSent;
+  const landingUrl =
+    stats.operationalReadiness?.landingUrl ||
+    (typeof window !== "undefined" ? `${window.location.origin}/e/${event.slug}` : `/e/${event.slug}`);
+
   return (
     <div className="space-y-8">
       {/* Event Header */}
@@ -305,6 +342,118 @@ export default function EventDashboardPage() {
         </div>
       </div>
 
+      {/* 1-DAY-BEFORE OPERATIONAL CHECKLIST BANNER (§18.15) */}
+      {showPreEventBanner && (
+        <div
+          role="region"
+          aria-label="Kiểm tra vận hành trước ngày sự kiện"
+          className="bg-amber-50 border border-amber-300 rounded-2xl px-5 py-3.5 text-xs text-amber-950 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+        >
+          <div className="font-bold shrink-0">Ngày mai sự kiện diễn ra — kiểm tra:</div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            {/* 1. Đã tải danh sách dự phòng */}
+            <div className="inline-flex items-center gap-1.5">
+              {stats.operationalReadiness?.fallbackListDownloaded ? (
+                <span className="font-semibold text-emerald-800">
+                  ☑ đã tải danh sách dự phòng
+                </span>
+              ) : (
+                <>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={fallbackReady}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setManualFallbackDone(checked);
+                        if (typeof window !== "undefined") {
+                          window.localStorage.setItem(
+                            `picity_ops_fallback_done_${eventId}`,
+                            checked ? "1" : "0"
+                          );
+                        }
+                      }}
+                    />
+                    <span>đã tải danh sách dự phòng</span>
+                  </label>
+                  <a
+                    href={`/api/admin/events/${eventId}/fallback-list?groupBy=agency&format=print`}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => {
+                      setTimeout(() => {
+                        void fetchData();
+                      }, 800);
+                    }}
+                    className="underline font-bold text-blue-900"
+                  >
+                    (Tải ngay)
+                  </a>
+                </>
+              )}
+            </div>
+
+            {/* 2. Đã gán đủ lễ tân (trạng thái lấy từ hệ thống, không bắt tick tay) */}
+            <div className="inline-flex items-center gap-1.5">
+              {receptionReady ? (
+                <span className="font-semibold text-emerald-800">
+                  ☑ đã gán đủ lễ tân ({stats.operationalReadiness?.assignedReceptionistsCount})
+                </span>
+              ) : (
+                <>
+                  <span className="font-semibold text-amber-900">☐ chưa gán lễ tân</span>
+                  <Link href="/admin/users" className="underline font-bold text-blue-900">
+                    (Gán ngay)
+                  </Link>
+                </>
+              )}
+            </div>
+
+            {/* 3. Link đăng ký đã gửi cho sale */}
+            <div className="inline-flex items-center gap-1.5">
+              {stats.registered > 0 ? (
+                <span className="font-semibold text-emerald-800">
+                  ☑ link đăng ký đã gửi cho sale
+                </span>
+              ) : (
+                <>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={saleLinkReady}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setManualSaleSent(checked);
+                        if (typeof window !== "undefined") {
+                          window.localStorage.setItem(
+                            `picity_ops_sale_sent_${eventId}`,
+                            checked ? "1" : "0"
+                          );
+                        }
+                      }}
+                    />
+                    <span>link đăng ký đã gửi cho sale</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(landingUrl);
+                      setManualSaleSent(true);
+                      if (typeof window !== "undefined") {
+                        window.localStorage.setItem(`picity_ops_sale_sent_${eventId}`, "1");
+                      }
+                    }}
+                    className="underline font-bold text-blue-900 cursor-pointer"
+                  >
+                    (Sao chép link)
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TOP SECTION: 3 BIG NUMBERS (§18.10) & 1 INSTANT EXCEL EXPORT BUTTON */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {/* Number 1: Đã đăng ký */}
@@ -330,8 +479,8 @@ export default function EventDashboardPage() {
             {stats.checkedIn}
           </div>
           <span className="text-[11px] text-slate-400 mt-1">
-            {stats.checkedInPeople > stats.checkedIn
-              ? `(Tổng ${stats.checkedInPeople} người tính cả người đi cùng)`
+            {stats.checkedIn > 0
+              ? `Tổng người dự kiến đã đến: ${stats.checkedInPeople}`
               : "đã check-in tại quầy"}
           </span>
         </div>
@@ -458,6 +607,36 @@ export default function EventDashboardPage() {
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* DETAIL KPI STRIP (§10.4, §25.6) */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+          <div className="text-[11px] font-bold text-slate-500">Số vé đã check-in</div>
+          <div className="text-2xl font-black text-slate-900 mt-1">{stats.checkedIn}</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">lượt vé đã quét</div>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+          <div className="text-[11px] font-bold text-slate-500">Tổng người dự kiến đã đến</div>
+          <div className="text-2xl font-black mt-1" style={{ color: "#0A2969" }}>
+            {stats.checkedInPeople}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            Số theo đăng ký, không phải số đếm tại cửa
+          </div>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+          <div className="text-[11px] font-bold text-slate-500">Tỉ lệ đến</div>
+          <div className="text-2xl font-black text-emerald-700 mt-1">
+            {stats.attendanceRatePct !== null ? `${stats.attendanceRatePct}%` : "—"}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">trên tổng số đã đăng ký</div>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+          <div className="text-[11px] font-bold text-slate-500">Chờ duyệt</div>
+          <div className="text-2xl font-black text-amber-600 mt-1">{stats.pendingApprovals}</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">hồ sơ chưa cấp vé</div>
         </div>
       </div>
 
@@ -702,7 +881,7 @@ export default function EventDashboardPage() {
                   <th className="py-2.5 px-3">Họ và tên</th>
                   <th className="py-2.5 px-3">Sàn</th>
                   <th className="py-2.5 px-3">Loại khách</th>
-                  <th className="py-2.5 px-3 text-center">Tổng người</th>
+                  <th className="py-2.5 px-3 text-center">Tổng người dự kiến đã đến</th>
                   <th className="py-2.5 px-3 text-center">Kênh</th>
                   <th className="py-2.5 px-3 text-right">Giờ check-in</th>
                 </tr>

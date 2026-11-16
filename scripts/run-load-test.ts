@@ -321,7 +321,6 @@ async function main() {
         phone,
         email: `guest_t8_${pad}@benchmark.test`,
         plannedGuestCount: 0,
-        actualGuestCount: 0,
         status: "REGISTERED" as const,
         ticketCode,
         ticketSignature,
@@ -375,7 +374,6 @@ async function main() {
             payload: t.qrPayload,
             eventId: event2.id,
             checkedInBy: testUser.id,
-            actualGuestCount: 0,
           });
 
           const reqElapsed = Date.now() - reqStart;
@@ -421,7 +419,6 @@ async function main() {
     payload: ticketsToScan[0].qrPayload,
     eventId: event2.id,
     checkedInBy: testUser.id,
-    actualGuestCount: 0,
   });
   const doubleScanPrevented = doubleScanRes.result === "ALREADY_CHECKED_IN";
   console.log(`-> Quét lại vé đã check-in trả về: ${doubleScanRes.result} (${doubleScanPrevented ? "PASS ✓ Chống check-in 2 lần tuyệt đối" : "FAIL ✗"})`);

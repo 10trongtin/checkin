@@ -410,7 +410,6 @@ export const registrations = pgTable(
     customFields: jsonb("customFields").notNull().default({}),
     status: registrationStatusEnum("status").notNull().default("REGISTERED"),
     plannedGuestCount: integer("plannedGuestCount").notNull().default(0),
-    actualGuestCount: integer("actualGuestCount"),
     checkedInPartySize: integer("checkedInPartySize"),
     registrationSource: registrationSourceEnum("registrationSource").notNull().default("PUBLIC"),
     inviteEntryId: uuid("inviteEntryId").references(() => inviteListEntries.id, { onDelete: "set null" }),

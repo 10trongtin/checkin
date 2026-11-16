@@ -23,7 +23,6 @@ interface ScanResult {
   attendeeType?: AttendeeTypeSummary;
   avatarUrl?: string | null;
   plannedGuestCount?: number;
-  actualGuestCount?: number;
   checkedInPartySize?: number;
   checkedInAt?: string;
   firstCheckedInAt?: string;
@@ -52,7 +51,6 @@ export default function ReceptionCheckinPage() {
   const [manualLookupData, setManualLookupData] = useState<any>(null);
   const [manualLookupError, setManualLookupError] = useState<string | null>(null);
   const [manualLookupLoading, setManualLookupLoading] = useState(false);
-  const [manualActualGuests, setManualActualGuests] = useState<number>(0);
 
   // Walk-in form state (all consent checkboxes default to false)
   const [eventConfig, setEventConfig] = useState({
@@ -644,7 +642,6 @@ export default function ReceptionCheckinPage() {
       const data = await res.json();
       if (res.ok && data.found) {
         setManualLookupData(data.registration);
-        setManualActualGuests(data.registration.plannedGuestCount || 0);
       } else {
         setManualLookupError(
           data.error?.message || "Không tìm thấy khách mời khớp với thông tin đã nhập."
@@ -674,7 +671,6 @@ export default function ReceptionCheckinPage() {
           eventId,
           ticketCode: manualLookupData.ticketCode,
           confirm: true,
-          actualGuestCount: manualActualGuests,
         }),
       });
 
@@ -773,8 +769,7 @@ export default function ReceptionCheckinPage() {
           agencyId: walkInForm.agencyId,
           attendeeTypeId: walkInForm.attendeeTypeId,
           timeSlotId: walkInForm.timeSlotId || undefined,
-          plannedGuestCount: walkInForm.plannedGuestCount,
-          actualGuestCount: walkInForm.plannedGuestCount,
+          plannedGuestCount: eventConfig.companionsEnabled ? walkInForm.plannedGuestCount : 0,
           checkInNow: walkInForm.checkInNow,
           forceOverCapacity: walkInForm.forceOverCapacity,
           overrideReason: walkInForm.forceOverCapacity ? walkInForm.overrideReason.trim() : undefined,
@@ -1358,6 +1353,24 @@ export default function ReceptionCheckinPage() {
             </div>
           )}
 
+          {lastResult.result === "SUCCESS" &&
+            eventConfig.companionsEnabled &&
+            (lastResult.plannedGuestCount ?? 0) > 0 && (
+              <div
+                style={{
+                  fontSize: "20px",
+                  fontWeight: 800,
+                  backgroundColor: "rgba(255,255,255,0.18)",
+                  padding: "8px 20px",
+                  borderRadius: "999px",
+                  marginTop: "6px",
+                  marginBottom: "6px",
+                }}
+              >
+                Đi cùng: {lastResult.plannedGuestCount} người
+              </div>
+            )}
+
           {lastResult.firstCheckedInAt && (
             <div style={{ fontSize: "15px", fontWeight: 700, marginTop: "4px" }}>
               Đã quét lúc: {formatVietnamTime(lastResult.firstCheckedInAt)}
@@ -1572,60 +1585,23 @@ export default function ReceptionCheckinPage() {
                   </div>
                 ) : (
                   <div style={{ marginTop: "14px" }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        marginBottom: "12px",
-                      }}
-                    >
-                      <span style={{ fontSize: "13px", color: "#CBD5E1" }}>
-                        Số người đi cùng thực vào:
-                      </span>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <button
-                          type="button"
-                          aria-label="Giảm số người đi cùng thực vào"
-                          onClick={() => setManualActualGuests(Math.max(0, manualActualGuests - 1))}
+                    {eventConfig.companionsEnabled &&
+                      (manualLookupData.plannedGuestCount ?? 0) > 0 && (
+                        <div
                           style={{
-                            width: 30,
-                            height: 30,
-                            borderRadius: "6px",
-                            border: "1px solid #475569",
-                            background: "#334155",
-                            color: "#fff",
+                            marginBottom: "12px",
+                            padding: "8px 12px",
+                            borderRadius: "8px",
+                            backgroundColor: "rgba(0, 210, 211, 0.12)",
+                            border: "1px solid rgba(0, 210, 211, 0.3)",
+                            fontSize: "13px",
+                            fontWeight: 700,
+                            color: "#E2E8F0",
                           }}
                         >
-                          -
-                        </button>
-                        <span
-                          style={{
-                            fontWeight: "bold",
-                            minWidth: "24px",
-                            textAlign: "center",
-                            fontVariantNumeric: "tabular-nums",
-                          }}
-                        >
-                          {manualActualGuests}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label="Tăng số người đi cùng thực vào"
-                          onClick={() => setManualActualGuests(manualActualGuests + 1)}
-                          style={{
-                            width: 30,
-                            height: 30,
-                            borderRadius: "6px",
-                            border: "1px solid #475569",
-                            background: "#334155",
-                            color: "#fff",
-                          }}
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
+                          Đi cùng: {manualLookupData.plannedGuestCount} người
+                        </div>
+                      )}
 
                     <button
                       type="button"
@@ -1908,39 +1884,41 @@ export default function ReceptionCheckinPage() {
                 </div>
               )}
 
-              <div>
-                <label
-                  style={{
-                    display: "block",
-                    fontSize: "12px",
-                    marginBottom: "4px",
-                    color: "#94A3B8",
-                  }}
-                >
-                  Số người đi cùng (0–10)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={10}
-                  value={walkInForm.plannedGuestCount}
-                  onChange={(e) => {
-                    const val = Math.max(
-                      0,
-                      Math.min(10, parseInt(e.target.value || "0", 10) || 0)
-                    );
-                    setWalkInForm({ ...walkInForm, plannedGuestCount: val });
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "8px 10px",
-                    borderRadius: "6px",
-                    border: "1px solid #334155",
-                    background: "#1E293B",
-                    color: "#fff",
-                  }}
-                />
-              </div>
+              {eventConfig.companionsEnabled && (
+                <div>
+                  <label
+                    style={{
+                      display: "block",
+                      fontSize: "12px",
+                      marginBottom: "4px",
+                      color: "#94A3B8",
+                    }}
+                  >
+                    Số người đi cùng dự kiến (0–10)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={walkInForm.plannedGuestCount}
+                    onChange={(e) => {
+                      const val = Math.max(
+                        0,
+                        Math.min(10, parseInt(e.target.value || "0", 10) || 0)
+                      );
+                      setWalkInForm({ ...walkInForm, plannedGuestCount: val });
+                    }}
+                    style={{
+                      width: "100%",
+                      padding: "8px 10px",
+                      borderRadius: "6px",
+                      border: "1px solid #334155",
+                      background: "#1E293B",
+                      color: "#fff",
+                    }}
+                  />
+                </div>
+              )}
 
               {(walkInCapacityBlocked || walkInForm.forceOverCapacity) && (
                 <div

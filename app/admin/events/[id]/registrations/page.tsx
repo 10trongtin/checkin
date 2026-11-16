@@ -33,7 +33,6 @@ interface RegistrationItem {
   ticketVersion: number;
   invitationImageUrl: string | null;
   plannedGuestCount: number;
-  actualGuestCount: number | null;
   checkedInPartySize: number | null;
   checkedInAt: string | null;
   checkinMethod: string | null;
@@ -98,8 +97,9 @@ export default function EventRegistrationsPage() {
 
   const [selected, setSelected] = useState<RegistrationItem | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [manualGuestCount, setManualGuestCount] = useState<string>("");
   const [manualNote, setManualNote] = useState("");
+  const [partySizeInput, setPartySizeInput] = useState<string>("");
+  const [partySizeReason, setPartySizeReason] = useState("");
   const [consentReason, setConsentReason] = useState("");
 
   const loadMetadata = useCallback(async () => {
@@ -162,8 +162,11 @@ export default function EventRegistrationsPage() {
 
   function openDetail(item: RegistrationItem) {
     setSelected(item);
-    setManualGuestCount(String(item.plannedGuestCount ?? 0));
     setManualNote("");
+    setPartySizeInput(
+      String(item.checkedInPartySize ?? 1 + (item.plannedGuestCount ?? 0))
+    );
+    setPartySizeReason("");
     setConsentReason("");
   }
 
@@ -506,6 +509,22 @@ export default function EventRegistrationsPage() {
                   {selected.latestEmail ? `${selected.latestEmail.type} (${selected.latestEmail.status})` : "Chưa gửi"}
                 </div>
               </div>
+              <div>
+                <div className="text-slate-400 text-[10px] uppercase font-bold">
+                  Người đi cùng dự kiến
+                </div>
+                <div className="font-semibold text-slate-800">{selected.plannedGuestCount ?? 0}</div>
+              </div>
+              <div>
+                <div className="text-slate-400 text-[10px] uppercase font-bold">
+                  Tổng người dự kiến đã đến
+                </div>
+                <div className="font-semibold text-slate-800">
+                  {selected.status === "CHECKED_IN" && selected.checkedInPartySize != null
+                    ? selected.checkedInPartySize
+                    : "—"}
+                </div>
+              </div>
             </div>
 
             {/* Custom Fields */}
@@ -527,45 +546,88 @@ export default function EventRegistrationsPage() {
             {isAdmin && selected.status === "REGISTERED" && (
               <div className="border border-emerald-200 bg-emerald-50/50 rounded-xl p-4 space-y-3 text-xs">
                 <h3 className="font-bold text-emerald-950">Check-in hộ (Chỉ Admin)</h3>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Số người đi cùng thực tế
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={manualGuestCount}
-                      onChange={(e) => setManualGuestCount(e.target.value)}
-                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Ghi chú (tuỳ chọn)
-                    </label>
-                    <input
-                      type="text"
-                      value={manualNote}
-                      onChange={(e) => setManualNote(e.target.value)}
-                      placeholder="VD: Đối soát sau mất mạng"
-                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
-                    />
-                  </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Ghi chú (tuỳ chọn)
+                  </label>
+                  <input
+                    type="text"
+                    value={manualNote}
+                    onChange={(e) => setManualNote(e.target.value)}
+                    placeholder="VD: Đối soát sau mất mạng"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
+                  />
                 </div>
                 <button
                   type="button"
                   disabled={!!busyAction}
                   onClick={() =>
                     runAction("Check-in hộ", `/api/admin/registrations/${selected.id}/manual-checkin`, {
-                      actualGuestCount:
-                        manualGuestCount !== "" ? Number(manualGuestCount) : undefined,
                       note: manualNote || undefined,
                     })
                   }
                   className="w-full py-2 rounded-lg font-bold text-white bg-emerald-700 hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
                 >
                   {busyAction === "Check-in hộ" ? "Đang xử lý..." : "✓ Xác nhận Check-in hộ"}
+                </button>
+              </div>
+            )}
+
+            {/* Update Party Size After Check-in (API #12 - BTC+) */}
+            {canManage && selected.status === "CHECKED_IN" && (
+              <div className="border border-blue-200 bg-blue-50/40 rounded-xl p-4 space-y-3 text-xs">
+                <div>
+                  <h3 className="font-bold text-slate-900">Sửa tổng người dự kiến đã đến</h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Chỉ áp dụng cho hồ sơ đã check-in. Bắt buộc nhập lý do và lưu vào nhật ký.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Tổng số người (≥ 1)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={partySizeInput}
+                      onChange={(e) => setPartySizeInput(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Lý do sửa (bắt buộc) *
+                    </label>
+                    <input
+                      type="text"
+                      value={partySizeReason}
+                      onChange={(e) => setPartySizeReason(e.target.value)}
+                      placeholder="VD: Khách đi thực tế 4 người theo đối soát tại cửa"
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!!busyAction || !partySizeReason.trim()}
+                  onClick={() =>
+                    runAction(
+                      "Cập nhật số người",
+                      `/api/admin/registrations/${selected.id}/update-party-size`,
+                      {
+                        checkedInPartySize: Number(partySizeInput),
+                        reason: partySizeReason.trim(),
+                      }
+                    )
+                  }
+                  className="w-full py-2 rounded-lg font-bold text-white cursor-pointer disabled:opacity-50"
+                  style={{ backgroundColor: "#0A2969" }}
+                >
+                  {busyAction === "Cập nhật số người"
+                    ? "Đang lưu..."
+                    : "Lưu tổng người dự kiến đã đến"}
                 </button>
               </div>
             )}

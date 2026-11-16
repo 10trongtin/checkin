@@ -44,6 +44,7 @@ interface WizardStep3TemplatesProps {
   destinationUrl: string;
   setDestinationUrl: (val: string) => void;
   loading: boolean;
+  returnToReview?: boolean;
   onPrev: () => void;
   onSaveAndNext: () => void;
   onTemplateChanged: () => void;
@@ -153,6 +154,7 @@ export function WizardStep3Templates({
   destinationUrl,
   setDestinationUrl,
   loading,
+  returnToReview = false,
   onPrev,
   onSaveAndNext,
   onTemplateChanged,
@@ -193,7 +195,7 @@ function doPost(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(SHEET_NAME) || ss.getActiveSheet();
   if (sheet.getLastRow() === 0) {
-    sheet.appendRow(["Thời gian đẩy","Loại sự kiện","dedupeKey","ID","Mã vé","Họ tên","SĐT","Email","Sàn","Loại khách","Khung giờ","Đi cùng dự kiến","Đi cùng thực","Trạng thái","Nguồn","Giờ ĐK","Giờ duyệt","Giờ check-in"]);
+    sheet.appendRow(["Thời gian đẩy","Loại sự kiện","dedupeKey","ID","Mã vé","Họ tên","SĐT","Email","Sàn","Loại khách","Khung giờ","Đi cùng dự kiến","Tổng người dự kiến đã đến","Trạng thái","Nguồn","Giờ ĐK","Giờ duyệt","Giờ check-in"]);
   }
   if (dedupeKey && sheet.getLastRow() > 1) {
     var keys = sheet.getRange(2, 3, sheet.getLastRow() - 1, 1).getValues();
@@ -201,7 +203,7 @@ function doPost(e) {
       if (keys[i][0] === dedupeKey) return ContentService.createTextOutput(JSON.stringify({ success: true, duplicateIgnored: true })).setMimeType(ContentService.MimeType.JSON);
     }
   }
-  sheet.appendRow([payload.timestamp || "", payload.eventKind || "", dedupeKey, reg.id || "", reg.ticketCode || "", reg.fullName || "", reg.phone ? "'" + reg.phone : "", reg.email || "", reg.agencyName || "", reg.attendeeTypeName || "", reg.timeSlotLabel || "", reg.plannedGuestCount ?? "", reg.actualGuestCount ?? "", reg.status || "", reg.registrationSource || "", reg.createdAt || "", reg.approvedAt || "", reg.checkedInAt || ""]);
+  sheet.appendRow([payload.timestamp || "", payload.eventKind || "", dedupeKey, reg.id || "", reg.ticketCode || "", reg.fullName || "", reg.phone ? "'" + reg.phone : "", reg.email || "", reg.agencyName || "", reg.attendeeTypeName || "", reg.timeSlotLabel || "", reg.plannedGuestCount ?? "", reg.checkedInPartySize ?? "", reg.status || "", reg.registrationSource || "", reg.createdAt || "", reg.approvedAt || "", reg.checkedInAt || ""]);
   return ContentService.createTextOutput(JSON.stringify({ success: true, dedupeKey: dedupeKey })).setMimeType(ContentService.MimeType.JSON);
 }`;
 
@@ -409,12 +411,21 @@ function doPost(e) {
     }
   }
 
+  const destinationUrlError =
+    integrationEnabled && !destinationUrl.trim()
+      ? "Vui lòng nhập địa chỉ nhận dữ liệu khi đang bật đẩy dữ liệu ngoài"
+      : integrationEnabled &&
+        destinationUrl.trim() &&
+        !/^https:\/\//i.test(destinationUrl.trim())
+      ? "Địa chỉ nhận dữ liệu cần bắt đầu bằng https://"
+      : null;
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
       <div>
-        <h2 className="text-lg font-bold text-slate-900">Bước 3: Mẫu thiệp & Nhắc lịch & Thông báo</h2>
-        <p className="text-xs text-slate-500 mt-1">
-          Chọn mẫu thiệp PNG gửi kèm QR & lịch nhắc tự động
+        <h2 className="text-lg font-bold text-slate-900">Thiệp mời, Email & Nhắc lịch</h2>
+        <p className="text-xs text-slate-600 mt-1">
+          Chọn mẫu thiệp, lịch nhắc và nơi nhận dữ liệu — khách nhận ngay thiệp đẹp sau khi đăng ký.
         </p>
       </div>
 
@@ -607,16 +618,18 @@ function doPost(e) {
         {integrationEnabled && (
           <div className="space-y-3">
             <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Địa chỉ nhận dữ liệu (Webhook HTTPS URL)
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Địa chỉ nhận dữ liệu <span className="text-rose-600">* (bắt buộc)</span>
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="url"
                   value={destinationUrl}
                   onChange={(e) => setDestinationUrl(e.target.value)}
-                  placeholder="https://script.google.com/macros/s/.../exec hoặc https://crm.doitac.vn/hooks"
-                  className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-slate-200"
+                  placeholder="VD: https://script.google.com/macros/s/.../exec"
+                  className={`flex-1 px-3.5 py-2 text-xs rounded-xl border ${
+                    destinationUrlError ? "border-rose-500 ring-1 ring-rose-500" : "border-slate-200"
+                  }`}
                 />
                 <button
                   type="button"
@@ -628,6 +641,12 @@ function doPost(e) {
                   {testingIntegration ? "Đang gửi thử..." : "📤 Gửi thử (Test)"}
                 </button>
               </div>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Dán đường dẫn ứng dụng Google Sheets hoặc địa chỉ nhận của hệ thống bán hàng (bắt đầu bằng https://).
+              </p>
+              {destinationUrlError && (
+                <p className="text-[11px] font-medium text-rose-600 mt-1">{destinationUrlError}</p>
+              )}
               {testIntegrationStatus && (
                 <div
                   className={`mt-2 rounded-lg px-3 py-2 text-[11px] font-medium ${
@@ -701,23 +720,34 @@ function doPost(e) {
         )}
       </div>
 
-      <div className="pt-4 border-t border-slate-100 flex justify-between">
-        <button
-          type="button"
-          onClick={onPrev}
-          className="px-5 py-2.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
-        >
-          ← Quay lại Bước 2
-        </button>
-        <button
-          type="button"
-          onClick={onSaveAndNext}
-          disabled={loading}
-          className="px-6 py-2.5 rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50"
-          style={{ backgroundColor: "#0A2969" }}
-        >
-          {loading ? "Đang lưu..." : "Lưu & Tiếp tục Bước 4 →"}
-        </button>
+      <div className="pt-4 border-t border-slate-100 space-y-2">
+        {destinationUrlError && (
+          <div className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
+            Còn thiếu: {destinationUrlError}
+          </div>
+        )}
+        <div className="flex justify-between">
+          <button
+            type="button"
+            onClick={onPrev}
+            className="px-5 py-2.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+          >
+            ← Quay lại Bước 2
+          </button>
+          <button
+            type="button"
+            onClick={onSaveAndNext}
+            disabled={loading || Boolean(destinationUrlError)}
+            className="px-6 py-2.5 rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            style={{ backgroundColor: "#0A2969" }}
+          >
+            {loading
+              ? "Đang lưu..."
+              : returnToReview
+              ? "Lưu & Quay lại Kiểm tra"
+              : "Lưu & Tiếp tục Bước 4 →"}
+          </button>
+        </div>
       </div>
 
       {/* 4-Step Template Change Modal (§19.2) */}

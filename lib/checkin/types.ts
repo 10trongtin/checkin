@@ -18,7 +18,6 @@ export interface VerifyCheckinInput {
   ticketCode?: string;
   eventId?: string;
   tenantId?: string;
-  actualGuestCount?: number;
   checkedInBy?: string;
   checkinMethod?: "QR" | "MANUAL" | "ADMIN";
   ignoreExpiry?: boolean;
@@ -35,7 +34,6 @@ export interface VerifyCheckinResult {
   attendeeType?: AttendeeTypeSummary;
   avatarUrl?: string | null;
   plannedGuestCount?: number;
-  actualGuestCount?: number;
   checkedInPartySize?: number;
   checkedInAt?: string;
   firstCheckedInAt?: string;
@@ -61,7 +59,7 @@ export interface ManualLookupResult {
     status: string;
     checkedInAt?: string | null;
     plannedGuestCount: number;
-    actualGuestCount?: number | null;
+    checkedInPartySize?: number | null;
   };
   message?: string;
 }
@@ -75,7 +73,6 @@ export interface WalkInRegistrationInput {
   attendeeTypeId: string;
   timeSlotId?: string;
   plannedGuestCount?: number;
-  actualGuestCount?: number;
   checkInNow?: boolean;
   consents?: Array<{
     purposeKey: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING";

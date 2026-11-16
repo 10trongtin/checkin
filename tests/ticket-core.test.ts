@@ -344,6 +344,7 @@ describe("Ticket Core — Task T2 (§7, §8.2, §15, §23)", () => {
           email: "long.le@example.com",
           ticketCode: validTicketCode,
           ticketSignature: validSignature,
+          plannedGuestCount: 2,
           status: "REGISTERED",
         })
         .returning();
@@ -432,12 +433,11 @@ describe("Ticket Core — Task T2 (§7, §8.2, §15, §23)", () => {
           expectedEventId: testEventId,
           tenantId: testTenantId,
           receptionistUserId: testUserId,
-          actualGuestCount: 2, // 1 attendee + 2 companions (§25.6)
         });
 
         expect(result.code).toBe("SUCCESS");
         expect(result.registration?.fullName).toBe("Lê Hoàng Long");
-        expect(result.registration?.checkedInPartySize).toBe(3); // 1 + 2
+        expect(result.registration?.checkedInPartySize).toBe(3); // 1 + 2 (plannedGuestCount)
       });
     });
 

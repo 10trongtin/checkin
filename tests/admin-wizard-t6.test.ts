@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import fs from "fs";
+import path from "path";
+import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
@@ -6,9 +9,11 @@ import {
   createAdminEvent,
   cloneAdminEvent,
   updateAdminEvent,
+  getAdminEvent,
   getAdminEventStats,
   exportEventExcelBuffer,
 } from "@/lib/admin/events";
+import { GET as getFallbackListApi } from "@/app/api/admin/events/[id]/fallback-list/route";
 import {
   processInviteImport,
   generateInviteTemplateBuffer,
@@ -80,6 +85,8 @@ describe("Task T6: Admin Wizard, Dashboard, Excel Import/Export, and Settings (�
       await db.delete(schema.attendeeTypes).where(eq(schema.attendeeTypes.tenantId, tenantId));
       await db.delete(schema.agencies).where(eq(schema.agencies.tenantId, tenantId));
       await db.delete(schema.eventTimeSlots).where(eq(schema.eventTimeSlots.tenantId, tenantId));
+      await db.delete(schema.auditLogs).where(eq(schema.auditLogs.tenantId, tenantId));
+      await db.delete(schema.eventAssignments).where(eq(schema.eventAssignments.tenantId, tenantId));
       await db.delete(schema.events).where(eq(schema.events.tenantId, tenantId));
       await db.delete(schema.emailSettings).where(eq(schema.emailSettings.tenantId, tenantId));
       await db.delete(schema.users).where(eq(schema.users.tenantId, tenantId));
@@ -557,6 +564,15 @@ describe("Task T6: Admin Wizard, Dashboard, Excel Import/Export, and Settings (�
       expect(wb.SheetNames[0]).toBe("Đăng ký");
       expect(wb.SheetNames[1]).toBe("Báo cáo theo Sàn");
 
+      // Check Sheet 1 headers include "Tổng người dự kiến đã đến" and omit legacy actualGuestCount labels (§10.4)
+      const sheet1 = wb.Sheets["Đăng ký"];
+      const s1Rows: any[][] = XLSX.utils.sheet_to_json(sheet1, { header: 1 });
+      if (s1Rows.length > 0) {
+        expect(s1Rows[0]).toContain("Tổng người dự kiến đã đến");
+        expect(s1Rows[0]).not.toContain("Người đi cùng thực vào");
+        expect(s1Rows[0]).not.toContain("Tổng số người thực vào");
+      }
+
       // Check Sheet 2 contents
       const sheet2 = wb.Sheets["Báo cáo theo Sàn"];
       const s2Data: any[] = XLSX.utils.sheet_to_json(sheet2);
@@ -672,6 +688,142 @@ describe("Task T6: Admin Wizard, Dashboard, Excel Import/Export, and Settings (�
           )
         );
       expect(testRegs.length).toBe(0);
+    });
+
+    it("reports NOT_RUN for subsequent steps and actionable §18.11 consequence when Step 1 fails", async () => {
+      const startsAt = new Date(Date.now() + 86400000).toISOString();
+      const endsAt = new Date(Date.now() + 86400000 + 7200000).toISOString();
+
+      const ev = await createAdminEvent(tenantId, adminUserId, {
+        name: "Sự Kiện Thiếu Lựa Chọn Select",
+        presetKey: "SU_KIEN_MO",
+        startsAt,
+        endsAt,
+        location: "Picity",
+        formConfig: {
+          requireSaleCode: false,
+          requireAgency: true,
+          customFields: [
+            {
+              key: "ma_sale_chon",
+              label: "Mã sale",
+              type: "select",
+              required: true,
+              options: [],
+            },
+          ],
+        },
+      });
+
+      const dryRun = await runEventDryRun(tenantId, ev.id, "admin@picity.vn");
+      expect(dryRun.ready).toBe(false);
+      expect(dryRun.message).toContain("Mã sale");
+      expect(dryRun.message).toContain("chưa có lựa chọn");
+      expect(dryRun.stepStates.registration).toBe("FAIL");
+      expect(dryRun.stepStates.email).toBe("NOT_RUN");
+      expect(dryRun.stepStates.checkin).toBe("NOT_RUN");
+      expect(dryRun.stepStates.lcd).toBe("NOT_RUN");
+      expect(dryRun.fixAction?.step).toBe(2);
+    });
+  });
+
+  // =========================================================================
+  // 10. §18.15 UX & Operational Readiness (Wizard + Dashboard 1-day Banner)
+  // =========================================================================
+  describe("10. §18.15 UX & Operational Readiness", () => {
+    it("tracks assignedReceptionistsCount and fallbackListDownloaded automatically for Dashboard & Step 4/5", async () => {
+      const startsAt = new Date(Date.now() + 20 * 3600000).toISOString();
+      const endsAt = new Date(Date.now() + 24 * 3600000).toISOString();
+
+      const ev = await createAdminEvent(tenantId, adminUserId, {
+        name: "Sự Kiện Ngày Mai",
+        presetKey: "SU_KIEN_MO",
+        startsAt,
+        endsAt,
+        location: "Picity Hub",
+      });
+
+      // Initially 0 receptionists & fallbackListDownloaded = false
+      const beforeDetail = await getAdminEvent(tenantId, ev.id);
+      const beforeStats = await getAdminEventStats(tenantId, ev.id);
+      expect(beforeDetail?.assignedReceptionistsCount).toBe(0);
+      expect(beforeStats?.operationalReadiness?.assignedReceptionistsCount).toBe(0);
+      expect(beforeStats?.operationalReadiness?.fallbackListDownloaded).toBe(false);
+
+      // Assign a RECEPTIONIST user
+      const [recepUser] = await db
+        .insert(schema.users)
+        .values({
+          tenantId,
+          email: `recep-ux-${Date.now()}@picity.vn`,
+          name: "Lễ Tân UX",
+          role: "RECEPTIONIST",
+          isActive: true,
+        })
+        .returning();
+
+      await db.insert(schema.eventAssignments).values({
+        tenantId,
+        eventId: ev.id,
+        userId: recepUser.id,
+        assignmentRole: "RECEPTIONIST",
+      });
+
+      // Download fallback list via API #31
+      const fbReq = new NextRequest(
+        `http://localhost:3000/api/admin/events/${ev.id}/fallback-list?groupBy=agency&format=xlsx`,
+        {
+          headers: {
+            "x-user-id": adminUserId,
+            "x-tenant-id": tenantId,
+          },
+        }
+      );
+      const fbRes = await getFallbackListApi(fbReq, {
+        params: Promise.resolve({ id: ev.id }),
+      });
+      expect(fbRes.status).toBe(200);
+
+      const afterDetail = await getAdminEvent(tenantId, ev.id);
+      const afterStats = await getAdminEventStats(tenantId, ev.id);
+      expect(afterDetail?.assignedReceptionistsCount).toBe(1);
+      expect(afterStats?.operationalReadiness?.assignedReceptionistsCount).toBe(1);
+      expect(afterStats?.operationalReadiness?.fallbackListDownloaded).toBe(true);
+    });
+
+    it("enforces §18.15 Wizard & Dashboard UX structure without tour overlays or alert() popups", () => {
+      const root = process.cwd();
+      const wizardSrc = fs.readFileSync(
+        path.join(root, "components", "admin", "event-wizard.tsx"),
+        "utf8"
+      );
+      const dashboardSrc = fs.readFileSync(
+        path.join(root, "app", "admin", "events", "[id]", "dashboard", "page.tsx"),
+        "utf8"
+      );
+
+      // Wizard §18.15 checks
+      expect(wizardSrc).toContain("Bước {step}/5 — {currentStepMeta.title}");
+      expect(wizardSrc).toContain("Đã lưu nháp lúc");
+      expect(wizardSrc).toContain("Đang lưu…");
+      expect(wizardSrc).toContain("Bạn đang làm dở sự kiện");
+      expect(wizardSrc).toContain("Tiếp tục từ bước");
+      expect(wizardSrc).toContain("Bỏ bản nháp");
+      expect(wizardSrc).toContain("Tóm tắt 4 bước đã thiết lập");
+      expect(wizardSrc).toContain("Cần xem lại");
+      expect(wizardSrc).toContain("Lưu & Quay lại Kiểm tra");
+      expect(wizardSrc).toContain("Chưa chạy");
+      expect(wizardSrc).toContain("Sự kiện đã mở đăng ký");
+      expect(wizardSrc).toContain("Gửi link cho sale");
+      expect(wizardSrc).toContain("Xem trang đăng ký như sale thấy");
+      expect(wizardSrc).toContain("Nhớ tải danh sách dự phòng trước ngày sự kiện");
+      expect(wizardSrc).not.toContain("alert(");
+
+      // Dashboard 1-day-before operational banner §18.15
+      expect(dashboardSrc).toContain("Ngày mai sự kiện diễn ra — kiểm tra:");
+      expect(dashboardSrc).toContain("đã tải danh sách dự phòng");
+      expect(dashboardSrc).toContain("đã gán đủ lễ tân");
+      expect(dashboardSrc).toContain("link đăng ký đã gửi cho sale");
     });
   });
 });

@@ -20,6 +20,9 @@ import { GET as getRegistrationsApi } from "@/app/api/admin/events/[id]/registra
 import { POST as cancelRegistrationApi } from "@/app/api/admin/registrations/[id]/cancel/route";
 import { POST as reissueTicketApi } from "@/app/api/admin/registrations/[id]/reissue-ticket/route";
 import { POST as manualCheckinApi } from "@/app/api/admin/registrations/[id]/manual-checkin/route";
+import { POST as updatePartySizeApi } from "@/app/api/admin/registrations/[id]/update-party-size/route";
+import { POST as verifyCheckinApi } from "@/app/api/checkin/verify/route";
+import { POST as manualLookupCheckinApi } from "@/app/api/checkin/manual/route";
 import { POST as resendEmailApi } from "@/app/api/admin/registrations/[id]/resend-email/route";
 import { POST as withdrawConsentApi } from "@/app/api/admin/registrations/[id]/consents/route";
 import {
@@ -324,13 +327,13 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
       expect(cancelJson.registration.status).toBe("CANCELLED");
     });
 
-    it("API #12 manual-checkin restricts to ADMIN only (rejects EVENT_MANAGER 403) and ignores expiry", async () => {
+    it("API #12 manual-checkin restricts to ADMIN only (rejects EVENT_MANAGER 403), ignores actualGuestCount, and computes checkedInPartySize = 1 + plannedGuestCount", async () => {
       const mgrReq = new NextRequest(
         `http://localhost:3000/api/admin/registrations/${regIdA}/manual-checkin`,
         {
           method: "POST",
           headers: authHeaders(managerUserId),
-          body: JSON.stringify({ actualGuestCount: 1, note: "BTC thử" }),
+          body: JSON.stringify({ note: "BTC thử" }),
         }
       );
       const mgrRes = await manualCheckinApi(mgrReq, {
@@ -343,7 +346,7 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
         {
           method: "POST",
           headers: authHeaders(adminUserId),
-          body: JSON.stringify({ actualGuestCount: 0, note: "Đối soát giấy" }),
+          body: JSON.stringify({ actualGuestCount: 99, note: "Đối soát giấy" }),
         }
       );
       const adminRes = await manualCheckinApi(adminReq, {
@@ -352,6 +355,7 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
       expect(adminRes.status).toBe(200);
       const adminJson = await adminRes.json();
       expect(adminJson.checkin.result).toBe("SUCCESS");
+      expect(adminJson.checkin.checkedInPartySize).toBe(1);
 
       const [checkedRow] = await db
         .select()
@@ -360,6 +364,111 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
         .limit(1);
       expect(checkedRow.status).toBe("CHECKED_IN");
       expect(checkedRow.checkinMethod).toBe("ADMIN");
+      expect(checkedRow.checkedInPartySize).toBe(1);
+    });
+
+    it("API #12 POST /update-party-size enforces RBAC, CHECKED_IN status, required reason, >= 1, and writes audit registration.party_size.change (§25.6)", async () => {
+      // 1. RECEPTIONIST & VIEWER rejected (403)
+      const recReq = new NextRequest(
+        `http://localhost:3000/api/admin/registrations/${regIdA}/update-party-size`,
+        {
+          method: "POST",
+          headers: authHeaders(receptionistUserId),
+          body: JSON.stringify({ checkedInPartySize: 4, reason: "Lễ tân thử sửa" }),
+        }
+      );
+      const recRes = await updatePartySizeApi(recReq, {
+        params: Promise.resolve({ id: regIdA }),
+      });
+      expect(recRes.status).toBe(403);
+
+      // 2. Non-CHECKED_IN (cancelled regIdB) rejected (422)
+      const nonCheckedReq = new NextRequest(
+        `http://localhost:3000/api/admin/registrations/${regIdB}/update-party-size`,
+        {
+          method: "POST",
+          headers: authHeaders(adminUserId),
+          body: JSON.stringify({ checkedInPartySize: 3, reason: "Chưa check-in" }),
+        }
+      );
+      const nonCheckedRes = await updatePartySizeApi(nonCheckedReq, {
+        params: Promise.resolve({ id: regIdB }),
+      });
+      expect(nonCheckedRes.status).toBe(422);
+
+      // 3. Missing/empty reason rejected (422)
+      const noReasonReq = new NextRequest(
+        `http://localhost:3000/api/admin/registrations/${regIdA}/update-party-size`,
+        {
+          method: "POST",
+          headers: authHeaders(managerUserId),
+          body: JSON.stringify({ checkedInPartySize: 3, reason: "   " }),
+        }
+      );
+      const noReasonRes = await updatePartySizeApi(noReasonReq, {
+        params: Promise.resolve({ id: regIdA }),
+      });
+      expect(noReasonRes.status).toBe(422);
+
+      // 4. Invalid checkedInPartySize (< 1 or non-integer) rejected (422)
+      const invalidSizeReq = new NextRequest(
+        `http://localhost:3000/api/admin/registrations/${regIdA}/update-party-size`,
+        {
+          method: "POST",
+          headers: authHeaders(managerUserId),
+          body: JSON.stringify({ checkedInPartySize: 0, reason: "Test số 0" }),
+        }
+      );
+      const invalidSizeRes = await updatePartySizeApi(invalidSizeReq, {
+        params: Promise.resolve({ id: regIdA }),
+      });
+      expect(invalidSizeRes.status).toBe(422);
+
+      // 5. Valid update by assigned EVENT_MANAGER succeeds (200) & writes audit log
+      const okReq = new NextRequest(
+        `http://localhost:3000/api/admin/registrations/${regIdA}/update-party-size`,
+        {
+          method: "POST",
+          headers: authHeaders(managerUserId),
+          body: JSON.stringify({
+            checkedInPartySize: 4,
+            reason: "Đối soát thực tế tại cửa có thêm 3 người đi cùng",
+          }),
+        }
+      );
+      const okRes = await updatePartySizeApi(okReq, {
+        params: Promise.resolve({ id: regIdA }),
+      });
+      expect(okRes.status).toBe(200);
+      const okJson = await okRes.json();
+      expect(okJson.registration.checkedInPartySize).toBe(4);
+
+      const [updatedReg] = await db
+        .select()
+        .from(schema.registrations)
+        .where(eq(schema.registrations.id, regIdA))
+        .limit(1);
+      expect(updatedReg.checkedInPartySize).toBe(4);
+
+      const [audit] = await db
+        .select()
+        .from(schema.auditLogs)
+        .where(
+          and(
+            eq(schema.auditLogs.tenantId, tenantId),
+            eq(schema.auditLogs.entityId, regIdA),
+            eq(schema.auditLogs.action, "registration.party_size.change")
+          )
+        )
+        .orderBy(desc(schema.auditLogs.createdAt))
+        .limit(1);
+      expect(audit).toBeTruthy();
+      expect(audit.actorUserId).toBe(managerUserId);
+      expect((audit.detail as any).oldCheckedInPartySize).toBe(1);
+      expect((audit.detail as any).newCheckedInPartySize).toBe(4);
+      expect((audit.detail as any).reason).toBe(
+        "Đối soát thực tế tại cửa có thêm 3 người đi cùng"
+      );
     });
 
     it("§25.9 withdraws LCD_DISPLAY / MARKETING / EVENT_PROCESSING with immutable ADMIN_RECORD rows", async () => {
@@ -459,6 +568,80 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
       expect(consentProof[0].source).toBe("ADMIN_RECORD");
 
       lcdBus.clearWelcome(eventId, regIdA);
+    });
+
+    it("API #6 & #7 ignore actualGuestCount in request body and compute checkedInPartySize = 1 + plannedGuestCount", async () => {
+      await updateAdminEvent(tenantId, adminUserId, eventId, { companionsEnabled: true });
+
+      // Seed a new registration with plannedGuestCount = 2
+      const regRes = await registerAttendee(
+        eventSlug,
+        {
+          fullName: "Phạm Đi Cùng",
+          phone: "0908887766",
+          email: "dicung@picity.vn",
+          agencyId,
+          attendeeTypeId: vipTypeId,
+          plannedGuestCount: 2,
+          consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        },
+        { skipApproval: true }
+      );
+      if (!regRes.success || regRes.statusCode !== 201) {
+        throw new Error(`Expected regRes 201, got ${JSON.stringify(regRes)}`);
+      }
+
+      // Call API #6 (/api/checkin/verify) with spurious actualGuestCount: 9 -> server ignores it
+      const verifyReq = new NextRequest("http://localhost:3000/api/checkin/verify", {
+        method: "POST",
+        headers: authHeaders(receptionistUserId),
+        body: JSON.stringify({
+          ticketCode: regRes.ticketCode,
+          eventId,
+          actualGuestCount: 9,
+        }),
+      });
+      const verifyRes = await verifyCheckinApi(verifyReq);
+      expect(verifyRes.status).toBe(200);
+      const verifyJson = await verifyRes.json();
+      expect(verifyJson.result).toBe("SUCCESS");
+      expect(verifyJson.plannedGuestCount).toBe(2);
+      expect(verifyJson.checkedInPartySize).toBe(3);
+
+      // Seed another registration with plannedGuestCount = 3 and check in via API #7 (/api/checkin/manual)
+      const regRes2 = await registerAttendee(
+        eventSlug,
+        {
+          fullName: "Trần Tra Tay",
+          phone: "0908887755",
+          email: "tratay@picity.vn",
+          agencyId,
+          attendeeTypeId: vipTypeId,
+          plannedGuestCount: 3,
+          consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        },
+        { skipApproval: true }
+      );
+      if (!regRes2.success || regRes2.statusCode !== 201) {
+        throw new Error(`Expected regRes2 201, got ${JSON.stringify(regRes2)}`);
+      }
+
+      const manualReq = new NextRequest("http://localhost:3000/api/checkin/manual", {
+        method: "POST",
+        headers: authHeaders(receptionistUserId),
+        body: JSON.stringify({
+          eventId,
+          ticketCode: regRes2.ticketCode,
+          confirm: true,
+          actualGuestCount: 0,
+        }),
+      });
+      const manualRes = await manualLookupCheckinApi(manualReq);
+      expect(manualRes.status).toBe(200);
+      const manualJson = await manualRes.json();
+      expect(manualJson.result).toBe("SUCCESS");
+      expect(manualJson.plannedGuestCount).toBe(3);
+      expect(manualJson.checkedInPartySize).toBe(4);
     });
   });
 

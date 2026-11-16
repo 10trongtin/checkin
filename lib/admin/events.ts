@@ -284,6 +284,28 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
 
   const effectiveUrls = await getEffectiveEventDomainInfo(event.id, event.slug);
 
+  // Assigned staff / receptionists for Step 4 & Step 5 readiness check (§10.3, §18.15)
+  const assignedStaffRows = await db
+    .select({
+      id: schema.users.id,
+      name: schema.users.name,
+      role: schema.users.role,
+      assignmentRole: schema.eventAssignments.assignmentRole,
+    })
+    .from(schema.eventAssignments)
+    .innerJoin(schema.users, eq(schema.eventAssignments.userId, schema.users.id))
+    .where(
+      and(
+        eq(schema.eventAssignments.tenantId, tenantId),
+        eq(schema.eventAssignments.eventId, eventId),
+        eq(schema.users.isActive, true)
+      )
+    );
+
+  const assignedReceptionistsCount = assignedStaffRows.filter(
+    (s) => s.assignmentRole === "RECEPTIONIST" || s.role === "RECEPTIONIST"
+  ).length;
+
   return {
     event,
     branding,
@@ -292,6 +314,8 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     attendeeTypes: attendeeTypeList,
     timeSlots: slotList,
     effectiveUrls,
+    assignedStaff: assignedStaffRows,
+    assignedReceptionistsCount,
     registrationCounts: {
       total: totalRegistrationCount,
       active: activeRegistrationCount,
@@ -1619,6 +1643,37 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
     items: deliveryItems,
   };
 
+  // 9. Operational readiness for 1-day-before Dashboard banner (§18.15)
+  const [assignedRecepRow, fallbackDownloadRow, effectiveUrls] = await Promise.all([
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.eventAssignments)
+      .innerJoin(schema.users, eq(schema.eventAssignments.userId, schema.users.id))
+      .where(
+        and(
+          eq(schema.eventAssignments.tenantId, tenantId),
+          eq(schema.eventAssignments.eventId, eventId),
+          eq(schema.users.isActive, true),
+          or(
+            eq(schema.eventAssignments.assignmentRole, "RECEPTIONIST"),
+            eq(schema.users.role, "RECEPTIONIST")
+          )
+        )
+      ),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.auditLogs)
+      .where(
+        and(
+          eq(schema.auditLogs.tenantId, tenantId),
+          eq(schema.auditLogs.entityType, "event"),
+          eq(schema.auditLogs.entityId, eventId),
+          eq(schema.auditLogs.action, "event.fallback_list.download")
+        )
+      ),
+    getEffectiveEventDomainInfo(event.id, event.slug),
+  ]);
+
   return {
     registered,
     checkedIn,
@@ -1634,6 +1689,11 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
     recentCheckins,
     checkinTimeline,
     integrationDeliveries,
+    operationalReadiness: {
+      assignedReceptionistsCount: Number(assignedRecepRow[0]?.count || 0),
+      fallbackListDownloaded: Number(fallbackDownloadRow[0]?.count || 0) > 0,
+      landingUrl: effectiveUrls.baseUrl + `/e/${event.slug}`,
+    },
     updatedAt: new Date().toISOString(),
   };
 }
@@ -1667,7 +1727,6 @@ export async function exportEventExcelBuffer(tenantId: string, eventId: string):
       status: schema.registrations.status,
       registrationSource: schema.registrations.registrationSource,
       plannedGuestCount: schema.registrations.plannedGuestCount,
-      actualGuestCount: schema.registrations.actualGuestCount,
       checkedInPartySize: schema.registrations.checkedInPartySize,
       checkinMethod: schema.registrations.checkinMethod,
       checkedInAt: schema.registrations.checkedInAt,
@@ -1778,8 +1837,7 @@ export async function exportEventExcelBuffer(tenantId: string, eventId: string):
     "Loại người tham dự",
     "Khung giờ",
     "Người đi cùng dự kiến",
-    "Người đi cùng thực vào",
-    "Tổng số người thực vào",
+    "Tổng người dự kiến đã đến",
     "Trạng thái",
     "Nguồn đăng ký",
     "Giờ đăng ký",
@@ -1800,8 +1858,8 @@ export async function exportEventExcelBuffer(tenantId: string, eventId: string):
       "Loại người tham dự": r.attendeeTypeName || "Khách",
       "Khung giờ": r.timeSlotLabel || "—",
       "Người đi cùng dự kiến": r.plannedGuestCount ?? 0,
-      "Người đi cùng thực vào": r.actualGuestCount ?? "—",
-      "Tổng số người thực vào": r.checkedInPartySize ?? "—",
+      "Tổng người dự kiến đã đến":
+        r.status === "CHECKED_IN" && r.checkedInPartySize != null ? r.checkedInPartySize : "",
       "Trạng thái": statusLabels[r.status] || r.status,
       "Nguồn đăng ký": sourceLabels[r.registrationSource] || r.registrationSource,
       "Giờ đăng ký": r.createdAt ? formatVietnamTimestamp(r.createdAt) : "—",

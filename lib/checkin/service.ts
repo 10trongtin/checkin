@@ -93,7 +93,7 @@ async function resolveSignedAvatarFast(avatarUrl: string | null): Promise<string
  * Performs atomic check-in: exactly one winner when 2 receptionists scan concurrently.
  */
 export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<VerifyCheckinResult> {
-  const { payload, eventId, tenantId, actualGuestCount, checkedInBy, checkinMethod = "QR" } = input;
+  const { payload, eventId, tenantId, checkedInBy, checkinMethod = "QR" } = input;
 
   let ticketCode = input.ticketCode?.trim().toUpperCase();
   let signature: string | undefined;
@@ -217,18 +217,15 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
       agencyName: agency?.name || "Khách mời",
       attendeeType: attendeeTypeSummary,
       plannedGuestCount: reg.plannedGuestCount,
-      actualGuestCount: reg.actualGuestCount ?? undefined,
       checkedInPartySize: reg.checkedInPartySize ?? undefined,
       firstCheckedInAt: reg.checkedInAt,
       checkedInAt: reg.checkedInAt,
     };
   }
 
-  // 6. Atomic check-in update: WHERE checkedInAt IS NULL (§7.3, §10.1)
-  const actualGuests = typeof actualGuestCount === "number" && actualGuestCount >= 0
-    ? actualGuestCount
-    : reg.plannedGuestCount;
-  const checkedInPartySize = 1 + actualGuests;
+  // 6. Atomic check-in update: WHERE checkedInAt IS NULL (§7.3, §10.1, §25.6)
+  // checkedInPartySize is computed automatically = 1 + plannedGuestCount
+  const checkedInPartySize = 1 + (reg.plannedGuestCount ?? 0);
   const checkinTime = new Date().toISOString();
 
   const updateResult = await db
@@ -238,7 +235,6 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
       checkedInAt: checkinTime,
       checkedInBy: checkedInBy || null,
       checkinMethod,
-      actualGuestCount: actualGuests,
       checkedInPartySize,
       updatedAt: checkinTime,
     })
@@ -317,7 +313,6 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     attendeeType: attendeeTypeSummary,
     avatarUrl: displayAvatar,
     plannedGuestCount: reg.plannedGuestCount,
-    actualGuestCount: actualGuests,
     checkedInPartySize,
     checkedInAt: checkinTime,
   };
@@ -394,7 +389,7 @@ export async function manualLookup(input: ManualLookupInput): Promise<ManualLook
       status: reg.status,
       checkedInAt: reg.checkedInAt,
       plannedGuestCount: reg.plannedGuestCount,
-      actualGuestCount: reg.actualGuestCount,
+      checkedInPartySize: reg.checkedInPartySize,
     },
   };
 }
@@ -419,7 +414,6 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     attendeeTypeId,
     timeSlotId,
     plannedGuestCount = 0,
-    actualGuestCount,
     checkInNow = true,
     consents = [],
     customFields = {},
@@ -467,7 +461,9 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     normalizedEmail = emailCheck.normalized;
   }
 
-  const safePlannedGuests = Math.max(0, Math.min(10, Math.floor(plannedGuestCount || 0)));
+  const safePlannedGuests = event.companionsEnabled
+    ? Math.max(0, Math.min(10, Math.floor(plannedGuestCount || 0)))
+    : 0;
   const partySize = 1 + safePlannedGuests;
 
   // 1b. Duplicate phone check (§6.5)
@@ -679,9 +675,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
 
   const initialStatus = checkInNow ? "CHECKED_IN" : "REGISTERED";
   const nowIso = new Date().toISOString();
-  const effectiveActualGuests =
-    typeof actualGuestCount === "number" ? actualGuestCount : safePlannedGuests;
-  const effectivePartySize = 1 + effectiveActualGuests;
+  const effectivePartySize = 1 + safePlannedGuests;
 
   const insertedReg = await db
     .insert(schema.registrations)
@@ -695,7 +689,6 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       phone: cleanPhone,
       email: normalizedEmail,
       plannedGuestCount: safePlannedGuests,
-      actualGuestCount: checkInNow ? effectiveActualGuests : null,
       checkedInPartySize: checkInNow ? effectivePartySize : null,
       registrationSource: "WALK_IN",
       ticketCode,
@@ -846,7 +839,6 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       attendeeType: attendeeTypeSummary,
       avatarUrl: consentLcd ? reg.avatarUrl : null,
       plannedGuestCount: safePlannedGuests,
-      actualGuestCount: effectiveActualGuests,
       checkedInPartySize: effectivePartySize,
       checkedInAt: nowIso,
     };

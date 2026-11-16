@@ -17,7 +17,6 @@ export interface VerifyTicketInput {
   tenantId: string;
   receptionistUserId?: string;
   checkinMethod?: "QR" | "MANUAL" | "ADMIN";
-  actualGuestCount?: number; // §25.6
   sourceIp?: string;
   userAgent?: string;
 }
@@ -35,7 +34,7 @@ export interface VerifyTicketResult {
     ticketCode?: string | null;
     eventId: string;
     attendeeTypeId: string;
-    actualGuestCount?: number | null;
+    plannedGuestCount?: number;
     checkedInPartySize?: number | null;
   };
   event?: {
@@ -59,7 +58,6 @@ export async function verifyAndCheckInTicket(
     tenantId,
     receptionistUserId,
     checkinMethod = "QR",
-    actualGuestCount,
     sourceIp,
     userAgent,
   } = input;
@@ -95,7 +93,7 @@ export async function verifyAndCheckInTicket(
       status: registrations.status,
       ticketCode: registrations.ticketCode,
       checkedInAt: registrations.checkedInAt,
-      actualGuestCount: registrations.actualGuestCount,
+      plannedGuestCount: registrations.plannedGuestCount,
       checkedInPartySize: registrations.checkedInPartySize,
       ticketExpiresAt: events.ticketExpiresAt,
       eventEndsAt: events.endsAt,
@@ -197,9 +195,10 @@ export async function verifyAndCheckInTicket(
     };
   }
 
-  // 7. Atomic Check-in Update (§7.3)
+  // 7. Atomic Check-in Update (§7.3, §25.6)
   // WHERE checkedInAt IS NULL ensures atomic race condition prevention
-  const partySize = 1 + (actualGuestCount ?? 0);
+  // checkedInPartySize is computed automatically = 1 + plannedGuestCount
+  const partySize = 1 + (reg.plannedGuestCount ?? 0);
   const nowIso = now.toISOString();
 
   const [updated] = await tx
@@ -209,7 +208,6 @@ export async function verifyAndCheckInTicket(
       checkedInAt: nowIso,
       checkedInBy: receptionistUserId || null,
       checkinMethod,
-      actualGuestCount: actualGuestCount ?? null,
       checkedInPartySize: partySize,
       sourceIp: sourceIp || null,
       userAgent: userAgent || null,
@@ -259,7 +257,7 @@ export async function verifyAndCheckInTicket(
       ticketCode: updated.ticketCode,
       eventId: updated.eventId,
       attendeeTypeId: updated.attendeeTypeId,
-      actualGuestCount: updated.actualGuestCount,
+      plannedGuestCount: updated.plannedGuestCount,
       checkedInPartySize: updated.checkedInPartySize,
     },
     event: {

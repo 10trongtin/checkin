@@ -72,6 +72,7 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
         ticketPrefix: "PCT",
         status: "OPEN",
         capacity: 100,
+        companionsEnabled: true,
         lcdConfig: {
           token: lcdToken,
           welcomeDurationSeconds: 8,
@@ -214,7 +215,6 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
       const result = await verifyAndCheckIn({
         payload: qrPayload,
         eventId,
-        actualGuestCount: 2,
         checkedInBy: userId,
       });
 
@@ -223,7 +223,8 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
       expect(result.agencyName).toBe("Sàn Đất Xanh Miền Đông");
       expect(result.attendeeType?.name).toBe("Khách VIP");
       expect(result.attendeeType?.receptionNote).toBe("Hộ tống khách lên tầng 2 phòng VIP");
-      expect(result.checkedInPartySize).toBe(3); // 1 + 2 guests
+      expect(result.plannedGuestCount).toBe(2);
+      expect(result.checkedInPartySize).toBe(3); // 1 + 2 planned guests
       expect(result.checkedInAt).toBeTruthy();
 
       // Verify in DB

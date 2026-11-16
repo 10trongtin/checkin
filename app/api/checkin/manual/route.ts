@@ -13,7 +13,8 @@ export async function POST(request: NextRequest) {
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
 
     const body = await request.json();
-    const { eventId, ticketCode, phone, confirm, actualGuestCount } = body;
+    // §9.3 #7: Ignore actualGuestCount if sent
+    const { eventId, ticketCode, phone, confirm } = body;
 
     if (!eventId) {
       return NextResponse.json(
@@ -68,7 +69,6 @@ export async function POST(request: NextRequest) {
       ticketCode: targetTicketCode,
       eventId,
       tenantId: ctx.tenantId,
-      actualGuestCount: typeof actualGuestCount === "number" ? actualGuestCount : undefined,
       checkedInBy: ctx.userId,
       checkinMethod: "MANUAL",
     });

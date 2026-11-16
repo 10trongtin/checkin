@@ -524,7 +524,6 @@ async function runWave2() {
           phone: `0976${pad}`,
           email: `checkin_${pad}@benchmark.test`,
           plannedGuestCount: 0,
-          actualGuestCount: 0,
           status: "REGISTERED" as const,
           ticketCode,
           ticketSignature,
@@ -575,7 +574,6 @@ async function runWave2() {
               body: JSON.stringify({
                 payload: qrPayload,
                 eventId: ev2.id,
-                actualGuestCount: 0,
               }),
             });
             latencies.push(Date.now() - reqStart);
@@ -617,7 +615,6 @@ async function runWave2() {
       body: JSON.stringify({
         payload: seededPayloads[0],
         eventId: ev2.id,
-        actualGuestCount: 0,
       }),
     });
     const dupJson = (await dupRes.json()) as { result?: string };

@@ -349,7 +349,6 @@ export async function listEventRegistrations(params: {
       ticketVersion: reg.ticketVersion,
       invitationImageUrl: reg.invitationImageUrl,
       plannedGuestCount: reg.plannedGuestCount,
-      actualGuestCount: reg.actualGuestCount,
       checkedInPartySize: reg.checkedInPartySize,
       checkedInAt: reg.checkedInAt,
       checkinMethod: reg.checkinMethod,
@@ -605,10 +604,9 @@ export async function adminManualCheckin(params: {
   tenantId: string;
   actorUserId: string;
   registrationId: string;
-  actualGuestCount?: number;
   note?: string;
 }) {
-  const { tenantId, actorUserId, registrationId, actualGuestCount, note } = params;
+  const { tenantId, actorUserId, registrationId, note } = params;
 
   const [reg] = await db
     .select()
@@ -651,7 +649,6 @@ export async function adminManualCheckin(params: {
     ticketCode: reg.ticketCode,
     eventId: reg.eventId,
     tenantId,
-    actualGuestCount,
     checkedInBy: actorUserId,
     checkinMethod: "ADMIN",
     ignoreExpiry: true,
@@ -679,7 +676,6 @@ export async function adminManualCheckin(params: {
     entityId: reg.id,
     detail: {
       ticketCode: reg.ticketCode,
-      actualGuestCount: verifyResult.actualGuestCount,
       checkedInPartySize: verifyResult.checkedInPartySize,
       checkinMethod: "ADMIN",
       note: note?.trim() || null,
@@ -687,6 +683,104 @@ export async function adminManualCheckin(params: {
   });
 
   return { checkin: verifyResult };
+}
+
+/**
+ * API #12: Update checkedInPartySize after check-in (§9.3, §10.4, §25.6).
+ * Allowed: ADMIN or assigned EVENT_MANAGER. Requires CHECKED_IN status,
+ * integer checkedInPartySize >= 1, and non-empty reason; logs audit registration.party_size.change.
+ */
+export async function updateRegistrationPartySize(params: {
+  tenantId: string;
+  actorUserId: string;
+  registrationId: string;
+  checkedInPartySize: number;
+  reason: string;
+}) {
+  const { tenantId, actorUserId, registrationId, checkedInPartySize, reason } = params;
+
+  const cleanReason = typeof reason === "string" ? reason.trim() : "";
+  if (!cleanReason) {
+    const err: any = new Error("Vui lòng nhập lý do sửa tổng người dự kiến đã đến");
+    err.statusCode = 422;
+    err.code = "REASON_REQUIRED";
+    throw err;
+  }
+
+  if (
+    typeof checkedInPartySize !== "number" ||
+    !Number.isFinite(checkedInPartySize) ||
+    !Number.isInteger(checkedInPartySize) ||
+    checkedInPartySize < 1
+  ) {
+    const err: any = new Error("Tổng số người đã đến phải là số nguyên lớn hơn hoặc bằng 1");
+    err.statusCode = 422;
+    err.code = "VALIDATION_ERROR";
+    throw err;
+  }
+
+  const updated = await db.transaction(async (tx) => {
+    const [reg] = await tx
+      .select()
+      .from(schema.registrations)
+      .where(
+        and(
+          eq(schema.registrations.id, registrationId),
+          eq(schema.registrations.tenantId, tenantId)
+        )
+      )
+      .limit(1);
+
+    if (!reg) {
+      const err: any = new Error("Không tìm thấy hồ sơ đăng ký");
+      err.statusCode = 404;
+      err.code = "REGISTRATION_NOT_FOUND";
+      throw err;
+    }
+
+    if (reg.status !== "CHECKED_IN") {
+      const err: any = new Error("Chỉ sửa được số người cho hồ sơ đã check-in");
+      err.statusCode = 422;
+      err.code = "INVALID_STATUS";
+      throw err;
+    }
+
+    const oldPartySize = reg.checkedInPartySize;
+    const nowIso = new Date().toISOString();
+
+    const [next] = await tx
+      .update(schema.registrations)
+      .set({
+        checkedInPartySize,
+        updatedAt: nowIso,
+      })
+      .where(
+        and(
+          eq(schema.registrations.id, reg.id),
+          eq(schema.registrations.tenantId, tenantId)
+        )
+      )
+      .returning();
+
+    await tx.insert(schema.auditLogs).values({
+      tenantId,
+      actorUserId,
+      action: "registration.party_size.change",
+      entityType: "registration",
+      entityId: reg.id,
+      detail: {
+        ticketCode: reg.ticketCode,
+        oldCheckedInPartySize: oldPartySize,
+        newCheckedInPartySize: checkedInPartySize,
+        changedBy: actorUserId,
+        reason: cleanReason,
+      },
+    });
+
+    return next;
+  });
+
+  return { registration: updated };
 }
 
 /**

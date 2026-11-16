@@ -13,7 +13,8 @@ export async function POST(request: NextRequest) {
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
 
     const body = await request.json();
-    const { payload, ticketCode, eventId, actualGuestCount } = body;
+    // §9.3 #6: Ignore actualGuestCount if sent by old clients — checkedInPartySize is computed automatically
+    const { payload, ticketCode, eventId } = body;
 
     if (eventId) {
       await requireEventAccess(ctx, eventId, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
@@ -31,7 +32,6 @@ export async function POST(request: NextRequest) {
       ticketCode,
       eventId,
       tenantId: ctx.tenantId,
-      actualGuestCount: typeof actualGuestCount === "number" ? actualGuestCount : undefined,
       checkedInBy: ctx.userId,
       checkinMethod: "QR",
     });

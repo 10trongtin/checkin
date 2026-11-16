@@ -13,13 +13,9 @@ export async function POST(
     const { id } = await context.params;
     const { ctx } = await requireRegistrationAccess(request, id, ["ADMIN"]);
 
-    let actualGuestCount: number | undefined;
     let note: string | undefined;
     try {
       const body = await request.json();
-      if (body?.actualGuestCount !== undefined && body?.actualGuestCount !== null) {
-        actualGuestCount = Number(body.actualGuestCount);
-      }
       if (typeof body?.note === "string") note = body.note;
     } catch {
       // Optional body
@@ -29,7 +25,6 @@ export async function POST(
       tenantId: ctx.tenantId,
       actorUserId: ctx.userId,
       registrationId: id,
-      actualGuestCount,
       note,
     });
 

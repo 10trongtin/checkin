@@ -27,8 +27,10 @@ export async function POST(
           message: error.message || "Lỗi trong quá trình chạy thử",
         },
         ready: false,
-        message: `Lỗi trong quá trình chạy thử: ${error.message}`,
+        message: "Chưa thực hiện được lượt chạy thử. Vui lòng kiểm tra lại kết nối và cấu hình sự kiện.",
         checks: { registration: false, email: false, checkin: false, lcd: false },
+        stepStates: { registration: "FAIL", email: "NOT_RUN", checkin: "NOT_RUN", lcd: "NOT_RUN" },
+        fixAction: { label: "Xem lại Bước 1", step: 1 },
       },
       { status: error.statusCode || 500 }
     );

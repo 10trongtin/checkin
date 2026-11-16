@@ -78,6 +78,7 @@ interface WizardStep2SetupProps {
   inviteCount: number;
   setInviteCount: (val: number) => void;
   loading: boolean;
+  returnToReview?: boolean;
   onPrev: () => void;
   onSaveAndNext: () => void;
 }
@@ -105,6 +106,7 @@ export function WizardStep2Setup({
   inviteCount,
   setInviteCount,
   loading,
+  returnToReview = false,
   onPrev,
   onSaveAndNext,
 }: WizardStep2SetupProps) {
@@ -418,15 +420,29 @@ export function WizardStep2Setup({
   }
 
   const activeSlotsCount = timeSlots.filter((s) => s.isActive).length;
+  const activeAgenciesCount = agencies.filter((a) => a.isActive).length;
+  const emptySelectField = (formConfig.customFields || []).find(
+    (cf) => cf.required && cf.type === "select" && (!cf.options || cf.options.length === 0)
+  );
+  const step2Blocker =
+    activeAgenciesCount === 0
+      ? "Còn thiếu: ít nhất 1 Sàn đang hoạt động"
+      : slotsEnabled && activeSlotsCount === 0
+      ? "Còn thiếu: ít nhất 1 khung giờ đang bật vì sự kiện đang chia khung giờ"
+      : registrationMode === "INVITE_ONLY" && inviteCount === 0 && !confirmImportLater
+      ? "Còn thiếu: tải danh sách mời hoặc tick xác nhận sẽ nhập sau"
+      : emptySelectField
+      ? `Còn thiếu: lựa chọn cho trường '${emptySelectField.label}'`
+      : null;
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
       <div>
         <h2 className="text-lg font-bold text-slate-900">
-          Bước 2: Quy chế, Trường đăng ký, Sàn, Khung giờ & Khách mời
+          Trường đăng ký, Sàn & Khách mời
         </h2>
-        <p className="text-xs text-slate-500 mt-1">
-          Cấu hình đầy đủ trước khi mở đăng ký
+        <p className="text-xs text-slate-600 mt-1">
+          Chọn những thông tin sale phải điền — càng ít trường, sale đăng ký càng nhanh.
         </p>
       </div>
 
@@ -1010,23 +1026,34 @@ export function WizardStep2Setup({
         )}
       </div>
 
-      <div className="pt-4 border-t border-slate-100 flex justify-between">
-        <button
-          type="button"
-          onClick={onPrev}
-          className="px-5 py-2.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
-        >
-          ← Quay lại Bước 1
-        </button>
-        <button
-          type="button"
-          onClick={onSaveAndNext}
-          disabled={loading}
-          className="px-6 py-2.5 rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50"
-          style={{ backgroundColor: "#0A2969" }}
-        >
-          {loading ? "Đang lưu..." : "Lưu & Tiếp tục Bước 3 →"}
-        </button>
+      <div className="pt-4 border-t border-slate-100 space-y-2">
+        {step2Blocker && (
+          <div className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
+            {step2Blocker}
+          </div>
+        )}
+        <div className="flex justify-between">
+          <button
+            type="button"
+            onClick={onPrev}
+            className="px-5 py-2.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+          >
+            ← Quay lại Bước 1
+          </button>
+          <button
+            type="button"
+            onClick={onSaveAndNext}
+            disabled={loading || Boolean(step2Blocker)}
+            className="px-6 py-2.5 rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            style={{ backgroundColor: "#0A2969" }}
+          >
+            {loading
+              ? "Đang lưu..."
+              : returnToReview
+              ? "Lưu & Quay lại Kiểm tra"
+              : "Lưu & Tiếp tục Bước 3 →"}
+          </button>
+        </div>
       </div>
     </div>
   );

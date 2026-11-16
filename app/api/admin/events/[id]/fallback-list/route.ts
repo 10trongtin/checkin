@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { getOfflineFallbackList } from "@/lib/checkin/service";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
+import { logAudit } from "@/lib/audit/log";
 
 /**
  * API #31: GET /api/admin/events/[id]/fallback-list (§9.3, §25.10)
@@ -43,6 +44,14 @@ export async function GET(
     }
 
     if (formatParam === "print") {
+      await logAudit({
+        tenantId: ctx.tenantId,
+        actorUserId: ctx.userId,
+        action: "event.fallback_list.download",
+        entityType: "event",
+        entityId: id,
+        detail: { format: "print", groupBy: validGroupBy },
+      }).catch(() => {});
       const html = generatePrintableHtml(data);
       return new NextResponse(html, {
         status: 200,
@@ -51,6 +60,14 @@ export async function GET(
     }
 
     if (formatParam === "xlsx") {
+      await logAudit({
+        tenantId: ctx.tenantId,
+        actorUserId: ctx.userId,
+        action: "event.fallback_list.download",
+        entityType: "event",
+        entityId: id,
+        detail: { format: "xlsx", groupBy: validGroupBy },
+      }).catch(() => {});
       const buffer = generateFallbackXlsx(data);
       const safeName = data.eventId.slice(0, 8);
       return new NextResponse(buffer as any, {
