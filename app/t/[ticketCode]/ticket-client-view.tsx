@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { formatVietnamTicketDateTime } from "@/lib/format/datetime";
+import { formatVietnamTicketDateTime, formatVietnamTimestamp } from "@/lib/format/datetime";
 
 interface TicketData {
   ticketCode: string;
@@ -72,9 +72,14 @@ export function TicketClientView({ ticketData }: { ticketData: TicketData }) {
 
         {/* Check-in status badge if checked in */}
         {isCheckedIn && (
-          <div className="mb-4 py-2 px-4 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-xs font-semibold text-center flex items-center justify-center space-x-1.5">
+          <div className="mb-4 py-2 px-4 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-xs font-semibold text-center flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5">
             <span>✓</span>
             <span>Đã check-in thành công</span>
+            {ticketData.checkedInAt && (
+              <span className="text-emerald-200 font-normal">
+                • lúc {formatVietnamTimestamp(ticketData.checkedInAt)}
+              </span>
+            )}
           </div>
         )}
 

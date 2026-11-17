@@ -396,7 +396,7 @@ function EventRegistrationsInner() {
                       </td>
                       <td className="py-3 px-4">
                         {item.ticketCode ? (
-                          <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <Link
                               href={`/t/${item.ticketCode}`}
                               target="_blank"
@@ -405,8 +405,11 @@ function EventRegistrationsInner() {
                               {item.ticketCode}
                             </Link>
                             {item.ticketVersion > 1 && (
-                              <span className="ml-1 text-[10px] px-1 py-0.5 bg-slate-100 rounded text-slate-600">
-                                v{item.ticketVersion}
+                              <span
+                                title={`Vé đã được cấp lại (lần cấp thứ ${item.ticketVersion})`}
+                                className="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 bg-amber-50 border border-amber-200 rounded text-amber-800 whitespace-nowrap"
+                              >
+                                Lần cấp v{item.ticketVersion}
                               </span>
                             )}
                           </div>

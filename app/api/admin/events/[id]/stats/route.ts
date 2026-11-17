@@ -15,7 +15,9 @@ export async function GET(
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
     await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
 
-    const stats = await getAdminEventStats(ctx.tenantId, id);
+    const stats = await getAdminEventStats(ctx.tenantId, id, {
+      maskPhones: ctx.role === "RECEPTIONIST",
+    });
     if (!stats) {
       return NextResponse.json(
         { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },

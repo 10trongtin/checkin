@@ -18,6 +18,7 @@ import {
 import * as XLSX from "xlsx";
 import { randomBytes, randomUUID } from "crypto";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
+import { maskPhone } from "@/lib/checkin/service";
 
 export interface CreateEventInput {
   name: string;
@@ -1344,7 +1345,11 @@ export async function changeEventTemplate(params: {
  * Calculates Dashboard and KPI statistics (§10.4, §18.10).
  * Implements 3 big numbers: Đã đăng ký / Đã đến / Chưa đến, plus detailed breakdowns.
  */
-export async function getAdminEventStats(tenantId: string, eventId: string) {
+export async function getAdminEventStats(
+  tenantId: string,
+  eventId: string,
+  options?: { maskPhones?: boolean }
+) {
   const eventList = await db
     .select()
     .from(schema.events)
@@ -1586,15 +1591,13 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
 
   const recentCheckins = recentCheckinRows.map((row) => {
     const cleanPhone = String(row.phone || "");
-    const phoneMasked =
-      cleanPhone.length >= 7
-        ? `${cleanPhone.slice(0, 3)}***${cleanPhone.slice(-3)}`
-        : cleanPhone;
+    const phoneDisplay = options?.maskPhones ? maskPhone(cleanPhone) : cleanPhone;
     return {
       id: row.id,
       ticketCode: row.ticketCode || "—",
       fullName: row.fullName,
-      phoneMasked,
+      phone: phoneDisplay,
+      phoneMasked: phoneDisplay,
       agencyName: row.agencyName || "Khách tự do",
       attendeeTypeName: row.attendeeTypeName || "Khách",
       attendeeColor: row.attendeeColor || "#0A2969",

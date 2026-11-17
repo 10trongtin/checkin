@@ -140,6 +140,7 @@ export function WizardStep2Setup({
   // Agency form
   const [newAgencyName, setNewAgencyName] = useState("");
   const [newAgencyQuota, setNewAgencyQuota] = useState("");
+  const [agencyInlineNotice, setAgencyInlineNotice] = useState<string | null>(null);
 
   // Attendee Type form
   const [newTypeCode, setNewTypeCode] = useState("");
@@ -247,9 +248,16 @@ export function WizardStep2Setup({
   }
 
   async function handlePatchAgency(agencyId: string, patch: Record<string, any>) {
+    if (patch.isActive === false && activeAgenciesCount <= 1) {
+      const msg = "Không thể tắt Sàn cuối cùng — Sự kiện phải giữ ít nhất 1 Sàn hoạt động.";
+      setAgencyInlineNotice(msg);
+      setSectionError(msg);
+      return;
+    }
     try {
       setBusyItem(true);
       setSectionError(null);
+      setAgencyInlineNotice(null);
       const res = await fetch(`/api/admin/events/${eventId}/agencies`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -259,6 +267,7 @@ export function WizardStep2Setup({
       if (!res.ok) throw new Error(data.error?.message || "Lỗi cập nhật Sàn");
       await refreshAllLists();
     } catch (err: any) {
+      setAgencyInlineNotice(err.message);
       setSectionError(err.message);
     } finally {
       setBusyItem(false);
@@ -725,9 +734,18 @@ export function WizardStep2Setup({
             Sàn phân phối & Hạn mức từng Sàn ({agencies.filter((a) => a.isActive).length})
           </h3>
           <p className="text-[11px] text-slate-500">
-            Để trống hạn mức = không giới hạn riêng cho Sàn đó.
+            Để trống hạn mức = không giới hạn riêng cho Sàn đó. Cần giữ tối thiểu 1 Sàn ở trạng thái Hoạt động.
           </p>
         </div>
+
+        {agencyInlineNotice && (
+          <div
+            role="alert"
+            className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold"
+          >
+            {agencyInlineNotice}
+          </div>
+        )}
 
         <div className="space-y-2">
           {agencies.map((ag) => (

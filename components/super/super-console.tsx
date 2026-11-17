@@ -175,6 +175,7 @@ export function SuperConsole({
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [alertsDropdownOpen, setAlertsDropdownOpen] = useState(false);
+  const [allAlertsModalOpen, setAllAlertsModalOpen] = useState(false);
   const [readAlertIds, setReadAlertIds] = useState<string[]>([]);
   const alertsBellRef = useRef<HTMLDivElement | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
@@ -697,6 +698,7 @@ export function SuperConsole({
 
   function handleViewAllAlerts() {
     setAlertsDropdownOpen(false);
+    setAllAlertsModalOpen(true);
     setActiveTab("overview");
     setTimeout(() => {
       document.getElementById("super-alerts-panel")?.scrollIntoView({
@@ -705,6 +707,40 @@ export function SuperConsole({
       });
     }, 60);
   }
+
+  function getBreadcrumbTrail(): { group: string; current: string } {
+    switch (activeTab) {
+      case "overview":
+        return { group: "Tổng quan", current: "Bảng điều khiển nền tảng" };
+      case "tenants":
+        return { group: "Khách thuê", current: "Danh sách tổ chức" };
+      case "plans":
+        return { group: "Khách thuê", current: "Gói dịch vụ (4 gói)" };
+      case "events":
+        return {
+          group: "Sự kiện",
+          current: eventsInitStatus === "DELETED" ? "Đã xoá (30 ngày)" : "Tất cả sự kiện",
+        };
+      case "accounts":
+        return {
+          group: "Tài khoản",
+          current: accountsSubTab === "admins" ? "Tài khoản Super Admin" : "Người dùng theo tổ chức",
+        };
+      case "settings":
+        return { group: "Hệ thống", current: "Cấu hình nền tảng (6 nhóm)" };
+      case "ops":
+        return { group: "Hệ thống", current: "Giám sát vận hành" };
+      case "compliance":
+        return { group: "Hệ thống", current: "Bảo mật & Kiểm toán" };
+      case "support":
+        return { group: "Hệ thống", current: "Thông báo & Hỗ trợ" };
+      case "break-glass":
+        return { group: "Hệ thống", current: "Break-glass" };
+      default:
+        return { group: "Tổng quan", current: "Bảng điều khiển" };
+    }
+  }
+  const breadcrumb = getBreadcrumbTrail();
 
   const activeGroup: "overview" | "tenants" | "events" | "accounts" | "system" =
     activeTab === "overview"
@@ -794,7 +830,7 @@ export function SuperConsole({
                       activeTab === "tenants" ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
                     }`}
                   >
-                    Danh sách ({total})
+                    Danh sách tổ chức ({total})
                   </button>
                   <button
                     type="button"
@@ -887,21 +923,27 @@ export function SuperConsole({
                 <div className="pl-6 space-y-0.5">
                   <button
                     type="button"
-                    onClick={() => setAccountsSubTab("users")}
+                    onClick={() => {
+                      setActiveTab("accounts");
+                      setAccountsSubTab("users");
+                    }}
                     className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
                       accountsSubTab === "users" ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
                     }`}
                   >
-                    Tất cả người dùng
+                    Người dùng theo tổ chức
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAccountsSubTab("admins")}
+                    onClick={() => {
+                      setActiveTab("accounts");
+                      setAccountsSubTab("admins");
+                    }}
                     className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
                       accountsSubTab === "admins" ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
                     }`}
                   >
-                    Super Admin
+                    Tài khoản Super Admin
                   </button>
                 </div>
               )}
@@ -938,9 +980,9 @@ export function SuperConsole({
                 <div className="pl-6 space-y-0.5">
                   {(
                     [
-                      { key: "settings", label: "Cấu hình" },
-                      { key: "ops", label: "Giám sát" },
-                      { key: "compliance", label: "Bảo mật & Audit" },
+                      { key: "settings", label: "Cấu hình nền tảng" },
+                      { key: "ops", label: "Giám sát vận hành" },
+                      { key: "compliance", label: "Bảo mật & Kiểm toán" },
                       { key: "support", label: "Thông báo & Hỗ trợ" },
                       { key: "break-glass", label: "Break-glass" },
                     ] as const
@@ -971,12 +1013,25 @@ export function SuperConsole({
           {/* Top Sticky Utility Header (§18.17: Ctrl+K Global Search, ?, Alerts Bell) */}
           <header className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
+              <nav
+                aria-label="Breadcrumb"
+                className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500 mb-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("overview")}
+                  className="hover:text-blue-900 hover:underline cursor-pointer"
+                >
+                  Super Admin Console
+                </button>
+                <span aria-hidden="true">/</span>
+                <span>{breadcrumb.group}</span>
+                <span aria-hidden="true">/</span>
+                <span className="font-bold text-slate-800">{breadcrumb.current}</span>
+              </nav>
               <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">
-                Super Admin Console
+                {breadcrumb.current}
               </h1>
-              <p className="text-[11px] text-slate-500">
-                Toàn quyền quản trị nền tảng · 5 mục điều hướng gọn
-              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1249,7 +1304,7 @@ export function SuperConsole({
                   onClick={() => openAlertUsersDrilldown("locked")}
                   className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-orange-400 cursor-pointer"
                 >
-                  <span className="text-[11px] font-bold uppercase text-slate-500">Đang khoá tạm</span>
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Khoá tạm (sai MK)</span>
                   <div className="text-2xl font-black text-orange-600 mt-1">{summary.tempLockedUsersCount}</div>
                 </button>
               </div>
@@ -1298,7 +1353,7 @@ export function SuperConsole({
               <option value="createdAt">Sắp xếp: Mới tạo nhất</option>
               <option value="monthlyRegistrations">Sắp xếp: Đăng ký tháng nhiều nhất</option>
             </select>
-            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 px-2">
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 px-2 whitespace-nowrap shrink-0">
               <input
                 type="checkbox"
                 checked={expiringSoonOnly}
@@ -1351,7 +1406,7 @@ export function SuperConsole({
                         <td className="py-3.5 px-4">
                           <Link
                             href={`/super/tenants/${t.id}`}
-                            className="font-bold text-blue-900 hover:underline block text-sm"
+                            className="font-bold text-blue-900 hover:underline block text-sm break-words max-w-[240px]"
                           >
                             {t.name}
                           </Link>
@@ -2043,7 +2098,7 @@ export function SuperConsole({
                 }`}
                 style={accountsSubTab === "users" ? { backgroundColor: "#0A2969" } : undefined}
               >
-                Tất cả người dùng
+                Người dùng theo tổ chức
               </button>
               <button
                 type="button"
@@ -2436,6 +2491,114 @@ export function SuperConsole({
         </div>
       )}
 
+      {/* ALL ALERTS MODAL (BT-42) */}
+      {allAlertsModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tất cả cảnh báo vận hành"
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl max-w-xl w-full p-5 shadow-xl space-y-4 text-xs max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Tất cả cảnh báo vận hành</h3>
+                <p className="text-[11px] text-slate-500">
+                  {bellAlerts.length === 0
+                    ? "Không có cảnh báo nào cần xử lý"
+                    : `${bellAlerts.length} cảnh báo · ${unreadBellCount} chưa đọc`}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {unreadBellCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllAlertsRead}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 font-bold text-blue-900 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Đánh dấu đã đọc tất cả
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAllAlertsModalOpen(false)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+
+            {bellAlerts.length === 0 ? (
+              <div className="py-10 text-center text-slate-500">
+                Không có cảnh báo nào
+              </div>
+            ) : (
+              <div className="overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                {bellAlerts.map((item) => {
+                  const isRead = readAlertIds.includes(item.id);
+                  const isError = item.severity === "error";
+                  const inner = (
+                    <div
+                      className={`flex items-start gap-2.5 px-4 py-3 text-left transition-colors ${
+                        isRead
+                          ? "bg-white hover:bg-slate-50 opacity-75"
+                          : isError
+                            ? "bg-rose-50/50 hover:bg-rose-50"
+                            : "bg-amber-50/50 hover:bg-amber-50"
+                      }`}
+                    >
+                      <span
+                        aria-hidden
+                        className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${
+                          isError ? "bg-rose-600" : "bg-amber-500"
+                        }`}
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="font-bold text-slate-900">{item.title}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{item.timeLabel}</div>
+                      </div>
+                      <span className="text-[11px] font-bold text-blue-900 shrink-0">
+                        Đi tới →
+                      </span>
+                    </div>
+                  );
+
+                  if (item.action.kind === "link") {
+                    return (
+                      <Link
+                        key={item.id}
+                        href={item.action.href}
+                        onClick={() => {
+                          handleMarkAlertRead(item);
+                          setAllAlertsModalOpen(false);
+                        }}
+                        className="block"
+                      >
+                        {inner}
+                      </Link>
+                    );
+                  }
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        handleMarkAlertRead(item);
+                        setAllAlertsModalOpen(false);
+                      }}
+                      className="w-full cursor-pointer"
+                    >
+                      {inner}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* "?" Quick Help Modal */}
       {helpOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
@@ -2455,7 +2618,7 @@ export function SuperConsole({
               <li><strong>Khách thuê:</strong> Tạo tenant, khoá/mở, xem 4 khối chi tiết, chỉnh 4 gói cố định.</li>
               <li><strong>Sự kiện:</strong> Xem/sửa/đóng/huỷ/xoá mềm (khôi phục 30 ngày) hoặc xoá cứng sau 30 ngày.</li>
               <li><strong>Tài khoản:</strong> Quản lý user toàn hệ thống &amp; danh sách Super Admin.</li>
-              <li><strong>Hệ thống:</strong> Cấu hình (4 nhóm), Giám sát, Bảo mật/PDPL/Audit, Thông báo &amp; Break-glass.</li>
+              <li><strong>Hệ thống:</strong> Cấu hình (6 nhóm), Giám sát vận hành, Bảo mật &amp; Kiểm toán, Thông báo &amp; Break-glass.</li>
               <li><strong>Mẹo:</strong> Nhấn <kbd className="px-1 py-0.5 bg-slate-100 rounded">Ctrl+K</kbd> ở bất kỳ đâu để tìm nhanh trong 1 giây.</li>
             </ul>
           </div>

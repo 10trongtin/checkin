@@ -126,6 +126,19 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [invitationImgStatus, setInvitationImgStatus] = useState<"loading" | "loaded" | "error">("loading");
+  const [invitationImgRetryKey, setInvitationImgRetryKey] = useState(0);
+
+  const clearFieldError = (fieldKey: string) => {
+    setErrors((prev) => {
+      if (!prev[fieldKey]) return prev;
+      const updated = { ...prev };
+      delete updated[fieldKey];
+      return updated;
+    });
+    setGlobalError(null);
+  };
 
   // Result states
   const [resultState, setResultState] = useState<
@@ -188,23 +201,42 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   // Handle avatar selection
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        setShowMoreInfo(true);
-        setErrors((prev) => ({
-          ...prev,
-          avatar: "Dung lượng ảnh vượt quá 5MB. Vui lòng chọn ảnh nhỏ hơn.",
-        }));
-        return;
-      }
-      setAvatarFile(file);
-      setAvatarPreview(URL.createObjectURL(file));
-      setErrors((prev) => {
-        const updated = { ...prev };
-        delete updated.avatar;
-        return updated;
-      });
+    if (!file) return;
+
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+    const hasAllowedType = file.type
+      ? allowedTypes.includes(file.type.toLowerCase())
+      : /\.(jpe?g|png|webp)$/i.test(file.name);
+
+    if (!hasAllowedType) {
+      e.target.value = "";
+      setAvatarFile(null);
+      setAvatarPreview(null);
+      setShowMoreInfo(true);
+      setGlobalError(null);
+      setErrors((prev) => ({
+        ...prev,
+        avatar: "Định dạng ảnh chưa hỗ trợ. Vui lòng chọn ảnh JPG, PNG hoặc WebP.",
+      }));
+      return;
     }
+
+    if (file.size > 5 * 1024 * 1024) {
+      e.target.value = "";
+      setAvatarFile(null);
+      setAvatarPreview(null);
+      setShowMoreInfo(true);
+      setGlobalError(null);
+      setErrors((prev) => ({
+        ...prev,
+        avatar: "Dung lượng ảnh vượt quá 5MB. Vui lòng chọn ảnh nhỏ hơn.",
+      }));
+      return;
+    }
+
+    setAvatarFile(file);
+    setAvatarPreview(URL.createObjectURL(file));
+    clearFieldError("avatar");
   };
 
   // Handle consent checkbox toggle
@@ -244,7 +276,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     }
 
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      clientErrors.email = "Vui lòng nhập địa chỉ email hợp lệ để nhận thiệp mời";
+      clientErrors.email = "Email chưa đúng định dạng";
     }
 
     if (!agencyId) {
@@ -325,6 +357,8 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       const data = await response.json();
 
       if (response.status === 201) {
+        setInvitationImgStatus("loading");
+        setInvitationImgRetryKey(0);
         setResultState({
           type: "REGISTERED",
           ticketCode: data.ticketCode,
@@ -361,10 +395,23 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       } else {
         if (data.error?.fields) {
           setErrors(data.error.fields);
+          if (data.error.fields.avatar) {
+            setAvatarFile(null);
+            setAvatarPreview(null);
+            if (avatarInputRef.current) avatarInputRef.current.value = "";
+          }
           const hasAdv = Object.keys(data.error.fields).some(
             (k) => k === "attendeeTypeId" || k === "avatar" || k.startsWith("customFields.")
           );
           if (hasAdv) setShowMoreInfo(true);
+        } else if (data.error?.code === "INVALID_AVATAR") {
+          setAvatarFile(null);
+          setAvatarPreview(null);
+          if (avatarInputRef.current) avatarInputRef.current.value = "";
+          setShowMoreInfo(true);
+          setErrors({
+            avatar: data.error?.message || "Ảnh đại diện chưa hợp lệ. Vui lòng chọn ảnh JPG, PNG hoặc WebP.",
+          });
         } else {
           setGlobalError(
             data.error?.message || "Chưa thể hoàn tất đăng ký, vui lòng kiểm tra lại thông tin."
@@ -485,14 +532,51 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
           </p>
 
           {/* Invitation card image */}
-          <div className="mb-6 rounded-2xl overflow-hidden border border-slate-200 shadow-md bg-slate-900">
-            <img
-              src={resultState.invitationImageUrl}
-              alt="Thiệp mời tham dự"
-              width={1080}
-              height={1350}
-              className="w-full h-auto object-contain max-h-[440px] mx-auto"
-            />
+          <div className="mb-6 rounded-2xl overflow-hidden border border-slate-200 shadow-md bg-slate-50 relative min-h-[260px] flex items-center justify-center">
+            {invitationImgStatus === "loading" && (
+              <div
+                data-testid="invitation-loading-state"
+                className="flex flex-col items-center justify-center gap-2 py-12 px-4 text-slate-500 text-xs"
+              >
+                <span className="inline-block w-6 h-6 rounded-full border-2 border-slate-300 border-t-slate-700 animate-spin" />
+                <span>Đang hiển thị thiệp mời của bạn…</span>
+              </div>
+            )}
+            {invitationImgStatus === "error" ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-10 px-4 text-center text-xs text-slate-600">
+                <p>Chưa tải được ảnh xem trước thiệp mời.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInvitationImgStatus("loading");
+                    setInvitationImgRetryKey((k) => k + 1);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                >
+                  Thử tải lại ảnh
+                </button>
+              </div>
+            ) : (
+              <img
+                src={
+                  invitationImgRetryKey > 0
+                    ? `${resultState.invitationImageUrl}${
+                        resultState.invitationImageUrl.includes("?") ? "&" : "?"
+                      }r=${invitationImgRetryKey}`
+                    : resultState.invitationImageUrl
+                }
+                alt="Thiệp mời tham dự"
+                width={1080}
+                height={1350}
+                onLoad={() => setInvitationImgStatus("loaded")}
+                onError={() => setInvitationImgStatus("error")}
+                className={`w-full h-auto object-contain max-h-[440px] mx-auto transition-opacity duration-200 ${
+                  invitationImgStatus === "loaded"
+                    ? "opacity-100"
+                    : "opacity-0 absolute inset-0"
+                }`}
+              />
+            )}
           </div>
 
           {/* 2 action buttons: "Tải thiệp về" & "Gửi qua Email" */}
@@ -567,7 +651,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 className="inline-flex items-center justify-center h-12 px-5 rounded-xl text-white font-bold text-sm shadow-md hover:opacity-95"
                 style={{ backgroundColor: primaryColor }}
               >
-                Tải thiệp về
+                Xem thiệp của tôi
               </a>
               {resultState.ticketCode && (
                 <button
@@ -576,7 +660,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                   onClick={() => handleSendEmail(resultState.ticketCode!)}
                   className="inline-flex items-center justify-center h-12 px-5 rounded-xl border border-amber-300 bg-white text-amber-950 font-semibold text-sm hover:bg-amber-100 transition-colors disabled:opacity-50"
                 >
-                  {isSendingEmail ? "Đang gửi…" : "Gửi qua Email"}
+                  {isSendingEmail ? "Đang gửi…" : "Gửi lại thiệp qua Email"}
                 </button>
               )}
             </div>
@@ -647,7 +731,10 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               required
               aria-invalid={Boolean(errors.fullName)}
               value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
+              onChange={(e) => {
+                setFullName(e.target.value);
+                clearFieldError("fullName");
+              }}
               placeholder="Nguyễn Văn A…"
               className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
                 errors.fullName
@@ -674,7 +761,10 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               required
               aria-invalid={Boolean(errors.phone)}
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                clearFieldError("phone");
+              }}
               placeholder="0901234567…"
               className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
                 errors.phone
@@ -699,7 +789,10 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               required
               aria-invalid={Boolean(errors.email)}
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                clearFieldError("email");
+              }}
               placeholder="ten@example.com…"
               className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
                 errors.email
@@ -719,7 +812,10 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               id="reg-agencyId"
               name="agencyId"
               value={agencyId}
-              onChange={(e) => setAgencyId(e.target.value)}
+              onChange={(e) => {
+                setAgencyId(e.target.value);
+                clearFieldError("agencyId");
+              }}
               className={`w-full h-12 px-4 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
                 errors.agencyId
                   ? "border-rose-400 focus:ring-rose-200"
@@ -748,7 +844,10 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 id="reg-timeSlotId"
                 name="timeSlotId"
                 value={timeSlotId}
-                onChange={(e) => setTimeSlotId(e.target.value)}
+                onChange={(e) => {
+                  setTimeSlotId(e.target.value);
+                  clearFieldError("timeSlotId");
+                }}
                 className={`w-full h-12 px-4 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
                   errors.timeSlotId
                     ? "border-rose-400 focus:ring-rose-200"
@@ -925,6 +1024,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                   <label className="cursor-pointer inline-flex items-center px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 transition-colors">
                     Chọn ảnh tải lên
                     <input
+                      ref={avatarInputRef}
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
                       className="hidden"
@@ -937,6 +1037,8 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                       onClick={() => {
                         setAvatarFile(null);
                         setAvatarPreview(null);
+                        if (avatarInputRef.current) avatarInputRef.current.value = "";
+                        clearFieldError("avatar");
                       }}
                       className="text-xs text-rose-600 hover:underline"
                     >
@@ -969,12 +1071,13 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                             id={fieldId}
                             required={Boolean(cf.required)}
                             value={fieldVal}
-                            onChange={(e) =>
+                            onChange={(e) => {
                               setCustomFieldValues((prev) => ({
                                 ...prev,
                                 [cf.key]: e.target.value,
-                              }))
-                            }
+                              }));
+                              clearFieldError(`customFields.${cf.key}`);
+                            }}
                             className={`w-full h-11 px-3.5 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
                               fieldError
                                 ? "border-rose-400 focus:ring-rose-200"
@@ -994,12 +1097,13 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                             type={cf.type === "number" ? "number" : "text"}
                             required={Boolean(cf.required)}
                             value={fieldVal}
-                            onChange={(e) =>
+                            onChange={(e) => {
                               setCustomFieldValues((prev) => ({
                                 ...prev,
                                 [cf.key]: e.target.value,
-                              }))
-                            }
+                              }));
+                              clearFieldError(`customFields.${cf.key}`);
+                            }}
                             placeholder={`Nhập ${cf.label || cf.key}…`}
                             className={`w-full h-11 px-3.5 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
                               fieldError

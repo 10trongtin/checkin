@@ -21,6 +21,7 @@ interface AttendeeTypeSummary {
 
 interface ScanResult {
   result: "SUCCESS" | "ALREADY_CHECKED_IN" | "INVALID" | "EXPIRED" | "WRONG_EVENT";
+  ticketCode?: string;
   message?: string;
   fullName?: string;
   phoneMasked?: string;
@@ -956,12 +957,17 @@ export default function ReceptionCheckinPage() {
         refreshStats();
 
         if (data.checkinResult) {
-          setLastResult(data.checkinResult);
+          setLastResult({
+            ...data.checkinResult,
+            ticketCode: data.checkinResult.ticketCode || data.ticketCode || undefined,
+          });
           scheduleResultAutoHide();
           playSound("success");
         } else {
           setLastResult({
             result: "SUCCESS",
+            ticketCode: data.ticketCode || undefined,
+            checkedInAt: data.checkedInAt || undefined,
             message: `Đã tạo vé thành công! Mã vé: ${data.ticketCode || "—"}`,
             fullName: submittedName,
           });
@@ -1603,10 +1609,36 @@ export default function ReceptionCheckinPage() {
               </div>
             )}
 
-          {lastResult.firstCheckedInAt && (
+          {lastResult.ticketCode && (
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                fontFamily: "monospace",
+                fontSize: "16px",
+                fontWeight: 800,
+                backgroundColor: "rgba(255,255,255,0.16)",
+                padding: "6px 16px",
+                borderRadius: "10px",
+                marginBottom: "8px",
+              }}
+            >
+              Mã vé: {lastResult.ticketCode}
+            </div>
+          )}
+
+          {lastResult.firstCheckedInAt ? (
             <div style={{ fontSize: "15px", fontWeight: 700, marginTop: "4px" }}>
               Đã quét lúc: {formatVietnamTimestamp(lastResult.firstCheckedInAt)}
             </div>
+          ) : (
+            lastResult.result === "SUCCESS" &&
+            lastResult.checkedInAt && (
+              <div style={{ fontSize: "15px", fontWeight: 700, marginTop: "4px" }}>
+                Giờ check-in: {formatVietnamTimestamp(lastResult.checkedInAt)}
+              </div>
+            )
           )}
 
           {lastResult.message && (

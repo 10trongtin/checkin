@@ -252,7 +252,7 @@ async function runSeed() {
         name: "[MẪU] Lễ Ra Mắt & Tham Quan Nhà Mẫu Picity Sky Park",
         slug: sampleSlug,
         description:
-          "Sự kiện mẫu thực nghiệm toàn diện các quy trình: đăng ký, thiệp mời, duyệt khung giờ, vé QR và màn hình chào LCD.",
+          "Sự kiện mẫu thực nghiệm toàn diện các quy trình: đăng ký, thiệp mời, chọn khung giờ tham dự, vé QR và màn hình chào sự kiện.",
         location: "Trung tâm Hội nghị White Palace, 194 Hoàng Văn Thụ, Phường 9, Phú Nhuận, TP.HCM",
         startsAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
         endsAt: new Date(Date.now() + 30 * 24 * 3600 * 1000 + 4 * 3600 * 1000).toISOString(),

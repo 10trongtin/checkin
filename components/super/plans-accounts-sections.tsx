@@ -360,7 +360,9 @@ export function GlobalAccountsSection({
 
       <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         {loading ? (
-          <div className="p-8 text-center text-xs text-slate-500">Đang tải {total} tài khoản…</div>
+          <div className="p-8 text-center text-xs text-slate-500">
+            {total > 0 ? `Đang tải danh sách (${total} tài khoản)…` : "Đang tải danh sách tài khoản…"}
+          </div>
         ) : (
           <table className="w-full text-left border-collapse text-xs">
             <thead>

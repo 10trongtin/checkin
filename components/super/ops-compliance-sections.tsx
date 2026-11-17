@@ -457,25 +457,28 @@ export function ComplianceSection({
               loginHist.map((ev: any) => (
                 <div
                   key={ev.id}
-                  className={`p-2 rounded-lg border flex justify-between gap-2 ${
+                  className={`p-2 rounded-lg border flex flex-wrap items-start justify-between gap-2 ${
                     ev.abnormal ? "border-rose-300 bg-rose-50/70" : "border-slate-100"
                   }`}
                 >
-                  <div>
-                    <span className={`font-bold ${ev.success ? "text-emerald-700" : "text-rose-700"}`}>
-                      {ev.success ? "OK" : "THẤT BẠI"}
-                    </span>{" "}
-                    · <span>{ev.userEmail || "Không rõ"}</span>
-                    {ev.abnormal && (
-                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-700 text-white text-[10px] font-bold">
-                        BẤT THƯỜNG ({(ev.abnormalReasons || []).join(", ")})
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className={`font-bold ${ev.success ? "text-emerald-700" : "text-rose-700"}`}>
+                        {ev.success ? "OK" : "THẤT BẠI"}
                       </span>
-                    )}
-                    <div className="text-[11px] text-slate-500">
+                      <span aria-hidden>·</span>
+                      <span className="break-all">{ev.userEmail || "Không rõ"}</span>
+                      {ev.abnormal && (
+                        <span className="inline-flex max-w-full break-words px-1.5 py-0.5 rounded bg-rose-700 text-white text-[10px] font-bold">
+                          BẤT THƯỜNG ({(ev.abnormalReasons || []).join(", ")})
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500 break-words">
                       IP: {ev.ip || "—"} · {ev.tenantName || "System"}
                     </div>
                   </div>
-                  <span className="text-[11px] text-slate-500 shrink-0">
+                  <span className="text-[11px] text-slate-500 shrink-0 whitespace-nowrap">
                     {formatVietnamTimestamp(ev.createdAt)}
                   </span>
                 </div>

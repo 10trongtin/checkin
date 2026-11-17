@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getEventRegistrationContextBySlug, registerAttendee } from "@/lib/registration/service";
 import { RegistrationInput } from "@/lib/registration/types";
-import { uploadAvatarImage } from "@/lib/storage";
+import { uploadAvatarImage, validateImageBuffer } from "@/lib/storage";
 import {
   checkRateLimit,
   getClientIp,
@@ -149,10 +149,40 @@ export async function POST(
     if (pendingAvatarFile) {
       const arrayBuffer = await pendingAvatarFile.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
-      avatarUrl = await uploadAvatarImage(buffer, {
-        tenantId: ev.tenantId,
-        eventId: ev.id,
-      });
+      const imageValidation = validateImageBuffer(buffer);
+      if (!imageValidation.valid) {
+        const msg =
+          imageValidation.error ||
+          "Định dạng ảnh đại diện chưa hỗ trợ. Vui lòng chọn ảnh JPG, PNG hoặc WebP.";
+        return NextResponse.json(
+          {
+            error: {
+              code: "INVALID_AVATAR",
+              message: msg,
+              fields: { avatar: msg },
+            },
+          },
+          { status: 400 }
+        );
+      }
+      try {
+        avatarUrl = await uploadAvatarImage(buffer, {
+          tenantId: ev.tenantId,
+          eventId: ev.id,
+        });
+      } catch (uploadErr: any) {
+        const msg = uploadErr?.message || "Tải ảnh đại diện không thành công, vui lòng thử lại.";
+        return NextResponse.json(
+          {
+            error: {
+              code: "INVALID_AVATAR",
+              message: msg,
+              fields: { avatar: msg },
+            },
+          },
+          { status: 400 }
+        );
+      }
     }
 
     // IP and User-Agent capture (§6.4, §12)

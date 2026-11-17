@@ -211,7 +211,7 @@ export function EventsSection({
                 <th className="py-3 px-4">Sự kiện / Slug</th>
                 <th className="py-3 px-4">Ngày giờ / Địa điểm</th>
                 <th className="py-3 px-4">Trạng thái</th>
-                <th className="py-3 px-4">Đăng ký / Đã đến</th>
+                <th className="py-3 px-4 whitespace-nowrap">Đăng ký / Đã đến</th>
                 <th className="py-3 px-4 text-right">Thao tác</th>
               </tr>
             </thead>
@@ -221,7 +221,7 @@ export function EventsSection({
                   <td className="py-3 px-4">
                     <Link
                       href={`/super/tenants/${ev.tenantId}`}
-                      className="font-bold text-slate-900 hover:underline"
+                      className="font-bold text-slate-900 hover:underline break-words block max-w-[200px]"
                     >
                       {ev.tenantName}
                     </Link>
@@ -273,9 +273,9 @@ export function EventsSection({
                       </div>
                     )}
                   </td>
-                  <td className="py-3 px-4 font-semibold text-slate-900">
+                  <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">
                     {ev.stats.registered} / {ev.stats.checkedIn} đã đến
-                    <div className="text-[11px] font-normal text-slate-500">
+                    <div className="text-[11px] font-normal text-slate-500 whitespace-nowrap">
                       Sức chứa: {ev.capacity ?? "Không giới hạn"}
                     </div>
                   </td>

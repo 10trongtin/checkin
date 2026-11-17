@@ -9,6 +9,7 @@ import { SuspendedView } from "@/components/suspended-view";
 import { RegistrationForm } from "@/components/registration-form";
 import { EventCountdown } from "@/components/event-countdown";
 import { formatVietnamLongDate, formatVietnamTime } from "@/lib/format/datetime";
+import { sanitizePublicEventCopy } from "@/lib/format/public-copy";
 
 interface PageProps {
   params: Promise<{ eventSlug: string }>;
@@ -48,10 +49,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { event, landingConfig } = data;
   const title = `${event.name} | Picity Check-in`;
   const description =
-    landingConfig.subtitle ||
-    landingConfig.heroSubtitle ||
-    event.description ||
-    `${event.name} - ${event.location}`;
+    sanitizePublicEventCopy(
+      landingConfig.subtitle ||
+        landingConfig.heroSubtitle ||
+        event.description
+    ) || `${event.name} - ${event.location}`;
   const ogImage =
     landingConfig.heroImageUrl ||
     event.coverImageUrl ||
@@ -119,27 +121,38 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
 
   const heroImage = landingConfig.heroImageUrl || event.coverImageUrl;
   const heroTitle = landingConfig.heroTitle || event.name;
-  const heroSubtitle = landingConfig.subtitle || landingConfig.heroSubtitle;
+  const heroSubtitle = sanitizePublicEventCopy(landingConfig.subtitle || landingConfig.heroSubtitle);
+  const eventDescription = sanitizePublicEventCopy(event.description);
   const locationDisplay = landingConfig.locationText || event.location;
   const countdownEnabled =
     landingConfig.countdownEnabled !== false && landingConfig.enableCountdown !== false;
 
-  const agendaList: Array<{ time: string; title: string; description?: string }> =
-    Array.isArray(landingConfig.agenda) ? landingConfig.agenda : [];
-  const faqList: Array<{ question: string; answer: string }> = Array.isArray(landingConfig.faq)
-    ? landingConfig.faq
-    : [
-        {
-          question: "Nhận thiệp mời tham dự bằng cách nào?",
-          answer:
-            "Sau khi điền biểu mẫu đăng ký, thiệp mời điện tử kèm mã QR hiển thị ngay trên màn hình và được gửi tự động vào địa chỉ Email của bạn.",
-        },
-        {
-          question: "Khi đến sự kiện cần chuẩn bị gì?",
-          answer:
-            "Quý khách chỉ cần mở ảnh thiệp mời có mã QR trên điện thoại để quầy lễ tân quét xác nhận trong 2 giây.",
-        },
-      ];
+  const agendaList: Array<{ time: string; title: string; description?: string }> = (
+    Array.isArray(landingConfig.agenda) ? landingConfig.agenda : []
+  ).map((item: { time: string; title: string; description?: string }) => ({
+    ...item,
+    title: sanitizePublicEventCopy(item.title),
+    description: item.description ? sanitizePublicEventCopy(item.description) : undefined,
+  }));
+  const faqList: Array<{ question: string; answer: string }> = (
+    Array.isArray(landingConfig.faq)
+      ? landingConfig.faq
+      : [
+          {
+            question: "Nhận thiệp mời tham dự bằng cách nào?",
+            answer:
+              "Sau khi điền biểu mẫu đăng ký, thiệp mời điện tử kèm mã QR hiển thị ngay trên màn hình và được gửi tự động vào địa chỉ Email của bạn.",
+          },
+          {
+            question: "Khi đến sự kiện cần chuẩn bị gì?",
+            answer:
+              "Quý khách chỉ cần mở ảnh thiệp mời có mã QR trên điện thoại để quầy lễ tân quét xác nhận trong 2 giây.",
+          },
+        ]
+  ).map((faq: { question: string; answer: string }) => ({
+    question: sanitizePublicEventCopy(faq.question),
+    answer: sanitizePublicEventCopy(faq.answer),
+  }));
 
   const fontStackMap: Record<string, string> = {
     "be-vietnam-pro": "'Be Vietnam Pro', system-ui, -apple-system, sans-serif",
@@ -342,10 +355,10 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
             </summary>
 
             <div className="pt-3 space-y-4 text-sm text-slate-600">
-              {event.description && (
+              {eventDescription && (
                 <div>
                   <h3 className="text-xs font-bold text-slate-800 mb-1">Giới thiệu sự kiện</h3>
-                  <p className="text-xs leading-relaxed text-slate-600">{event.description}</p>
+                  <p className="text-xs leading-relaxed text-slate-600">{eventDescription}</p>
                 </div>
               )}
 

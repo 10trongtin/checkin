@@ -590,7 +590,9 @@ export function ProfilePanel({ backHref = "/admin/events" }: { backHref?: string
           </p>
         ) : (
           <div className="divide-y divide-slate-100">
-            {sessions.map((s) => (
+            {sessions.map((s, idx) => {
+              const deviceLabel = summarizeDevice(s.userAgent);
+              return (
               <div
                 key={s.id}
                 className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
@@ -598,7 +600,7 @@ export function ProfilePanel({ backHref = "/admin/events" }: { backHref?: string
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold text-slate-900">
-                      {summarizeDevice(s.userAgent)}
+                      {deviceLabel}
                     </span>
                     {s.isCurrent && (
                       <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">
@@ -615,13 +617,16 @@ export function ProfilePanel({ backHref = "/admin/events" }: { backHref?: string
                     type="button"
                     disabled={revokingId === s.id}
                     onClick={() => handleRevokeSession({ sessionId: s.id })}
-                    className="self-start sm:self-auto px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                    aria-label={`Đăng xuất ${deviceLabel} (IP ${s.ip || "không rõ"})`}
+                    title={`Đăng xuất ${deviceLabel} (IP ${s.ip || "không rõ"})`}
+                    className="self-start sm:self-auto px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer shrink-0 whitespace-nowrap"
                   >
-                    {revokingId === s.id ? "Đang xử lý…" : "Đăng xuất khỏi thiết bị này"}
+                    {revokingId === s.id ? "Đang xử lý…" : `Đăng xuất thiết bị #${idx + 1}`}
                   </button>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
