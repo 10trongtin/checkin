@@ -345,10 +345,12 @@ describe("SPEC v3 GÓI 9 — Sửa UI/UX (9a–9e): LCD Preview, Wizard, Form, L
       "utf8"
     );
 
-    // 9a: Deep link ?step=4, single Mở màn chào, verbatim 2-step rotate confirm
+    // 9a: Deep link ?step=4, single Mở màn chào (BT-25: 1 button in tabs bar, no duplicate on dashboard or step 4), verbatim 2-step rotate confirm
     expect(wizardPageSrc).toContain("initialStep");
-    expect(wizardSrc).toContain("lcd-open");
     expect(wizardSrc).toContain("Mở màn chào");
+    expect(tabsSrc).toContain("lcd-open");
+    expect(dashboardSrc).not.toContain("lcd-open");
+    expect(wizardSrc).not.toContain("lcd-open");
     expect(wizardSrc).toContain(
       "Link màn chào đang dùng sẽ ngừng hoạt động ngay — TV/màn hình đang mở bằng link cũ sẽ hiện 'Sai token hiển thị'. Bạn có chắc muốn tạo link mới không?"
     );

@@ -44,6 +44,8 @@ interface WizardStep3TemplatesProps {
   setIntegrationEnabled: (val: boolean) => void;
   destinationUrl: string;
   setDestinationUrl: (val: string) => void;
+  emailCheckStatus: "NONE" | "TESTED" | "SKIPPED";
+  setEmailCheckStatus: (val: "NONE" | "TESTED" | "SKIPPED") => void;
   loading: boolean;
   returnToReview?: boolean;
   onPrev: () => void;
@@ -154,6 +156,8 @@ export function WizardStep3Templates({
   setIntegrationEnabled,
   destinationUrl,
   setDestinationUrl,
+  emailCheckStatus,
+  setEmailCheckStatus,
   loading,
   returnToReview = false,
   onPrev,
@@ -184,6 +188,53 @@ export function WizardStep3Templates({
   } | null>(null);
   const [showAppsScriptGuide, setShowAppsScriptGuide] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const [testEmailNotice, setTestEmailNotice] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  async function handleSendTestEmailToMe() {
+    if (!eventId) {
+      setTestEmailNotice({
+        ok: false,
+        message: "Vui lòng lưu Thông tin sự kiện ở Bước 1 trước khi gửi thử email.",
+      });
+      return;
+    }
+    try {
+      setSendingTestEmail(true);
+      setTestEmailNotice(null);
+      const res = await fetch(`/api/admin/events/${eventId}/test-email`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setTestEmailNotice({
+          ok: false,
+          message:
+            data.message ||
+            data.error?.message ||
+            "Gửi email kiểm tra thất bại — vui lòng kiểm tra cấu hình Email hoặc bấm Bỏ qua.",
+        });
+        return;
+      }
+      setEmailCheckStatus("TESTED");
+      setTestEmailNotice({
+        ok: true,
+        message: data.message || "Đã gửi email kiểm tra tới hộp thư của bạn.",
+      });
+    } catch {
+      setTestEmailNotice({
+        ok: false,
+        message: "Không thể kết nối máy chủ để gửi thử email.",
+      });
+    } finally {
+      setSendingTestEmail(false);
+    }
+  }
 
   const APPS_SCRIPT_SNIPPET = `var SIGNING_SECRET = "DIEN_KHOA_BI_MAT_TAI_DAY";
 var SHEET_NAME = "Sheet1";
@@ -420,6 +471,13 @@ function doPost(e) {
         !/^https:\/\//i.test(destinationUrl.trim())
       ? "Địa chỉ nhận dữ liệu cần bắt đầu bằng https://"
       : null;
+
+  const emailConfirmed = emailCheckStatus === "TESTED" || emailCheckStatus === "SKIPPED";
+  const step3Blocker =
+    destinationUrlError ||
+    (!emailConfirmed
+      ? "Còn thiếu: bấm «Gửi thử cho tôi» (thành công) hoặc bấm «Bỏ qua — dùng cấu hình Email hiện tại» để sang Bước 4."
+      : null);
 
   const defaultFirstTemplate = templates[0];
   const hasStep3Data = Boolean(
@@ -760,10 +818,124 @@ function doPost(e) {
         )}
       </div>
 
+      {/* Email Preview & Test Gate (§10.3 Bước 3, BT-32) */}
+      <div
+        data-testid="step3-email-preview"
+        className="border border-slate-200 rounded-xl p-4 space-y-3 bg-slate-50/60"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-bold text-slate-900">
+              Xem trước Email gửi khách &amp; Kiểm tra gửi thử <span className="text-rose-600">*</span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Khách sẽ nhận email kèm thiệp mời PNG có mã QR trong nội dung thư.
+            </p>
+          </div>
+          {emailCheckStatus === "TESTED" ? (
+            <span
+              data-testid="step3-email-gate-badge"
+              className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800"
+            >
+              ✓ Đã gửi thử thành công
+            </span>
+          ) : emailCheckStatus === "SKIPPED" ? (
+            <span
+              data-testid="step3-email-gate-badge"
+              className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900"
+            >
+              ✓ Đã bỏ qua — dùng cấu hình Email hiện tại
+            </span>
+          ) : (
+            <span
+              data-testid="step3-email-gate-badge"
+              className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800"
+            >
+              Chưa kiểm tra gửi email
+            </span>
+          )}
+        </div>
+
+        {/* Simulated Email Frame */}
+        <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
+          <div className="border-b border-slate-100 pb-2 space-y-1 text-[11px] text-slate-600">
+            <div>
+              <strong>Tiêu đề:</strong> Thiệp mời tham dự {eventName || "Sự kiện"} — Mã vé PCT-8888
+            </div>
+            <div>
+              <strong>Người nhận mẫu:</strong> Nguyễn Văn A (Mẫu) &lt;khach.mau@example.com&gt;
+            </div>
+          </div>
+          <div className="space-y-2 text-slate-700 leading-relaxed text-[11px]">
+            <p>
+              Kính gửi <strong>Nguyễn Văn A (Mẫu)</strong>,
+            </p>
+            <p>
+              Ban tổ chức trân trọng kính mời Quý khách tham dự{" "}
+              <strong>{eventName || "Sự kiện"}</strong> tại{" "}
+              <strong>{location || "Địa điểm sự kiện"}</strong>. Vui lòng xuất trình thiệp mời đính kèm khi check-in.
+            </p>
+            <div className="max-w-[200px] pt-1">
+              <MiniCardPreview
+                templateKey={selectedTemplateKey}
+                eventName={eventName}
+                location={location}
+              />
+            </div>
+            <div className="text-[10px] text-slate-500">
+              📎 Đính kèm: <code>thiep-moi-PCT-8888.png</code>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={sendingTestEmail || loading}
+            onClick={handleSendTestEmailToMe}
+            className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+            style={{ backgroundColor: "#0A2969" }}
+          >
+            {sendingTestEmail ? "Đang gửi email thử..." : "📧 Gửi thử cho tôi"}
+          </button>
+          <button
+            type="button"
+            disabled={sendingTestEmail || loading}
+            onClick={() => {
+              setEmailCheckStatus("SKIPPED");
+              setTestEmailNotice({
+                ok: true,
+                message: "Đã chọn bỏ qua kiểm tra thử và sử dụng cấu hình Email hiện tại.",
+              });
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+              emailCheckStatus === "SKIPPED"
+                ? "bg-amber-50 border-amber-400 text-amber-950"
+                : "bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            Bỏ qua — dùng cấu hình Email hiện tại
+          </button>
+        </div>
+
+        {testEmailNotice && (
+          <div
+            role="status"
+            className={`rounded-xl px-3.5 py-2 text-[11px] font-medium ${
+              testEmailNotice.ok
+                ? "bg-emerald-50 border border-emerald-200 text-emerald-900"
+                : "bg-rose-50 border border-rose-200 text-rose-800"
+            }`}
+          >
+            {testEmailNotice.message}
+          </div>
+        )}
+      </div>
+
       <div className="pt-4 border-t border-slate-100 space-y-2">
-        {destinationUrlError && (
+        {step3Blocker && (
           <div className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
-            Còn thiếu: {destinationUrlError}
+            {step3Blocker}
           </div>
         )}
         <p className="text-[11px] text-slate-500 text-right">
@@ -780,7 +952,7 @@ function doPost(e) {
           <button
             type="button"
             onClick={onSaveAndNext}
-            disabled={loading || Boolean(destinationUrlError)}
+            disabled={loading || Boolean(step3Blocker)}
             className="px-6 py-2.5 rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             style={{ backgroundColor: "#0A2969" }}
           >

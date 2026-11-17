@@ -23,7 +23,7 @@ export default function AdminOverviewPage() {
   const [data, setData] = useState<TenantAdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pickerMode, setPickerMode] = useState<"checkin" | "export" | null>(null);
+  const [pickerMode, setPickerMode] = useState<"checkin" | "export" | "lcd" | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -136,6 +136,26 @@ export default function AdminOverviewPage() {
               className="inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-800 hover:bg-slate-50 shadow-xs"
             >
               Xuất Excel
+            </Link>
+          )}
+          {recentEvents.length > 1 ? (
+            <button
+              type="button"
+              onClick={() => setPickerMode("lcd")}
+              className="inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-800 hover:bg-slate-50 shadow-xs cursor-pointer"
+            >
+              Màn hình chào LCD
+            </button>
+          ) : (
+            <Link
+              href={
+                recentEvents.length === 1
+                  ? `/admin/events/${recentEvents[0].id}/wizard?step=4`
+                  : "/admin/events/new?step=4"
+              }
+              className="inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-800 hover:bg-slate-50 shadow-xs"
+            >
+              Màn hình chào LCD
             </Link>
           )}
         </div>
@@ -299,7 +319,13 @@ export default function AdminOverviewPage() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={pickerMode === "checkin" ? "Chọn sự kiện để Quét QR" : "Chọn sự kiện để Xuất Excel"}
+          aria-label={
+            pickerMode === "checkin"
+              ? "Chọn sự kiện để Quét QR"
+              : pickerMode === "lcd"
+              ? "Chọn sự kiện để mở Màn hình chào LCD"
+              : "Chọn sự kiện để Xuất Excel"
+          }
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
@@ -307,6 +333,8 @@ export default function AdminOverviewPage() {
               <h3 className="text-sm font-bold text-slate-900">
                 {pickerMode === "checkin"
                   ? "Chọn sự kiện để mở trang lễ tân"
+                  : pickerMode === "lcd"
+                  ? "Chọn sự kiện để mở Màn hình chào LCD"
                   : "Chọn sự kiện để xuất Excel"}
               </h3>
               <button
@@ -329,6 +357,18 @@ export default function AdminOverviewPage() {
                     <div className="text-xs font-bold text-slate-900">{ev.name}</div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
                       {STATUS_LABELS[ev.status] || ev.status} • Đã đến {ev.checkedInCount}/{ev.registeredCount}
+                    </div>
+                  </Link>
+                ) : pickerMode === "lcd" ? (
+                  <Link
+                    key={ev.id}
+                    href={`/admin/events/${ev.id}/wizard?step=4`}
+                    onClick={() => setPickerMode(null)}
+                    className="block rounded-xl border border-slate-200 px-3.5 py-2.5 hover:border-blue-900 hover:bg-blue-50/40 transition-colors"
+                  >
+                    <div className="text-xs font-bold text-slate-900">{ev.name}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {STATUS_LABELS[ev.status] || ev.status} • Mở Bước 4: Màn hình chào &amp; Lễ tân
                     </div>
                   </Link>
                 ) : (

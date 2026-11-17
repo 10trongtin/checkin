@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
-import { formatVietnamTime } from "@/lib/format/datetime";
+import { formatVietnamCompactDateTime, formatVietnamTime } from "@/lib/format/datetime";
 
 interface LcdEventInfo {
   id: string;
@@ -13,6 +13,26 @@ interface LcdEventInfo {
   location: string;
   coverImageUrl?: string | null;
   welcomeDurationSeconds: number;
+  standbyMessage?: string;
+  showStandbyStats?: boolean;
+  showRecentCheckins?: boolean;
+}
+
+interface LcdStatsInfo {
+  registered: number;
+  checkedIn: number;
+  checkedInPeople: number;
+}
+
+interface LcdRecentCheckinItem {
+  id: string;
+  fullName: string;
+  agencyName: string;
+  attendeeTypeName: string;
+  attendeeTypeColorHex: string;
+  avatarUrl: string | null;
+  avatarSignedUrl?: string | null;
+  checkedInAt: string;
 }
 
 interface LcdWelcomeItem {
@@ -96,6 +116,8 @@ export default function LcdDisplayPage() {
   const [loading, setLoading] = useState(true);
 
   const [eventInfo, setEventInfo] = useState<LcdEventInfo | null>(null);
+  const [lcdStats, setLcdStats] = useState<LcdStatsInfo | null>(null);
+  const [recentCheckins, setRecentCheckins] = useState<LcdRecentCheckinItem[]>([]);
   const [clockText, setClockText] = useState<string>(() => formatLiveClockVietnam(Date.now()));
 
   // Welcome queue & Realtime config
@@ -210,18 +232,14 @@ export default function LcdDisplayPage() {
         }
         const data = await res.json();
         setEventInfo(data.event);
-        setTokenError(false);
-        if (data.realtime?.url && data.realtime?.anonKey && data.realtime?.channel) {
-          setRealtimeConfig((prev) =>
-            prev?.channel === data.realtime.channel ? prev : data.realtime
-          );
-        }
-
+        if (data.stats) setLcdStats(data.stats);
         if (Array.isArray(data.recentCheckins)) {
+          setRecentCheckins(data.recentCheckins);
           for (const rc of data.recentCheckins) {
             if (rc) void preloadAvatar(rc);
           }
         }
+        setTokenError(false);
 
         if (data.activeWelcome) {
           enqueueWelcome(data.activeWelcome);
@@ -250,6 +268,8 @@ export default function LcdDisplayPage() {
         try {
           const data = JSON.parse(e.data);
           setEventInfo(data.event);
+          if (data.stats) setLcdStats(data.stats);
+          if (Array.isArray(data.recentCheckins)) setRecentCheckins(data.recentCheckins);
           setTokenError(false);
           setLoading(false);
           if (data.realtime?.url && data.realtime?.anonKey && data.realtime?.channel) {
@@ -777,15 +797,197 @@ export default function LcdDisplayPage() {
 
             <h1
               style={{
-                fontSize: "clamp(24px, 4.2vh, 46px)",
+                fontSize: "clamp(24px, 4vh, 44px)",
                 fontWeight: 900,
                 margin: 0,
                 color: "#FFFFFF",
-                lineHeight: 1.22,
+                lineHeight: 1.2,
               }}
             >
               {eventInfo?.name}
             </h1>
+
+            {eventInfo && (eventInfo.startsAt || eventInfo.location) && (
+              <div
+                data-testid="lcd-idle-meta"
+                style={{
+                  marginTop: "1.4vh",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "center",
+                  gap: "12px",
+                  fontSize: "clamp(13px, 1.75vh, 18px)",
+                  color: "#CBD5E1",
+                  fontWeight: 600,
+                }}
+              >
+                {eventInfo.startsAt && (
+                  <span>
+                    🕒 {formatVietnamCompactDateTime(eventInfo.startsAt)}
+                    {eventInfo.endsAt ? ` – ${formatVietnamTime(eventInfo.endsAt)}` : ""}
+                  </span>
+                )}
+                {eventInfo.location && <span>📍 {eventInfo.location}</span>}
+              </div>
+            )}
+
+            {eventInfo?.standbyMessage && (
+              <p
+                data-testid="lcd-standby-message"
+                style={{
+                  marginTop: "1.6vh",
+                  marginBottom: 0,
+                  fontSize: "clamp(16px, 2.2vh, 24px)",
+                  fontWeight: 700,
+                  color: "#00D2D3",
+                  letterSpacing: "0.4px",
+                }}
+              >
+                {eventInfo.standbyMessage}
+              </p>
+            )}
+
+            {eventInfo?.showStandbyStats !== false && lcdStats && (
+              <div
+                data-testid="lcd-standby-stats"
+                style={{
+                  marginTop: "2.4vh",
+                  display: "inline-flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "18px",
+                  padding: "10px 24px",
+                  borderRadius: "999px",
+                  backgroundColor: "rgba(10, 41, 105, 0.72)",
+                  border: "1px solid rgba(0, 210, 211, 0.35)",
+                  fontSize: "clamp(13px, 1.8vh, 18px)",
+                  fontWeight: 600,
+                  color: "#E2E8F0",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                <span>
+                  Đã đăng ký: <strong style={{ color: "#FFFFFF" }}>{lcdStats.registered}</strong>
+                </span>
+                <span style={{ opacity: 0.4 }}>•</span>
+                <span>
+                  Đã check-in:{" "}
+                  <strong style={{ color: "#00D2D3" }}>
+                    {lcdStats.checkedIn}
+                    {lcdStats.checkedInPeople > lcdStats.checkedIn
+                      ? ` (${lcdStats.checkedInPeople} người)`
+                      : ""}
+                  </strong>
+                </span>
+              </div>
+            )}
+
+            {eventInfo?.showRecentCheckins !== false && recentCheckins.length > 0 && (
+              <div
+                data-testid="lcd-recent-checkins"
+                style={{
+                  marginTop: "2.4vh",
+                  width: "100%",
+                  maxWidth: "820px",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: "11px",
+                    fontWeight: 800,
+                    textTransform: "uppercase",
+                    letterSpacing: "1.6px",
+                    color: "#94A3B8",
+                    marginBottom: "1vh",
+                  }}
+                >
+                  Khách mời vừa check-in
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    justifyContent: "center",
+                    gap: "10px",
+                  }}
+                >
+                  {recentCheckins.slice(0, 5).map((rc) => {
+                    const rcAvatar = resolveLcdAvatarUrl(rc);
+                    return (
+                      <div
+                        key={rc.id}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "10px",
+                          padding: "8px 14px",
+                          borderRadius: "14px",
+                          backgroundColor: "rgba(15, 23, 42, 0.72)",
+                          border: "1px solid rgba(255, 255, 255, 0.14)",
+                          textAlign: "left",
+                          minWidth: "180px",
+                          maxWidth: "250px",
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: "36px",
+                            height: "36px",
+                            borderRadius: "50%",
+                            overflow: "hidden",
+                            backgroundColor: "#0A2969",
+                            border: "2px solid #00D2D3",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            flexShrink: 0,
+                            fontSize: "12px",
+                            fontWeight: 800,
+                            color: "#00D2D3",
+                          }}
+                        >
+                          {rcAvatar ? (
+                            <img
+                              src={rcAvatar}
+                              alt={rc.fullName}
+                              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                            />
+                          ) : (
+                            getInitials(rc.fullName)
+                          )}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontSize: "13px",
+                              fontWeight: 700,
+                              color: "#FFFFFF",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {rc.fullName}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: "11px",
+                              color: "#94A3B8",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {rc.agencyName} • {formatVietnamTime(rc.checkedInAt)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>

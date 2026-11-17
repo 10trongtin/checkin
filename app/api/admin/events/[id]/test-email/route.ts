@@ -1,0 +1,110 @@
+import { NextRequest, NextResponse } from "next/server";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import * as schema from "@/db/schema";
+import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
+import { testSendEmail } from "@/lib/admin/email-settings";
+
+/**
+ * POST /api/admin/events/[id]/test-email (§10.3 Step 3, BT-32)
+ * Sends a real test email to the logged-in Admin / Event Manager (or supplied toEmail)
+ * and persists emailCheckState = { status: "TESTED" } ONLY when sending succeeds.
+ */
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const ctx = await getAdminContext(request);
+    requireRole(ctx, ["ADMIN", "EVENT_MANAGER"]);
+    await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER"]);
+
+    let body: { toEmail?: string } = {};
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+
+    const toEmail = (body.toEmail || ctx.email || "").trim();
+    if (!toEmail || !toEmail.includes("@")) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: {
+            code: "INVALID_EMAIL",
+            message: "Không xác định được email người nhận hợp lệ để gửi thử",
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    const [event] = await db
+      .select({
+        id: schema.events.id,
+        invitationConfig: schema.events.invitationConfig,
+      })
+      .from(schema.events)
+      .where(and(eq(schema.events.id, id), eq(schema.events.tenantId, ctx.tenantId)))
+      .limit(1);
+
+    if (!event) {
+      return NextResponse.json(
+        { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+        { status: 404 }
+      );
+    }
+
+    const result = await testSendEmail(ctx.tenantId, toEmail);
+
+    if (!result.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: result.message,
+        },
+        { status: 200 }
+      );
+    }
+
+    const prevInv =
+      event.invitationConfig && typeof event.invitationConfig === "object"
+        ? (event.invitationConfig as Record<string, any>)
+        : {};
+    const nextInv = {
+      ...prevInv,
+      emailCheckState: {
+        status: "TESTED",
+        testedAt: new Date().toISOString(),
+        testedByEmail: toEmail,
+      },
+    };
+
+    await db
+      .update(schema.events)
+      .set({
+        invitationConfig: nextInv,
+        updatedAt: new Date().toISOString(),
+      })
+      .where(and(eq(schema.events.id, id), eq(schema.events.tenantId, ctx.tenantId)));
+
+    return NextResponse.json({
+      success: true,
+      message: result.message,
+      emailCheckState: nextInv.emailCheckState,
+    });
+  } catch (error: any) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: {
+          code: error.code || "INTERNAL_SERVER_ERROR",
+          message: error.message || "Lỗi gửi thử email kiểm tra",
+        },
+      },
+      { status: error.statusCode || 500 }
+    );
+  }
+}

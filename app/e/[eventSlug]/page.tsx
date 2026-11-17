@@ -108,9 +108,11 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
     );
   }
 
-  const { event, branding, landingConfig } = eventData;
+  const { event, branding, landingConfig, formConfig } = eventData;
   const primaryColor = branding.primaryColor || "#0A2969";
   const secondaryColor = branding.secondaryColor || "#00D2D3";
+  const showCapacityLeft =
+    formConfig?.showRemainingCapacity !== false && event.capacityLeft !== null;
 
   const formattedDate = formatVietnamLongDate(event.startsAt);
   const formattedTime = formatVietnamTime(event.startsAt);
@@ -246,6 +248,19 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
               <span>📍</span>
               <span>{locationDisplay}</span>
             </span>
+            {showCapacityLeft && (
+              <span
+                data-testid="landing-capacity-left"
+                className="inline-flex items-center gap-1.5 bg-white/10 px-3.5 py-1.5 rounded-lg backdrop-blur-sm font-semibold tabular-nums"
+              >
+                <span>🎟️</span>
+                <span>
+                  {event.capacityLeft! > 0
+                    ? `Còn ${event.capacityLeft} chỗ`
+                    : "Đã hết chỗ"}
+                </span>
+              </span>
+            )}
           </div>
 
           <div className="pt-2">

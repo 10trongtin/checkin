@@ -33,6 +33,7 @@ export interface VerifyCheckinResult {
   agencyName?: string;
   attendeeType?: AttendeeTypeSummary;
   avatarUrl?: string | null;
+  receptionAvatarUrl?: string | null;
   plannedGuestCount?: number;
   checkedInPartySize?: number;
   checkedInAt?: string;

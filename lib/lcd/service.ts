@@ -22,6 +22,9 @@ export interface LcdStateResponse {
     location: string;
     coverImageUrl?: string | null;
     welcomeDurationSeconds: number;
+    standbyMessage: string;
+    showStandbyStats: boolean;
+    showRecentCheckins: boolean;
   };
   stats: {
     registered: number;
@@ -35,6 +38,7 @@ export interface LcdStateResponse {
     attendeeTypeName: string;
     attendeeTypeColorHex: string;
     avatarUrl: string | null;
+    avatarSignedUrl?: string | null;
     checkedInAt: string;
   }>;
   activeWelcome: LcdWelcomeMessage | null;
@@ -212,18 +216,23 @@ export async function getLcdState(
     }
   }
 
-  const recentCheckins = recentRows.map((row) => {
-    const hasConsent = consentsMap.get(row.reg.id) ?? false;
-    return {
-      id: row.reg.id,
-      fullName: row.reg.fullName,
-      agencyName: row.agency?.name || "Khách mời",
-      attendeeTypeName: row.attendeeType?.name || "Khách",
-      attendeeTypeColorHex: row.attendeeType?.colorHex || "#1E90FF",
-      avatarUrl: hasConsent ? row.reg.avatarUrl : null,
-      checkedInAt: row.reg.checkedInAt || "",
-    };
-  });
+  const recentCheckins = await Promise.all(
+    recentRows.map(async (row) => {
+      const hasConsent = consentsMap.get(row.reg.id) ?? false;
+      const displayAvatar = hasConsent ? row.reg.avatarUrl : null;
+      const avatarSignedUrl = await resolveSignedAvatarFast(displayAvatar);
+      return {
+        id: row.reg.id,
+        fullName: row.reg.fullName,
+        agencyName: row.agency?.name || "Khách mời",
+        attendeeTypeName: row.attendeeType?.name || "Khách",
+        attendeeTypeColorHex: row.attendeeType?.colorHex || "#1E90FF",
+        avatarUrl: displayAvatar,
+        avatarSignedUrl,
+        checkedInAt: row.reg.checkedInAt || "",
+      };
+    })
+  );
 
   let activeWelcome = lcdBus.getActiveWelcome(eventId, welcomeDurationSeconds);
 
@@ -241,6 +250,7 @@ export async function getLcdState(
         id: latest.reg.id,
         registrationId: latest.reg.id,
         eventId,
+        ticketCode: latest.reg.ticketCode || null,
         fullName: latest.reg.fullName,
         agencyName: latest.agency?.name || "Khách mời",
         attendeeTypeName: latest.attendeeType?.name || "Khách",
@@ -262,6 +272,13 @@ export async function getLcdState(
   const supabaseUrl = process.env.SUPABASE_URL;
   const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
 
+  const standbyMessage =
+    typeof lcdConfig.standbyMessage === "string" && lcdConfig.standbyMessage.trim()
+      ? lcdConfig.standbyMessage.trim()
+      : "Chào mừng Quý khách đến với sự kiện";
+  const showStandbyStats = lcdConfig.showStandbyStats !== false;
+  const showRecentCheckins = lcdConfig.showRecentCheckins !== false;
+
   return {
     event: {
       id: event.id,
@@ -271,6 +288,9 @@ export async function getLcdState(
       location: event.location,
       coverImageUrl: event.coverImageUrl,
       welcomeDurationSeconds,
+      standbyMessage,
+      showStandbyStats,
+      showRecentCheckins,
     },
     stats,
     recentCheckins,
@@ -340,6 +360,7 @@ export async function getLatestLcdWelcomeSnapshot(
     id: latest.reg.id,
     registrationId: latest.reg.id,
     eventId,
+    ticketCode: latest.reg.ticketCode || null,
     fullName: latest.reg.fullName,
     agencyName: latest.agency?.name || "Khách mời",
     attendeeTypeName: latest.attendeeType?.name || "Khách",

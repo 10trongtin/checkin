@@ -302,20 +302,11 @@ export default function EventDashboardPage() {
           >
             📱 Mở trang lễ tân
           </Link>
-          <a
-            href={`/api/admin/events/${eventId}/lcd-open`}
-            target="_blank"
-            rel="noreferrer"
-            className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow-xs hover:opacity-95"
-            style={{ backgroundColor: "#0A2969" }}
-          >
-            🖥️ Mở màn chào
-          </a>
           <Link
             href={`/admin/events/${eventId}/wizard?step=4`}
             className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shadow-xs hover:bg-slate-50"
           >
-            Cài đặt màn chào
+            Màn hình chào LCD
           </Link>
           {stats.pendingApprovals > 0 && (
             <Link

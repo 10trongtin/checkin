@@ -5,7 +5,11 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import jsQR from "jsqr";
 import { LogoutButton } from "@/components/admin/logout-button";
-import { formatVietnamTime, formatVietnamTimestamp } from "@/lib/format/datetime";
+import {
+  formatVietnamCompactDateTime,
+  formatVietnamTime,
+  formatVietnamTimestamp,
+} from "@/lib/format/datetime";
 
 interface AttendeeTypeSummary {
   id: string;
@@ -23,10 +27,32 @@ interface ScanResult {
   agencyName?: string;
   attendeeType?: AttendeeTypeSummary;
   avatarUrl?: string | null;
+  receptionAvatarUrl?: string | null;
   plannedGuestCount?: number;
   checkedInPartySize?: number;
   checkedInAt?: string;
   firstCheckedInAt?: string;
+}
+
+function getRegistrationStatusBadge(status?: string): {
+  label: string;
+  bg: string;
+  color: string;
+} {
+  switch (status) {
+    case "CHECKED_IN":
+      return { label: "Đã check-in", bg: "#065F46", color: "#D1FAE5" };
+    case "REGISTERED":
+      return { label: "Đã có vé (Chưa check-in)", bg: "#1E40AF", color: "#DBEAFE" };
+    case "PENDING_APPROVAL":
+      return { label: "Chờ duyệt", bg: "#92400E", color: "#FEF3C7" };
+    case "REJECTED":
+      return { label: "Từ chối", bg: "#7F1D1D", color: "#FEE2E2" };
+    case "CANCELLED":
+      return { label: "Đã huỷ", bg: "#334155", color: "#E2E8F0" };
+    default:
+      return { label: status || "Không rõ", bg: "#334155", color: "#E2E8F0" };
+  }
 }
 
 export default function ReceptionCheckinPage() {
@@ -38,7 +64,7 @@ export default function ReceptionCheckinPage() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [userRole, setUserRole] = useState<string>("");
   const [torchOn, setTorchOn] = useState(false);
-  const [stats, setStats] = useState({ registered: 0, checkedIn: 0 });
+  const [stats, setStats] = useState<{ registered: number; checkedIn: number } | null>(null);
   const [lastResult, setLastResult] = useState<ScanResult | null>(null);
   const [manualCodeInput, setManualCodeInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -58,6 +84,10 @@ export default function ReceptionCheckinPage() {
   const [eventConfig, setEventConfig] = useState<{
     slug: string;
     tenantId: string;
+    name: string;
+    startsAt: string;
+    endsAt: string;
+    location: string;
     slotsEnabled: boolean;
     companionsEnabled: boolean;
     customFields: Array<{
@@ -71,6 +101,10 @@ export default function ReceptionCheckinPage() {
   }>({
     slug: "",
     tenantId: "",
+    name: "",
+    startsAt: "",
+    endsAt: "",
+    location: "",
     slotsEnabled: false,
     companionsEnabled: false,
     customFields: [],
@@ -151,7 +185,7 @@ export default function ReceptionCheckinPage() {
   };
 
   // Schedule auto-return to scanning after 2 seconds (2000ms) for SUCCESS results;
-  // ALREADY_CHECKED_IN must stay visible until receptionist taps to close (BT-15).
+  // ALREADY_CHECKED_IN / INVALID / EXPIRED / WRONG_EVENT must stay visible until receptionist taps to close (BT-15, BT-16).
   const clearResultAutoHide = useCallback(() => {
     if (autoHideTimerRef.current) {
       clearTimeout(autoHideTimerRef.current);
@@ -208,18 +242,24 @@ export default function ReceptionCheckinPage() {
           setEventConfig({
             slug: String(data.event?.slug || ""),
             tenantId: String(data.event?.tenantId || ""),
+            name: String(data.event?.name || ""),
+            startsAt: String(data.event?.startsAt || ""),
+            endsAt: String(data.event?.endsAt || ""),
+            location: String(data.event?.location || ""),
             slotsEnabled: Boolean(data.event?.slotsEnabled),
             companionsEnabled: Boolean(data.event?.companionsEnabled),
             customFields: rawCustom,
           });
           setAgencies(data.agencies || []);
           setAttendeeTypes(data.attendeeTypes || []);
-          setTimeSlots(data.timeSlots || []);
+          setTimeSlots(data.event?.slotsEnabled ? data.timeSlots || [] : []);
           setWalkInForm((prev) => ({
             ...prev,
             agencyId: prev.agencyId || data.agencies?.[0]?.id || "",
             attendeeTypeId: prev.attendeeTypeId || data.attendeeTypes?.[0]?.id || "",
-            timeSlotId: prev.timeSlotId || data.timeSlots?.[0]?.id || "",
+            timeSlotId: data.event?.slotsEnabled
+              ? prev.timeSlotId || data.timeSlots?.[0]?.id || ""
+              : "",
           }));
         }
       } catch {
@@ -603,7 +643,7 @@ export default function ReceptionCheckinPage() {
             result: "INVALID",
             message: "Thiết bị này không hỗ trợ bật đèn flash từ trình duyệt.",
           });
-          scheduleResultAutoHide();
+          clearResultAutoHide();
         }
       } catch {
         // Ignore
@@ -630,26 +670,24 @@ export default function ReceptionCheckinPage() {
 
         const data: ScanResult = await res.json();
         setLastResult(data);
-        if (data.result === "ALREADY_CHECKED_IN") {
-          clearResultAutoHide();
-        } else {
-          scheduleResultAutoHide();
-        }
-
         if (data.result === "SUCCESS") {
+          scheduleResultAutoHide();
           playSound("success");
           refreshStats();
-        } else if (data.result === "ALREADY_CHECKED_IN") {
-          playSound("warning");
         } else {
-          playSound("error");
+          clearResultAutoHide();
+          if (data.result === "ALREADY_CHECKED_IN") {
+            playSound("warning");
+          } else {
+            playSound("error");
+          }
         }
       } catch {
         setLastResult({
           result: "INVALID",
           message: "Không thể kết nối máy chủ, vui lòng thử lại.",
         });
-        scheduleResultAutoHide();
+        clearResultAutoHide();
         playSound("error");
       } finally {
         isCheckingInRef.current = false;
@@ -721,10 +759,10 @@ export default function ReceptionCheckinPage() {
 
       const data: ScanResult = await res.json();
       setLastResult(data);
-      if (data.result === "ALREADY_CHECKED_IN") {
-        clearResultAutoHide();
-      } else {
+      if (data.result === "SUCCESS") {
         scheduleResultAutoHide();
+      } else {
+        clearResultAutoHide();
       }
       setShowManualModal(false);
       setManualLookupData(null);
@@ -879,7 +917,7 @@ export default function ReceptionCheckinPage() {
           avatarUrl: walkInAvatarUrl || undefined,
           agencyId: walkInForm.agencyId,
           attendeeTypeId: walkInForm.attendeeTypeId,
-          timeSlotId: walkInForm.timeSlotId || undefined,
+          timeSlotId: eventConfig.slotsEnabled ? walkInForm.timeSlotId || undefined : undefined,
           plannedGuestCount: eventConfig.companionsEnabled ? walkInForm.plannedGuestCount : 0,
           customFields: walkInCustomFields,
           checkInNow: walkInForm.checkInNow,
@@ -955,7 +993,7 @@ export default function ReceptionCheckinPage() {
         flexDirection: "column",
       }}
     >
-      {/* Minimal Header: Title + Today's Check-in Count ONLY */}
+      {/* Header: Event Metadata (BT-79) + Realtime Checked-In / Registered Counter (BT-19) */}
       <header
         style={{
           padding: "12px 18px",
@@ -964,10 +1002,11 @@ export default function ReceptionCheckinPage() {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          flexWrap: "wrap",
           gap: "12px",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", minWidth: 0 }}>
           {(userRole === "ADMIN" || userRole === "EVENT_MANAGER") && (
             <Link
               href={`/admin/events/${eventId}/dashboard`}
@@ -991,27 +1030,66 @@ export default function ReceptionCheckinPage() {
               height: 10,
               borderRadius: "50%",
               backgroundColor: "#10B981",
+              flexShrink: 0,
             }}
           />
-          <h1
-            style={{
-              fontSize: "15px",
-              fontWeight: 800,
-              margin: 0,
-              letterSpacing: "0.5px",
-            }}
-          >
-            LỄ TÂN CHECK-IN
-          </h1>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <h1
+                style={{
+                  fontSize: "14px",
+                  fontWeight: 800,
+                  margin: 0,
+                  letterSpacing: "0.5px",
+                }}
+              >
+                LỄ TÂN CHECK-IN
+              </h1>
+              {eventConfig.name && (
+                <span
+                  data-testid="checkin-event-name"
+                  style={{
+                    fontSize: "14px",
+                    fontWeight: 700,
+                    color: "#00D2D3",
+                  }}
+                >
+                  • {eventConfig.name}
+                </span>
+              )}
+            </div>
+            {(eventConfig.startsAt || eventConfig.location) && (
+              <div
+                data-testid="checkin-event-meta"
+                style={{
+                  fontSize: "12px",
+                  color: "#CBD5E1",
+                  marginTop: "2px",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "10px",
+                }}
+              >
+                {eventConfig.startsAt && (
+                  <span>
+                    🕒 {formatVietnamCompactDateTime(eventConfig.startsAt)}
+                    {eventConfig.endsAt ? ` – ${formatVietnamTime(eventConfig.endsAt)}` : ""}
+                  </span>
+                )}
+                {eventConfig.location && <span>📍 {eventConfig.location}</span>}
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Single metric: Số đã check-in hôm nay */}
+        {/* Realtime counter: Đã check-in: X / Tổng đăng ký: Y (BT-19) */}
         <div
+          data-testid="checkin-stats-badge"
           style={{
             backgroundColor: "rgba(0, 210, 211, 0.14)",
             border: "1px solid rgba(0, 210, 211, 0.45)",
             borderRadius: "999px",
-            padding: "5px 14px",
+            padding: "6px 14px",
             fontSize: "13px",
             fontWeight: 600,
             color: "#E2E8F0",
@@ -1021,19 +1099,29 @@ export default function ReceptionCheckinPage() {
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          <span>Đã check-in hôm nay:</span>
-          <strong style={{ color: "#00D2D3", fontSize: "16px", fontWeight: 800 }}>
-            {stats.checkedIn}
-          </strong>
+          {stats === null ? (
+            <span style={{ color: "#94A3B8" }}>Đang tải số liệu…</span>
+          ) : (
+            <>
+              <span>Đã check-in:</span>
+              <strong style={{ color: "#00D2D3", fontSize: "16px", fontWeight: 800 }}>
+                {stats.checkedIn}
+              </strong>
+              <span style={{ color: "#94A3B8" }}>/ Tổng đăng ký:</span>
+              <strong style={{ color: "#FFFFFF", fontSize: "16px", fontWeight: 800 }}>
+                {stats.registered}
+              </strong>
+            </>
+          )}
         </div>
       </header>
 
-      {/* Main Content: Large Camera in Center + Manual Lookup Input */}
+      {/* Main Content: Wide Dominant Camera Viewfinder (BT-20) + Manual Lookup Input */}
       <main
         style={{
           flex: 1,
           width: "100%",
-          maxWidth: "680px",
+          maxWidth: "1080px",
           margin: "0 auto",
           padding: "16px",
           display: "flex",
@@ -1044,10 +1132,12 @@ export default function ReceptionCheckinPage() {
       >
         {/* Large Camera Viewport */}
         <div
+          data-testid="checkin-camera-viewport"
           style={{
             position: "relative",
             width: "100%",
-            aspectRatio: "4/3",
+            height: "min(62vh, 580px)",
+            minHeight: "300px",
             backgroundColor: "#000",
             borderRadius: "16px",
             overflow: "hidden",
@@ -1403,7 +1493,7 @@ export default function ReceptionCheckinPage() {
               letterSpacing: "1.5px",
               textTransform: "uppercase",
               opacity: 0.95,
-              marginBottom: "8px",
+              marginBottom: "10px",
             }}
           >
             {lastResult.result === "SUCCESS"
@@ -1412,6 +1502,29 @@ export default function ReceptionCheckinPage() {
               ? "ĐÃ CHECK-IN RỒI"
               : "MÃ KHÔNG HỢP LỆ"}
           </div>
+
+          {/* Small Guest Avatar Thumbnail (BT-17) */}
+          {(lastResult.receptionAvatarUrl || lastResult.avatarUrl) && (
+            <div
+              data-testid="checkin-result-avatar"
+              style={{
+                width: "84px",
+                height: "84px",
+                borderRadius: "50%",
+                overflow: "hidden",
+                border: "3px solid rgba(255,255,255,0.92)",
+                boxShadow: "0 8px 24px rgba(0,0,0,0.28)",
+                backgroundColor: "rgba(255,255,255,0.18)",
+                marginBottom: "10px",
+              }}
+            >
+              <img
+                src={(lastResult.receptionAvatarUrl || lastResult.avatarUrl) as string}
+                alt={lastResult.fullName || "Ảnh khách mời"}
+                style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+              />
+            </div>
+          )}
 
           {/* Large Guest Name */}
           {lastResult.fullName && (
@@ -1515,13 +1628,13 @@ export default function ReceptionCheckinPage() {
               position: "absolute",
               bottom: "24px",
               fontSize: "13px",
-              opacity: 0.85,
-              fontWeight: 600,
+              opacity: 0.9,
+              fontWeight: 700,
             }}
           >
-            {lastResult.result === "ALREADY_CHECKED_IN"
-              ? "Chạm màn hình để đóng và quét tiếp"
-              : "Tự động quay lại quét tiếp sau 2 giây (chạm màn hình để đóng ngay)"}
+            {lastResult.result === "SUCCESS"
+              ? "Tự động quay lại quét tiếp sau 2 giây (chạm màn hình để đóng ngay)"
+              : "Chạm màn hình để đóng và quét tiếp"}
           </div>
         </div>
       )}
@@ -1652,31 +1765,94 @@ export default function ReceptionCheckinPage() {
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "flex-start",
+                    gap: "12px",
                   }}
                 >
-                  <div>
-                    <div style={{ fontSize: "17px", fontWeight: "bold" }}>
-                      {manualLookupData.fullName}
-                    </div>
-                    <div style={{ fontSize: "13px", color: "#94A3B8", marginTop: "2px" }}>
-                      SĐT: {manualLookupData.phoneMasked} • Sàn: {manualLookupData.agencyName}
-                    </div>
-                    <div style={{ fontSize: "12px", color: "#00D2D3", marginTop: "4px" }}>
-                      Mã vé: {manualLookupData.ticketCode}
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: "12px", minWidth: 0 }}>
+                    {manualLookupData.avatarUrl ? (
+                      <div
+                        data-testid="manual-lookup-avatar"
+                        style={{
+                          width: "48px",
+                          height: "48px",
+                          borderRadius: "50%",
+                          overflow: "hidden",
+                          border: "2px solid #00D2D3",
+                          backgroundColor: "#0F172A",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <img
+                          src={manualLookupData.avatarUrl}
+                          alt={manualLookupData.fullName}
+                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        data-testid="manual-lookup-avatar-fallback"
+                        style={{
+                          width: "48px",
+                          height: "48px",
+                          borderRadius: "50%",
+                          border: "1px solid #475569",
+                          backgroundColor: "#0F172A",
+                          color: "#94A3B8",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontWeight: 800,
+                          fontSize: "15px",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {(manualLookupData.fullName || "K").trim().slice(0, 1).toUpperCase()}
+                      </div>
+                    )}
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: "17px", fontWeight: "bold" }}>
+                        {manualLookupData.fullName}
+                      </div>
+                      <div style={{ fontSize: "13px", color: "#94A3B8", marginTop: "2px" }}>
+                        SĐT: {manualLookupData.phoneMasked} • Sàn: {manualLookupData.agencyName}
+                      </div>
+                      <div style={{ fontSize: "12px", color: "#00D2D3", marginTop: "4px" }}>
+                        Mã vé: {manualLookupData.ticketCode}
+                      </div>
                     </div>
                   </div>
-                  <span
-                    style={{
-                      padding: "3px 10px",
-                      borderRadius: "12px",
-                      fontSize: "11px",
-                      fontWeight: "bold",
-                      backgroundColor: manualLookupData.attendeeType.colorHex,
-                      color: "#fff",
-                    }}
-                  >
-                    {manualLookupData.attendeeType.name}
-                  </span>
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px", flexShrink: 0 }}>
+                    <span
+                      style={{
+                        padding: "3px 10px",
+                        borderRadius: "12px",
+                        fontSize: "11px",
+                        fontWeight: "bold",
+                        backgroundColor: manualLookupData.attendeeType.colorHex,
+                        color: "#fff",
+                      }}
+                    >
+                      {manualLookupData.attendeeType.name}
+                    </span>
+                    {(() => {
+                      const st = getRegistrationStatusBadge(manualLookupData.status);
+                      return (
+                        <span
+                          data-testid="manual-lookup-status"
+                          style={{
+                            padding: "3px 10px",
+                            borderRadius: "12px",
+                            fontSize: "11px",
+                            fontWeight: 700,
+                            backgroundColor: st.bg,
+                            color: st.color,
+                          }}
+                        >
+                          {st.label}
+                        </span>
+                      );
+                    })()}
+                  </div>
                 </div>
 
                 {manualLookupData.status === "PENDING_APPROVAL" ? (
@@ -2124,7 +2300,7 @@ export default function ReceptionCheckinPage() {
                 </div>
               )}
 
-              {(eventConfig.slotsEnabled || timeSlots.length > 0) && timeSlots.length > 0 && (
+              {eventConfig.slotsEnabled && timeSlots.length > 0 && (
                 <div>
                   <label
                     style={{

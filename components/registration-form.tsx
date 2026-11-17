@@ -98,11 +98,12 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     ? eventData.formConfig.customFields.filter((f: any) => f && f.key && f.enabled !== false)
     : [];
 
-  // Core 5 form fields
+  // Core fields & explicit required selections
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [agencyId, setAgencyId] = useState("");
+  const [attendeeTypeId, setAttendeeTypeId] = useState("");
   const [timeSlotId, setTimeSlotId] = useState(
     timeSlots.find((s) => s.capacityLeft === null || s.capacityLeft > 0)?.id ||
       timeSlots[0]?.id ||
@@ -111,11 +112,6 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
 
   // Advanced / optional fields collapsed inside "Thêm thông tin" (default closed)
   const [showMoreInfo, setShowMoreInfo] = useState(false);
-  const [attendeeTypeId, setAttendeeTypeId] = useState(
-    displayAttendeeTypes.find((t) => t.code === "KHACH")?.id ||
-      displayAttendeeTypes[0]?.id ||
-      ""
-  );
   const [plannedGuestCount, setPlannedGuestCount] = useState(0);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
@@ -434,6 +430,14 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       ? Math.min(10, Math.max(0, effectiveSeatsLeft - 1))
       : 10;
 
+  const customSubmitLabel =
+    typeof eventData.formConfig?.submitLabel === "string"
+      ? eventData.formConfig.submitLabel.trim()
+      : "";
+  const submitButtonLabel = customSubmitLabel || "Đăng ký & Nhận thiệp mời";
+  const showRemainingCapacity =
+    eventData.formConfig?.showRemainingCapacity !== false && event.capacityLeft !== null;
+
   return (
     <div
       ref={containerRef}
@@ -593,6 +597,21 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       {/* Main Registration Form */}
       {!isClosed && !resultState && (
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          {showRemainingCapacity && (
+            <div
+              data-testid="form-capacity-left-banner"
+              className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700"
+            >
+              <span>Số chỗ còn lại</span>
+              <span
+                className="font-bold tabular-nums"
+                style={{ color: primaryColor }}
+              >
+                Còn {event.capacityLeft} chỗ
+              </span>
+            </div>
+          )}
+
           {globalError && (
             <div
               role="alert"
@@ -756,6 +775,66 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             </div>
           )}
 
+          {/* Loại người tham dự * (chỉ hiện các loại khách cho phép tự chọn, không mặc định sẵn) */}
+          {displayAttendeeTypes.length > 0 && (
+            <div>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                Loại người tham dự <span className="text-rose-500">*</span>
+              </label>
+              <div
+                role="radiogroup"
+                aria-label="Loại người tham dự"
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+              >
+                {displayAttendeeTypes.map((type) => {
+                  const isSelected = attendeeTypeId === type.id;
+                  return (
+                    <button
+                      type="button"
+                      key={type.id}
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => {
+                        setAttendeeTypeId(type.id);
+                        setErrors((prev) => {
+                          if (!prev.attendeeTypeId) return prev;
+                          const next = { ...prev };
+                          delete next.attendeeTypeId;
+                          return next;
+                        });
+                      }}
+                      className={`flex items-center px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                        isSelected
+                          ? "border-slate-900 bg-slate-100 text-slate-900 shadow-sm"
+                          : errors.attendeeTypeId
+                          ? "border-rose-300 bg-white text-slate-700 hover:border-rose-400"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`w-4 h-4 rounded-full mr-2 flex-shrink-0 border flex items-center justify-center ${
+                          isSelected ? "border-slate-900 bg-white" : "border-slate-300 bg-white"
+                        }`}
+                      >
+                        {isSelected && (
+                          <span
+                            className="w-2 h-2 rounded-full"
+                            style={{ backgroundColor: type.colorHex || primaryColor }}
+                          />
+                        )}
+                      </span>
+                      <span className="truncate">{type.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {errors.attendeeTypeId && (
+                <p className="mt-1 text-xs text-rose-600">{errors.attendeeTypeId}</p>
+              )}
+            </div>
+          )}
+
           {/* Mục thu gọn "Thêm thông tin" (mặc định đóng) */}
           <details
             open={showMoreInfo}
@@ -765,8 +844,8 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             <summary className="flex items-center justify-between px-4 py-3 cursor-pointer select-none text-sm font-semibold text-slate-700 hover:text-slate-900 list-none">
               <span>
                 {eventData.companionsEnabled
-                  ? "Thêm thông tin (loại khách, người đi cùng, ảnh đại diện…)"
-                  : "Thêm thông tin (loại khách, ảnh đại diện…)"}
+                  ? "Thêm thông tin (người đi cùng, ảnh đại diện…)"
+                  : "Thêm thông tin (ảnh đại diện…)"}
               </span>
               <span
                 aria-hidden="true"
@@ -777,38 +856,6 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             </summary>
 
             <div className="px-4 pb-4 pt-2 border-t border-slate-200/80 space-y-4 bg-white">
-              {/* Loại người tham dự (chỉ hiện Sale / Khách / Đối tác tự chọn) */}
-              <div>
-                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                  Loại người tham dự
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {displayAttendeeTypes.map((type) => {
-                    const isSelected = attendeeTypeId === type.id;
-                    return (
-                      <button
-                        type="button"
-                        key={type.id}
-                        onClick={() => setAttendeeTypeId(type.id)}
-                        className={`flex items-center px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-all ${
-                          isSelected
-                            ? "border-slate-900 bg-slate-100 text-slate-900 shadow-sm"
-                            : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                        }`}
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full mr-2 flex-shrink-0"
-                          style={{ backgroundColor: type.colorHex }}
-                        />
-                        <span className="truncate">{type.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {errors.attendeeTypeId && (
-                  <p className="mt-1 text-xs text-rose-600">{errors.attendeeTypeId}</p>
-                )}
-              </div>
 
               {/* Số người đi cùng dự kiến */}
               {eventData.companionsEnabled && (
@@ -1046,7 +1093,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                   <span>Đang xử lý đăng ký…</span>
                 </span>
               ) : (
-                "Đăng ký ngay"
+                submitButtonLabel
               )}
             </button>
             {primaryConsentRequired && !Boolean(consents["EVENT_PROCESSING"]) && (

@@ -5,6 +5,7 @@ export interface LcdWelcomeMessage {
   id: string;
   registrationId: string;
   eventId: string;
+  ticketCode?: string | null;
   fullName: string;
   agencyName: string;
   attendeeTypeName: string;

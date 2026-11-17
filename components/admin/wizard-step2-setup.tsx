@@ -45,6 +45,8 @@ export interface CustomFormField {
 export interface WizardFormConfig {
   requireSaleCode: boolean;
   requireAgency: boolean;
+  showRemainingCapacity?: boolean;
+  submitLabel?: string;
   customFields: CustomFormField[];
 }
 
@@ -980,6 +982,16 @@ export function WizardStep2Setup({
             />
             <span>Bắt buộc chọn Sàn</span>
           </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={formConfig.showRemainingCapacity !== false}
+              onChange={(e) =>
+                setFormConfig({ ...formConfig, showRemainingCapacity: e.target.checked })
+              }
+            />
+            <span>Hiển thị số chỗ còn lại</span>
+          </label>
           <div className="space-y-1">
             <div className="flex items-center">
               <label className="flex items-center gap-2 cursor-pointer">
@@ -996,6 +1008,23 @@ export function WizardStep2Setup({
               Sale nhập mã này khi đăng ký — dùng để biết khách của sale nào.
             </p>
           </div>
+        </div>
+
+        <div className="pt-1">
+          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+            Nhãn nút gửi form đăng ký (tuỳ chọn)
+          </label>
+          <input
+            type="text"
+            maxLength={60}
+            value={formConfig.submitLabel || ""}
+            onChange={(e) => setFormConfig({ ...formConfig, submitLabel: e.target.value })}
+            placeholder="Đăng ký & Nhận thiệp mời"
+            className="w-full sm:max-w-sm px-3 py-2 text-xs rounded-lg border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
+          />
+          <p className="text-[11px] text-slate-500 mt-1">
+            Để trống sẽ hiển thị mặc định &ldquo;Đăng ký &amp; Nhận thiệp mời&rdquo;.
+          </p>
         </div>
 
         {(formConfig.customFields || []).length > 0 && (

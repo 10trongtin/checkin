@@ -149,6 +149,8 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   const [formConfig, setFormConfig] = useState<WizardFormConfig>({
     requireSaleCode: false,
     requireAgency: true,
+    showRemainingCapacity: true,
+    submitLabel: "",
     customFields: [],
   });
   const [confirmImportLater, setConfirmImportLater] = useState(false);
@@ -162,6 +164,8 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   const [customLayout, setCustomLayout] = useState<CustomInvitationLayout>(
     DEFAULT_CUSTOM_INVITATION_LAYOUT
   );
+  const [savedInvitationConfig, setSavedInvitationConfig] = useState<Record<string, any>>({});
+  const [emailCheckStatus, setEmailCheckStatus] = useState<"NONE" | "TESTED" | "SKIPPED">("NONE");
   const [isTemplateLocked, setIsTemplateLocked] = useState(false);
   const [activeRegistrationCount, setActiveRegistrationCount] = useState(0);
   const [reminder24h, setReminder24h] = useState(true);
@@ -172,9 +176,13 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   // Step 4 State
   const [welcomeDuration, setWelcomeDuration] = useState(10);
   const [standbyMessage, setStandbyMessage] = useState("Chào mừng Quý khách đến với sự kiện");
+  const [showStandbyStats, setShowStandbyStats] = useState(true);
+  const [showRecentCheckins, setShowRecentCheckins] = useState(true);
   const [assignedReceptionistsCount, setAssignedReceptionistsCount] = useState(0);
   const [confirmAssignReceptionistLater, setConfirmAssignReceptionistLater] = useState(false);
   const [hasLcdToken, setHasLcdToken] = useState(true);
+  const [effectivePrimaryDomain, setEffectivePrimaryDomain] = useState<string>("");
+  const [deadlineManuallyEdited, setDeadlineManuallyEdited] = useState(false);
   const [issuedLcdUrl, setIssuedLcdUrl] = useState<string | null>(null);
   const [copiedLcdUrl, setCopiedLcdUrl] = useState(false);
   const [lcdBusy, setLcdBusy] = useState(false);
@@ -288,21 +296,25 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     setName(ev.name);
     setSlug(ev.slug);
     setLocation(ev.location);
-    if (ev.startsAt) setStartsAt(toVietnamDatetimeLocalInput(ev.startsAt));
+    const loadedStartsAt = ev.startsAt ? toVietnamDatetimeLocalInput(ev.startsAt) : "";
+    if (loadedStartsAt) setStartsAt(loadedStartsAt);
     if (ev.endsAt) setEndsAt(toVietnamDatetimeLocalInput(ev.endsAt));
     if (ev.registrationDeadline) {
-      setRegistrationDeadline(toVietnamDatetimeLocalInput(ev.registrationDeadline));
-    } else if (ev.startsAt) {
-      setRegistrationDeadline(toVietnamDatetimeLocalInput(ev.startsAt));
+      const loadedDeadline = toVietnamDatetimeLocalInput(ev.registrationDeadline);
+      setRegistrationDeadline(loadedDeadline);
+      setDeadlineManuallyEdited(Boolean(loadedStartsAt && loadedDeadline !== loadedStartsAt));
+    } else if (loadedStartsAt) {
+      setRegistrationDeadline(loadedStartsAt);
+      setDeadlineManuallyEdited(false);
     }
     setCapacity(ev.capacity ?? "");
     setTicketPrefix(ev.ticketPrefix || "PCT");
     setDescription(ev.description || "");
     setCoverImageUrl(ev.coverImageUrl || "");
     setPresetKey(ev.presetKey || "SU_KIEN_MO");
-    setRegistrationMode(ev.registrationMode);
-    setSlotsEnabled(ev.slotsEnabled);
-    setCompanionsEnabled(ev.companionsEnabled);
+    setRegistrationMode(ev.registrationMode || "OPEN");
+    setSlotsEnabled(Boolean(ev.slotsEnabled));
+    setCompanionsEnabled(Boolean(ev.companionsEnabled));
 
     const bo =
       typeof ev.brandOverride === "object" && ev.brandOverride ? (ev.brandOverride as any) : null;
@@ -334,6 +346,9 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     setFormConfig({
       requireSaleCode: Boolean(fc.requireSaleCode),
       requireAgency: fc.requireAgency !== undefined ? Boolean(fc.requireAgency) : true,
+      showRemainingCapacity:
+        fc.showRemainingCapacity !== undefined ? Boolean(fc.showRemainingCapacity) : true,
+      submitLabel: typeof fc.submitLabel === "string" ? fc.submitLabel : "",
       customFields: Array.isArray(fc.customFields) ? fc.customFields : [],
     });
 
@@ -346,6 +361,13 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
       typeof ev.invitationConfig === "object" && ev.invitationConfig
         ? (ev.invitationConfig as any)
         : {};
+    setSavedInvitationConfig(invCfg);
+    const persistedEmailStatus = invCfg.emailCheckState?.status;
+    setEmailCheckStatus(
+      persistedEmailStatus === "TESTED" || persistedEmailStatus === "SKIPPED"
+        ? persistedEmailStatus
+        : "NONE"
+    );
     if (invCfg.templateId) setSelectedTemplateId(invCfg.templateId);
     if (data.invitationTemplateKey) setSelectedTemplateKey(data.invitationTemplateKey);
     setTemplateMode(invCfg.templateMode === "CUSTOM_IMAGE" ? "CUSTOM_IMAGE" : "SYSTEM");
@@ -366,14 +388,24 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
       setDestinationUrl(data.integration.destinationUrl || "");
     }
 
+    if (data.effectiveUrls?.landingUrl) {
+      setEffectivePrimaryDomain(String(data.effectiveUrls.landingUrl));
+    }
+
     const lcd = typeof ev.lcdConfig === "object" && ev.lcdConfig ? (ev.lcdConfig as any) : {};
     if (lcd.welcomeDurationSeconds) setWelcomeDuration(Number(lcd.welcomeDurationSeconds));
     if (lcd.standbyMessage) setStandbyMessage(String(lcd.standbyMessage));
+    setShowStandbyStats(lcd.showStandbyStats !== false);
+    setShowRecentCheckins(lcd.showRecentCheckins !== false);
     setHasLcdToken(Boolean(lcd.hasToken));
 
     const recepCount = Number(data.assignedReceptionistsCount ?? 0);
     setAssignedReceptionistsCount(recepCount);
-    if (recepCount > 0) setConfirmAssignReceptionistLater(false);
+    if (recepCount > 0) {
+      setConfirmAssignReceptionistLater(false);
+    } else {
+      setConfirmAssignReceptionistLater(Boolean(lcd.confirmAssignReceptionistLater));
+    }
 
     if (ev.status !== "DRAFT") {
       setHighestReachedStep(5);
@@ -851,7 +883,16 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
         },
       };
 
-      // Only persist template & custom layout via regular PATCH before template lock (§19.2)
+      const emailGatePayload =
+        emailCheckStatus === "TESTED" || emailCheckStatus === "SKIPPED"
+          ? {
+              status: emailCheckStatus,
+              updatedAt: new Date().toISOString(),
+            }
+          : savedInvitationConfig?.emailCheckState;
+
+      // Only persist template & custom layout via regular PATCH before template lock (§19.2);
+      // when locked, keep existing template fields intact while updating emailCheckState (BT-32).
       if (!isTemplateLocked && (selectedTemplateId || templateMode === "CUSTOM_IMAGE")) {
         patchBody.invitationConfig =
           templateMode === "CUSTOM_IMAGE"
@@ -860,11 +901,18 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                 templateMode: "CUSTOM_IMAGE",
                 customBackgroundUrl,
                 customLayout,
+                ...(emailGatePayload ? { emailCheckState: emailGatePayload } : {}),
               }
             : {
                 templateId: selectedTemplateId,
                 templateMode: "SYSTEM",
+                ...(emailGatePayload ? { emailCheckState: emailGatePayload } : {}),
               };
+      } else if (emailGatePayload) {
+        patchBody.invitationConfig = {
+          ...savedInvitationConfig,
+          emailCheckState: emailGatePayload,
+        };
       }
 
       const evRes = await fetch(`/api/admin/events/${eventId}`, {
@@ -936,6 +984,10 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           lcdConfig: {
             welcomeDurationSeconds: welcomeDuration,
             standbyMessage,
+            showStandbyStats,
+            showRecentCheckins,
+            confirmAssignReceptionistLater:
+              assignedReceptionistsCount === 0 ? Boolean(confirmAssignReceptionistLater) : false,
           },
         }),
       });
@@ -1114,19 +1166,19 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     3:
       Boolean(eventId) &&
       (templateMode === "CUSTOM_IMAGE" || Boolean(selectedTemplateId || selectedTemplateKey)) &&
+      (emailCheckStatus === "TESTED" || emailCheckStatus === "SKIPPED") &&
       (!integrationEnabled || /^https:\/\//i.test(destinationUrl.trim())),
     4:
       Boolean(eventId) &&
       welcomeDuration >= 5 &&
       welcomeDuration <= 30 &&
-      (eventStatus !== "DRAFT" ||
-        assignedReceptionistsCount > 0 ||
-        confirmAssignReceptionistLater),
+      (assignedReceptionistsCount > 0 || confirmAssignReceptionistLater),
     5: isPublished || eventStatus === "OPEN",
   };
   const canNavigateToStep = (targetNum: number) => {
     if (targetNum === step) return true;
-    if (targetNum <= highestReachedStep) return eventId !== null || targetNum === 1;
+    if (targetNum === 1) return true;
+    if (targetNum <= highestReachedStep) return eventId !== null;
     return false;
   };
 
@@ -1310,6 +1362,28 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
         </div>
       )}
 
+      {!eventId && step > 1 && (
+        <div
+          data-testid="wizard-new-step-notice"
+          className="bg-amber-50 border border-amber-200 text-amber-950 rounded-2xl p-5 mb-6 flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div>
+            <div className="font-bold">Đang mở trước Bước {step} (sự kiện chưa lưu Bước 1)</div>
+            <p className="text-[11px] text-amber-900 mt-0.5">
+              Bạn có thể xem cấu hình trước hoặc quay lại Bước 1 để nhập thông tin và tạo sự kiện.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStep(1)}
+            className="px-4 py-2 rounded-xl font-bold text-white cursor-pointer"
+            style={{ backgroundColor: "#0A2969" }}
+          >
+            ← Quay lại Bước 1
+          </button>
+        </div>
+      )}
+
       {/* STEP 1: Thông tin sự kiện + Chọn loại sự kiện */}
       {step === 1 && (
         <form
@@ -1425,7 +1499,13 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
               <input
                 type="datetime-local"
                 value={startsAt}
-                onChange={(e) => setStartsAt(e.target.value)}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setStartsAt(nextStart);
+                  if (!deadlineManuallyEdited || !registrationDeadline || registrationDeadline === startsAt) {
+                    setRegistrationDeadline(nextStart);
+                  }
+                }}
                 className={`w-full px-3.5 py-2.5 text-xs rounded-xl border focus:outline-hidden focus:ring-2 focus:ring-blue-800 ${
                   showInlineErrors && step1FieldErrors.startsAt
                     ? "border-rose-500 ring-1 ring-rose-500"
@@ -1519,34 +1599,76 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Ký hiệu đầu mã vé (tối đa 5 ký tự)
-              </label>
-              <input
-                type="text"
-                maxLength={5}
-                placeholder="VD: PCT"
-                value={ticketPrefix}
-                onChange={(e) => setTicketPrefix(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800 font-mono font-bold"
-              />
-              <p className="text-[11px] text-slate-500 mt-1">
-                VD: PCT sẽ tạo mã vé dạng PCT-8K2F9A. Không đổi được sau khi mở đăng ký.
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
                 Hạn chót đóng đăng ký (giờ Việt Nam)
               </label>
               <input
                 type="datetime-local"
                 value={registrationDeadline}
-                onChange={(e) => setRegistrationDeadline(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setRegistrationDeadline(val);
+                  setDeadlineManuallyEdited(Boolean(val && val !== startsAt));
+                }}
                 className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
               />
               <p className="text-[11px] text-slate-500 mt-1">
-                Sau giờ này form công khai sẽ tự đóng; mặc định lấy theo giờ bắt đầu.
+                Sau giờ này form công khai sẽ tự đóng; mặc định tự bám theo giờ bắt đầu.
               </p>
+            </div>
+
+            <div className="md:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+              <div className="text-xs font-bold text-slate-900">
+                Thông số kỹ thuật hệ thống tự sinh (không cần tự nhập)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                <div className="bg-white rounded-lg border border-slate-200 px-3 py-2">
+                  <div className="text-slate-500">Đường dẫn sự kiện (slug)</div>
+                  <div className="font-mono font-bold text-slate-900 mt-0.5 truncate">
+                    {slug ? `✓ Đã xong: ${slug}` : "✓ Tự sinh khi lưu Bước 1"}
+                  </div>
+                </div>
+                <div className="bg-white rounded-lg border border-slate-200 px-3 py-2">
+                  <div className="text-slate-500">Tên miền / Link đăng ký</div>
+                  <div className="font-mono font-bold text-slate-900 mt-0.5 truncate">
+                    {effectivePrimaryDomain
+                      ? `✓ ${effectivePrimaryDomain}`
+                      : slug
+                      ? `✓ /e/${slug}`
+                      : "✓ Tự gán subdomain khi lưu"}
+                  </div>
+                </div>
+                <div className="bg-white rounded-lg border border-slate-200 px-3 py-2">
+                  <div className="text-slate-500">Mã mở màn hình chào</div>
+                  <div className="font-semibold text-emerald-800 mt-0.5">
+                    {eventId
+                      ? hasLcdToken
+                        ? "✓ Đã tự sinh & đang hoạt động"
+                        : "Đã ngắt kết nối (cấp lại ở Bước 4)"
+                      : "✓ Tự sinh tự động khi lưu"}
+                  </div>
+                </div>
+              </div>
+              <details className="pt-1">
+                <summary className="text-[11px] font-semibold text-slate-600 cursor-pointer hover:text-slate-900">
+                  Tuỳ chọn kỹ thuật nâng cao (Tiền tố mã vé: <span className="font-mono">{ticketPrefix || "PCT"}</span>)
+                </summary>
+                <div className="mt-2 max-w-xs">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Ký hiệu đầu mã vé (tối đa 5 ký tự)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={5}
+                    placeholder="VD: PCT"
+                    value={ticketPrefix}
+                    onChange={(e) => setTicketPrefix(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-800 font-mono font-bold"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Hệ thống tự dùng mặc định {ticketPrefix || "PCT"} (VD: {ticketPrefix || "PCT"}-8K2F9A). Không đổi được sau khi mở đăng ký.
+                  </p>
+                </div>
+              </details>
             </div>
 
             <div>
@@ -1980,6 +2102,8 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           setIntegrationEnabled={setIntegrationEnabled}
           destinationUrl={destinationUrl}
           setDestinationUrl={setDestinationUrl}
+          emailCheckStatus={emailCheckStatus}
+          setEmailCheckStatus={setEmailCheckStatus}
           loading={loading}
           returnToReview={returnToReview}
           onPrev={() => {
@@ -2068,8 +2192,26 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                 className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
               />
               <p className="text-[11px] text-slate-500 mt-1">
-                Hiện ở màn hình chào TV khi chưa có lượt khách mới vừa quét mã.
+                Hiện ở màn hình chờ khi chưa có lượt khách mới vừa quét mã.
               </p>
+              <div className="flex flex-wrap gap-4 text-xs pt-2.5">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showStandbyStats}
+                    onChange={(e) => setShowStandbyStats(e.target.checked)}
+                  />
+                  <span>Hiển thị tổng đã đăng ký / đã check-in trên màn hình chờ</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showRecentCheckins}
+                    onChange={(e) => setShowRecentCheckins(e.target.checked)}
+                  />
+                  <span>Hiển thị danh sách 3–5 người vừa check-in trên màn hình chờ</span>
+                </label>
+              </div>
             </div>
 
             {/* Receptionist Assignment Status (§10.3 step 4) */}
@@ -2105,30 +2247,21 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
               )}
             </div>
 
-            {/* Mã mở màn hình chào (§10.2, API #38 — token chỉ hiện 1 lần lúc tạo/xoay) */}
+            {/* Mã mở màn hình chào (§10.2, §10.3 Bước 4, API #38 — không dùng từ token) */}
             {eventId && (
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-bold text-slate-900">
-                      Màn hình chào TV tại sảnh (LCD)
+                      Mã mở màn hình chào
                     </div>
                     <div className="text-[11px] text-slate-600 mt-0.5">
                       {hasLcdToken
-                        ? "Đã có link mở màn hình chào đang hoạt động (chỉ hiển thị mã TV 1 lần lúc cấp mới)."
-                        : "Đã ngắt kết nối hoặc chưa cấp link cho TV ngoài — hãy cấp link mới nếu dùng trên TV riêng."}
+                        ? "Đã có mã mở màn hình chào đang hoạt động (chỉ hiển thị 1 lần lúc cấp mới). Dùng nút «Mở màn chào» ở thanh trên để mở ngay."
+                        : "Đã ngắt kết nối hoặc chưa cấp mã mở màn hình chào cho màn hình ngoài — hãy cấp link mới nếu hiển thị trên thiết bị riêng."}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <a
-                      href={`/api/admin/events/${eventId}/lcd-open`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white shadow-xs hover:opacity-95"
-                      style={{ backgroundColor: "#0A2969" }}
-                    >
-                      🖥️ Mở màn chào
-                    </a>
                     {userRole === "ADMIN" && (
                       <button
                         type="button"
@@ -2364,22 +2497,57 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
             ? "Ban tổ chức duyệt mới phát vé"
             : "Theo danh sách mời";
 
-        const card1Issue = Boolean(step1Blocker);
-        const card2Issue =
-          activeAgenciesCount === 0 ||
-          (slotsEnabled && activeSlotsCount === 0) ||
-          (registrationMode === "INVITE_ONLY" && inviteCount === 0 && !confirmImportLater);
-        const card3Issue = Boolean(
-          integrationEnabled && (!destinationUrl.trim() || !/^https:\/\//i.test(destinationUrl.trim()))
-        );
-        const card4Issue =
-          welcomeDuration < 5 ||
-          welcomeDuration > 30 ||
-          (eventStatus === "DRAFT" &&
-            assignedReceptionistsCount === 0 &&
-            !confirmAssignReceptionistLater);
+        const missing1: string[] = [];
+        if (step1FieldErrors.name) missing1.push(step1FieldErrors.name);
+        if (step1FieldErrors.startsAt) missing1.push(step1FieldErrors.startsAt);
+        if (step1FieldErrors.endsAt) missing1.push(step1FieldErrors.endsAt);
+        if (step1FieldErrors.location) missing1.push(step1FieldErrors.location);
+        if (step1FieldErrors.capacity) missing1.push(step1FieldErrors.capacity);
+        if (step1FieldErrors.coverImageUrl) missing1.push(step1FieldErrors.coverImageUrl);
+        if (step1FieldErrors.brandLogoUrl) missing1.push(step1FieldErrors.brandLogoUrl);
+        if (step1FieldErrors.brandPrimaryColor) missing1.push(step1FieldErrors.brandPrimaryColor);
+        if (step1FieldErrors.brandSecondaryColor) missing1.push(step1FieldErrors.brandSecondaryColor);
 
-        const hasAnyReviewIssue = card1Issue || card2Issue || card3Issue || card4Issue;
+        const missing2: string[] = [];
+        if (activeAgenciesCount === 0) missing2.push("Chưa có Sàn nào đang hoạt động");
+        if (slotsEnabled && activeSlotsCount === 0) {
+          missing2.push("Đang bật khung giờ nhưng chưa có khung giờ hoạt động");
+        }
+        if (registrationMode === "INVITE_ONLY" && inviteCount === 0 && !confirmImportLater) {
+          missing2.push("Chưa nhập danh sách mời Excel hoặc chưa tick sẽ nhập sau");
+        }
+
+        const missing3: string[] = [];
+        if (emailCheckStatus === "NONE") {
+          missing3.push("Chưa gửi thử email hoặc xác nhận bỏ qua kiểm tra Email");
+        }
+        if (
+          integrationEnabled &&
+          (!destinationUrl.trim() || !/^https:\/\//i.test(destinationUrl.trim()))
+        ) {
+          missing3.push("Địa chỉ đẩy dữ liệu ngoài chưa hợp lệ");
+        }
+
+        const missing4: string[] = [];
+        if (welcomeDuration < 5 || welcomeDuration > 30) {
+          missing4.push("Thời lượng màn chào phải từ 5 đến 30 giây");
+        }
+        if (assignedReceptionistsCount === 0 && !confirmAssignReceptionistLater) {
+          missing4.push("Chưa gán tài khoản lễ tân hoặc chưa tick sẽ gán sau");
+        }
+
+        const card1Issue = missing1.length > 0;
+        const card2Issue = missing2.length > 0;
+        const card3Issue = missing3.length > 0;
+        const card4Issue = missing4.length > 0;
+
+        const allMissingItems = [
+          ...missing1.map((text) => ({ stepNum: 1, text })),
+          ...missing2.map((text) => ({ stepNum: 2, text })),
+          ...missing3.map((text) => ({ stepNum: 3, text })),
+          ...missing4.map((text) => ({ stepNum: 4, text })),
+        ];
+        const hasAnyReviewIssue = allMissingItems.length > 0;
 
         const goEditFromReview = (
           targetStep: number,
@@ -2490,6 +2658,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
             stepNum: 1,
             title: "Bước 1 — Thông tin sự kiện",
             needsReview: card1Issue,
+            missing: missing1,
             lines: [
               `Tên: ${name.trim() || "Chưa nhập"} (${presetLabel})`,
               `Thời gian: ${
@@ -2506,6 +2675,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
             stepNum: 2,
             title: "Bước 2 — Trường đăng ký & Khách mời",
             needsReview: card2Issue,
+            missing: missing2,
             lines: [
               `Cách đăng ký: ${regModeLabel}`,
               `Trường đang bật: ${enabledFieldsLabels.join(", ")}`,
@@ -2518,10 +2688,17 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
             stepNum: 3,
             title: "Bước 3 — Thiệp mời & Nhắc lịch",
             needsReview: card3Issue,
+            missing: missing3,
             lines: [
               `Mẫu thiệp: ${templateDisplayName}`,
-              `Nhắc lịch: ${reminderSummary}`,
-              `Đẩy dữ liệu ngoài: ${
+              `Kiểm tra Email: ${
+                emailCheckStatus === "TESTED"
+                  ? "Đã gửi thử thành công"
+                  : emailCheckStatus === "SKIPPED"
+                  ? "Đã bỏ qua (dùng cấu hình hiện tại)"
+                  : "Chưa gửi thử hoặc bỏ qua"
+              }`,
+              `Nhắc lịch: ${reminderSummary} • Đẩy ngoài: ${
                 integrationEnabled ? `Đang bật (${destinationUrl || "chưa có link"})` : "Tắt"
               }`,
             ],
@@ -2530,6 +2707,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
             stepNum: 4,
             title: "Bước 4 — Màn hình chào & Lễ tân",
             needsReview: card4Issue,
+            missing: missing4,
             lines: [
               `Thời lượng màn chào: ${welcomeDuration} giây`,
               `Câu chào màn chờ: ${standbyMessage || "Mặc định"}`,
@@ -2557,6 +2735,33 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
 
             {!justPublishedInSession ? (
               <>
+                {allMissingItems.length > 0 && (
+                  <div
+                    data-testid="step5-missing-list"
+                    className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2 text-xs text-amber-950"
+                  >
+                    <div className="font-bold">
+                      Còn thiếu ({allMissingItems.length} mục cần hoàn tất trước khi mở đăng ký):
+                    </div>
+                    <ul className="space-y-1.5">
+                      {allMissingItems.map((item, idx) => (
+                        <li key={`${item.stepNum}-${idx}`} className="flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            • <strong>Bước {item.stepNum}:</strong> {item.text}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => goEditFromReview(item.stepNum)}
+                            className="px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 cursor-pointer"
+                          >
+                            Sửa Bước {item.stepNum}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {/* 4 Summary Cards ("Kiểm tra lại tất cả", §10.3 & §18.15) */}
                 <div className="space-y-3">
                   <div className="text-xs font-bold text-slate-800">
@@ -2596,6 +2801,13 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                             </li>
                           ))}
                         </ul>
+                        {card.missing.length > 0 && (
+                          <div className="pt-1.5 border-t border-amber-200/80 space-y-0.5 text-[11px] font-semibold text-amber-900">
+                            {card.missing.map((m, idx) => (
+                              <div key={idx}>Còn thiếu: {m}</div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

@@ -30,6 +30,9 @@ export async function GET(request: NextRequest) {
           tenantId: schema.events.tenantId,
           slug: schema.events.slug,
           name: schema.events.name,
+          startsAt: schema.events.startsAt,
+          endsAt: schema.events.endsAt,
+          location: schema.events.location,
           slotsEnabled: schema.events.slotsEnabled,
           companionsEnabled: schema.events.companionsEnabled,
           formConfig: schema.events.formConfig,
@@ -112,7 +115,7 @@ export async function GET(request: NextRequest) {
       },
       agencies,
       attendeeTypes,
-      timeSlots,
+      timeSlots: eventMeta?.slotsEnabled ? timeSlots : [],
     });
   } catch (error: any) {
     return NextResponse.json(
