@@ -6,6 +6,8 @@ import { LogoutButton } from "@/components/admin/logout-button";
 import { getSessionPageUser } from "@/lib/auth/context";
 import { isSaasEnabled } from "@/lib/saas/config";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Quản trị sự kiện | Picity Check-in",
 };
@@ -57,7 +59,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   return (
     <div
-      className="min-h-screen bg-slate-50 text-slate-900 overflow-x-hidden"
+      className="min-h-screen bg-slate-50 text-slate-900 overflow-x-clip"
       style={{
         fontFamily: "'Be Vietnam Pro', system-ui, -apple-system, sans-serif",
       }}

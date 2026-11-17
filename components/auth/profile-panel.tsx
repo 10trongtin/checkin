@@ -305,6 +305,7 @@ export function ProfilePanel({ backHref = "/admin/events" }: { backHref?: string
         {!user.mustChangePassword && (
           <Link
             href={effectiveBack}
+            prefetch={false}
             className="inline-flex items-center px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             ← Quay lại làm việc

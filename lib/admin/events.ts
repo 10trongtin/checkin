@@ -1362,6 +1362,7 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
   const regCounts = await db
     .select({
       registered: sql<number>`count(*) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN'))`,
+      registeredPeople: sql<number>`coalesce(sum(1 + coalesce(${schema.registrations.plannedGuestCount}, 0)) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN')), 0)`,
       checkedIn: sql<number>`count(*) filter (where ${schema.registrations.status} = 'CHECKED_IN')`,
       pendingApproval: sql<number>`count(*) filter (where ${schema.registrations.status} = 'PENDING_APPROVAL')`,
       rejected: sql<number>`count(*) filter (where ${schema.registrations.status} = 'REJECTED')`,
@@ -1377,6 +1378,7 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
 
   const stats = regCounts[0] || {
     registered: 0,
+    registeredPeople: 0,
     checkedIn: 0,
     pendingApproval: 0,
     rejected: 0,
@@ -1384,6 +1386,7 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
   };
 
   const registered = Number(stats.registered) || 0;
+  const registeredPeople = Number(stats.registeredPeople) || registered;
   const checkedIn = Number(stats.checkedIn) || 0;
   const notArrived = registered - checkedIn;
   const attendanceRatePct =
@@ -1410,7 +1413,9 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
     const agStats = await db
       .select({
         registered: sql<number>`count(*) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN'))`,
+        registeredPeople: sql<number>`coalesce(sum(1 + coalesce(${schema.registrations.plannedGuestCount}, 0)) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN')), 0)`,
         checkedIn: sql<number>`count(*) filter (where ${schema.registrations.status} = 'CHECKED_IN')`,
+        checkedInPeople: sql<number>`coalesce(sum(coalesce(${schema.registrations.checkedInPartySize}, 1)) filter (where ${schema.registrations.status} = 'CHECKED_IN'), 0)`,
       })
       .from(schema.registrations)
       .where(
@@ -1422,14 +1427,18 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
       );
 
     const agReg = Number(agStats[0]?.registered) || 0;
+    const agRegPeople = Number(agStats[0]?.registeredPeople) || agReg;
     const agCheck = Number(agStats[0]?.checkedIn) || 0;
+    const agCheckPeople = Number(agStats[0]?.checkedInPeople) || agCheck;
     const agRate = agReg > 0 ? Math.round((agCheck / agReg) * 1000) / 10 : null;
 
     byAgency.push({
       agencyId: ag.id,
       agencyName: ag.name,
       registered: agReg,
+      registeredPeople: agRegPeople,
       checkedIn: agCheck,
+      checkedInPeople: agCheckPeople,
       attendanceRatePct: agRate,
     });
   }
@@ -1451,7 +1460,9 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
     const atStats = await db
       .select({
         registered: sql<number>`count(*) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN'))`,
+        registeredPeople: sql<number>`coalesce(sum(1 + coalesce(${schema.registrations.plannedGuestCount}, 0)) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN')), 0)`,
         checkedIn: sql<number>`count(*) filter (where ${schema.registrations.status} = 'CHECKED_IN')`,
+        checkedInPeople: sql<number>`coalesce(sum(coalesce(${schema.registrations.checkedInPartySize}, 1)) filter (where ${schema.registrations.status} = 'CHECKED_IN'), 0)`,
       })
       .from(schema.registrations)
       .where(
@@ -1462,14 +1473,18 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
         )
       );
 
+    const atReg = Number(atStats[0]?.registered) || 0;
+    const atCheck = Number(atStats[0]?.checkedIn) || 0;
     byAttendeeType.push({
       id: at.id,
       code: at.code,
       name: at.name,
       colorHex: at.colorHex,
       quota: at.quota,
-      registered: Number(atStats[0]?.registered) || 0,
-      checkedIn: Number(atStats[0]?.checkedIn) || 0,
+      registered: atReg,
+      registeredPeople: Number(atStats[0]?.registeredPeople) || atReg,
+      checkedIn: atCheck,
+      checkedInPeople: Number(atStats[0]?.checkedInPeople) || atCheck,
     });
   }
 
@@ -1490,7 +1505,9 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
     const slStats = await db
       .select({
         registered: sql<number>`count(*) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN'))`,
+        registeredPeople: sql<number>`coalesce(sum(1 + coalesce(${schema.registrations.plannedGuestCount}, 0)) filter (where ${schema.registrations.status} in ('REGISTERED', 'CHECKED_IN')), 0)`,
         checkedIn: sql<number>`count(*) filter (where ${schema.registrations.status} = 'CHECKED_IN')`,
+        checkedInPeople: sql<number>`coalesce(sum(coalesce(${schema.registrations.checkedInPartySize}, 1)) filter (where ${schema.registrations.status} = 'CHECKED_IN'), 0)`,
       })
       .from(schema.registrations)
       .where(
@@ -1501,12 +1518,16 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
         )
       );
 
+    const slReg = Number(slStats[0]?.registered) || 0;
+    const slCheck = Number(slStats[0]?.checkedIn) || 0;
     byTimeSlot.push({
       id: sl.id,
       label: sl.label,
       capacity: sl.capacity,
-      registered: Number(slStats[0]?.registered) || 0,
-      checkedIn: Number(slStats[0]?.checkedIn) || 0,
+      registered: slReg,
+      registeredPeople: Number(slStats[0]?.registeredPeople) || slReg,
+      checkedIn: slCheck,
+      checkedInPeople: Number(slStats[0]?.checkedInPeople) || slCheck,
     });
   }
 
@@ -1730,6 +1751,7 @@ export async function getAdminEventStats(tenantId: string, eventId: string) {
 
   return {
     registered,
+    registeredPeople,
     checkedIn,
     notArrived,
     attendanceRatePct,

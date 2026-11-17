@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { testSendEmail } from "@/lib/admin/email-settings";
+import { getClientIp } from "@/lib/security/rate-limit";
 
 /**
  * POST /api/admin/events/[id]/test-email (§10.3 Step 3, BT-32)
- * Sends a real test email to the logged-in Admin / Event Manager (or supplied toEmail)
- * and persists emailCheckState = { status: "TESTED" } ONLY when sending succeeds.
+ * Sends a real test email to the logged-in Admin / Event Manager (or supplied toEmail),
+ * logs email_logs (SENT or FAILED) + audit_logs, and persists emailCheckState = { status: "TESTED" }
+ * ONLY when real sending succeeds.
  */
 export async function POST(
   request: NextRequest,
@@ -44,6 +46,7 @@ export async function POST(
     const [event] = await db
       .select({
         id: schema.events.id,
+        name: schema.events.name,
         invitationConfig: schema.events.invitationConfig,
       })
       .from(schema.events)
@@ -57,13 +60,38 @@ export async function POST(
       );
     }
 
-    const result = await testSendEmail(ctx.tenantId, toEmail);
+    const [activeDomain] = await db
+      .select({ id: schema.eventDomains.id })
+      .from(schema.eventDomains)
+      .where(
+        and(
+          eq(schema.eventDomains.eventId, id),
+          eq(schema.eventDomains.tenantId, ctx.tenantId),
+          eq(schema.eventDomains.status, "ACTIVE")
+        )
+      )
+      .orderBy(desc(schema.eventDomains.isPrimary))
+      .limit(1);
+
+    const result = await testSendEmail(ctx.tenantId, toEmail, activeDomain?.id || null, {
+      eventId: id,
+      eventName: event.name,
+      actorUserId: ctx.userId,
+      sentBy: "ADMIN",
+      ip: getClientIp(request),
+    });
 
     if (!result.success) {
       return NextResponse.json(
         {
           success: false,
           message: result.message,
+          emailLogId: result.emailLogId || null,
+          status: result.status || "FAILED",
+          error: {
+            code: "EMAIL_SEND_FAILED",
+            message: result.message,
+          },
         },
         { status: 200 }
       );
@@ -93,6 +121,8 @@ export async function POST(
     return NextResponse.json({
       success: true,
       message: result.message,
+      emailLogId: result.emailLogId || null,
+      status: result.status || "SENT",
       emailCheckState: nextInv.emailCheckState,
     });
   } catch (error: any) {

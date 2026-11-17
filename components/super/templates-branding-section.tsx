@@ -70,7 +70,7 @@ export function SystemTemplatesSection({
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 text-xs">
       <h2 className="text-base font-bold text-slate-900">
-        6. Kho mẫu thiệp mời hệ thống (System Invitation Templates)
+        5.6. Kho mẫu thiệp mời hệ thống (System Invitation Templates)
       </h2>
 
       <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">

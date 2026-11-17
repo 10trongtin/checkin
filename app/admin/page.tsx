@@ -109,6 +109,7 @@ export default function AdminOverviewPage() {
                   ? `/checkin/${quickLinks.latestCheckinEventId}`
                   : "/admin/events"
               }
+              prefetch={false}
               className="inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-800 hover:bg-slate-50 shadow-xs"
             >
               Quét QR

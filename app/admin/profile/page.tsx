@@ -1,6 +1,8 @@
 import React, { Suspense } from "react";
 import { ProfilePanel } from "@/components/auth/profile-panel";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Tài khoản cá nhân | Picity Check-in",
 };

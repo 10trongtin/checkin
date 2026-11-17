@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and, ne } from "drizzle-orm";
 import { encryptSecret } from "@/lib/crypto/encryption";
+import { logAudit } from "@/lib/audit/log";
 import {
   clearSenderDnsVerificationCache,
   doesEmailDomainMatchCustomHost,
@@ -576,37 +577,70 @@ export async function verifyDomainSenderEmailDns(
   };
 }
 
+export interface TestSendEmailOptions {
+  eventId?: string;
+  eventName?: string;
+  actorUserId?: string | null;
+  sentBy?: "ADMIN" | "SYSTEM";
+  ip?: string | null;
+}
+
 /**
- * Sends a test email to verify configuration (§10.5, API #15).
+ * Sends a test email to verify configuration (§10.5, API #15, BT-32).
+ * When `options.eventId` is passed (e.g. Wizard Step 3), always persists a row in `email_logs`
+ * (`SENT` or `FAILED`, `registrationId = null`) and records `email.test.send` in `audit_logs`.
  */
 export async function testSendEmail(
   tenantId: string,
   toEmail: string,
-  eventDomainId?: string | null
-): Promise<{ success: boolean; message: string }> {
+  eventDomainId?: string | null,
+  options?: TestSendEmailOptions
+): Promise<{
+  success: boolean;
+  message: string;
+  emailLogId?: string;
+  status?: "SENT" | "FAILED";
+  provider?: string;
+}> {
   if (!toEmail || !toEmail.includes("@")) {
     return { success: false, message: "Địa chỉ email nhận không hợp lệ" };
   }
 
-  const resolved = await resolveEmailSettings(tenantId, eventDomainId, {
-    forceFreshDnsCheck: true,
-  });
-  const levelLabel =
-    resolved.level === "LEVEL_2"
-      ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
-      : "Mức 1 — Gửi từ địa chỉ mặc định của hệ thống";
+  let resolved: Awaited<ReturnType<typeof resolveEmailSettings>> | null = null;
+  let result: {
+    success: boolean;
+    messageId?: string;
+    errorMessage?: string;
+    provider?: string;
+    fromDomain?: string;
+  } = { success: false, errorMessage: "Chưa thực hiện gửi email" };
 
-  const result = await sendEmailWithProvider(
-    {
-      to: toEmail,
-      fromName: resolved.fromName,
-      fromEmail: resolved.fromEmail,
-      replyTo: resolved.replyTo || undefined,
-      subject: `[Kiểm tra] Thư thử nghiệm cấu hình email Picity Check-in`,
-      html: `
+  const subject = options?.eventName
+    ? `[Kiểm tra] Thư thử nghiệm cấu hình email — ${options.eventName}`
+    : `[Kiểm tra] Thư thử nghiệm cấu hình email Picity Check-in`;
+
+  try {
+    resolved = await resolveEmailSettings(tenantId, eventDomainId, {
+      forceFreshDnsCheck: true,
+    });
+    const levelLabel =
+      resolved.level === "LEVEL_2"
+        ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
+        : "Mức 1 — Gửi từ địa chỉ mặc định của hệ thống";
+
+    result = await sendEmailWithProvider(
+      {
+        to: toEmail,
+        fromName: resolved.fromName,
+        fromEmail: resolved.fromEmail,
+        replyTo: resolved.replyTo || undefined,
+        subject,
+        html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #0A2969;">
           <h2>Kiểm tra kết nối email thành công!</h2>
-          <p>Đây là thư thử nghiệm gửi từ hệ thống Picity Check-in theo cấu hình hiện tại của bạn.</p>
+          <p>Đây là thư thử nghiệm gửi từ hệ thống Picity Check-in theo cấu hình hiện tại của bạn${
+            options?.eventName ? ` cho sự kiện <strong>${options.eventName}</strong>` : ""
+          }.</p>
           <ul>
             <li><strong>Người gửi:</strong> ${resolved.fromName} &lt;${resolved.fromEmail}&gt;</li>
             <li><strong>Mức gửi:</strong> ${levelLabel}</li>
@@ -614,15 +648,82 @@ export async function testSendEmail(
           </ul>
         </div>
       `,
-      text: `Kiểm tra kết nối email thành công! Thư thử nghiệm gửi từ ${resolved.fromName}.`,
-    },
-    resolved
-  );
+        text: `Kiểm tra kết nối email thành công! Thư thử nghiệm gửi từ ${resolved.fromName}.`,
+      },
+      resolved
+    );
+  } catch (err: any) {
+    result = {
+      success: false,
+      errorMessage: err?.message || "Lỗi cấu hình hoặc kết nối nhà cung cấp email",
+      provider: resolved?.providerType,
+      fromDomain: resolved?.fromDomain,
+    };
+  }
+
+  const finalStatus: "SENT" | "FAILED" = result.success ? "SENT" : "FAILED";
+  const nowIso = new Date().toISOString();
+  let emailLogId: string | undefined;
+
+  if (options?.eventId) {
+    try {
+      const [insertedLog] = await db
+        .insert(schema.emailLogs)
+        .values({
+          tenantId,
+          registrationId: null,
+          eventId: options.eventId,
+          type: "INVITATION",
+          toEmail,
+          fromDomain: result.fromDomain || resolved?.fromDomain || null,
+          subject,
+          status: finalStatus,
+          providerMessageId: result.messageId || null,
+          errorMessage: result.success ? null : result.errorMessage || "Lỗi nhà cung cấp email",
+          sentBy: options.sentBy || "ADMIN",
+          sentAt: result.success ? nowIso : null,
+        })
+        .returning({ id: schema.emailLogs.id });
+
+      emailLogId = insertedLog?.id;
+    } catch (logErr: any) {
+      // Do not falsely report email test as cleanly logged if logging failed
+      if (result.success) {
+        return {
+          success: false,
+          status: "FAILED",
+          provider: result.provider || resolved?.providerType,
+          message: `Gửi email qua ${result.provider || resolved?.providerType || "nhà cung cấp"} nhưng không ghi được email_logs: ${logErr?.message || "DB error"}`,
+        };
+      }
+    }
+
+    await logAudit({
+      tenantId,
+      actorUserId: options.actorUserId ?? null,
+      action: "email.test.send",
+      entityType: "event",
+      entityId: options.eventId,
+      detail: {
+        toEmail,
+        fromEmail: resolved?.fromEmail || null,
+        providerType: result.provider || resolved?.providerType || null,
+        level: resolved?.level || null,
+        status: finalStatus,
+        emailLogId: emailLogId || null,
+        errorMessage: result.success ? null : result.errorMessage || "Lỗi nhà cung cấp email",
+      },
+      ip: options.ip ?? null,
+    });
+  }
 
   return {
     success: result.success,
+    status: finalStatus,
+    provider: result.provider || resolved?.providerType,
+    emailLogId,
     message: result.success
-      ? `Email kiểm tra đã được gửi thành công tới ${toEmail} (${resolved.fromEmail})`
+      ? `Email kiểm tra đã được gửi thành công tới ${toEmail} (${resolved?.fromEmail || ""})`
       : `Gửi email kiểm tra thất bại: ${result.errorMessage || "Lỗi nhà cung cấp"}`,
   };
 }

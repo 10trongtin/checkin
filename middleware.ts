@@ -25,6 +25,15 @@ function isJwtExpiredOrNearExpiry(token: string, leewaySeconds = 30): boolean {
   }
 }
 
+const recentRefreshedTokens = new Map<
+  string,
+  { value: { accessToken: string; refreshToken: string; expiresIn: number }; expiresAt: number }
+>();
+const inflightRefreshByToken = new Map<
+  string,
+  Promise<{ accessToken: string; refreshToken: string; expiresIn: number } | null>
+>();
+
 async function refreshSupabaseTokensEdge(
   refreshToken: string
 ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number } | null> {
@@ -32,31 +41,58 @@ async function refreshSupabaseTokensEdge(
   const anonKey = process.env.SUPABASE_ANON_KEY;
   if (!url || !anonKey || !refreshToken) return null;
 
-  try {
-    const res = await fetch(`${url.replace(/\/+$/, "")}/auth/v1/token?grant_type=refresh_token`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: anonKey,
-      },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      access_token?: string;
-      refresh_token?: string;
-      expires_in?: number;
-    };
-    if (!data.access_token || !data.refresh_token) return null;
-    return {
-      accessToken: data.access_token,
-      refreshToken: data.refresh_token,
-      expiresIn: typeof data.expires_in === "number" ? data.expires_in : 3600,
-    };
-  } catch {
-    return null;
+  const cached = recentRefreshedTokens.get(refreshToken);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
   }
+  const existing = inflightRefreshByToken.get(refreshToken);
+  if (existing) {
+    return existing;
+  }
+
+  const reqPromise = (async () => {
+    try {
+      const res = await fetch(`${url.replace(/\/+$/, "")}/auth/v1/token?grant_type=refresh_token`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: anonKey,
+        },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+      };
+      if (!data.access_token || !data.refresh_token) return null;
+      const result = {
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+        expiresIn: typeof data.expires_in === "number" ? data.expires_in : 3600,
+      };
+      recentRefreshedTokens.set(refreshToken, {
+        value: result,
+        expiresAt: Date.now() + 8_000,
+      });
+      if (recentRefreshedTokens.size > 50) {
+        const now = Date.now();
+        for (const [k, v] of recentRefreshedTokens.entries()) {
+          if (v.expiresAt <= now) recentRefreshedTokens.delete(k);
+        }
+      }
+      return result;
+    } catch {
+      return null;
+    } finally {
+      inflightRefreshByToken.delete(refreshToken);
+    }
+  })();
+
+  inflightRefreshByToken.set(refreshToken, reqPromise);
+  return reqPromise;
 }
 
 interface EdgeResolvedHost {

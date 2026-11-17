@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
+import { buildSuperBellAlerts } from "@/lib/super/bell-alerts";
 
 export type SuperTabKey =
   | "overview"
@@ -34,6 +35,7 @@ export function OverviewSection({
   const m = overview?.metrics || {};
   const a = overview?.alerts || {};
   const cron = a.cronHealth || {};
+  const bellAlerts = buildSuperBellAlerts(overview);
 
   return (
     <div className="space-y-6">
@@ -175,8 +177,21 @@ export function OverviewSection({
 
       {/* Actionable Alerts Panel */}
       <div id="super-alerts-panel" className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900">Cảnh báo cần xử lý</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-900">Cảnh báo cần xử lý</h3>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                bellAlerts.length === 0
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  : "bg-rose-50 text-rose-700 border border-rose-200"
+              }`}
+            >
+              {bellAlerts.length === 0
+                ? "0 cảnh báo · Mọi hệ thống đang hoạt động tốt"
+                : `${bellAlerts.length} cảnh báo cần xử lý`}
+            </span>
+          </div>
           <button
             type="button"
             onClick={onRefresh}
@@ -299,6 +314,27 @@ export function OverviewSection({
               Mở Tài khoản
             </button>
           </div>
+
+          {cron?.lastStatus === "ERROR" && (
+            <div className="md:col-span-2 p-4 rounded-xl border border-rose-200 bg-rose-50 flex items-center justify-between gap-3">
+              <div>
+                <div className="font-bold text-rose-900">
+                  [ERROR] Cron job hệ thống thất bại
+                  {cron.lastRunAt ? ` (${formatVietnamTimestamp(cron.lastRunAt)})` : ""}
+                </div>
+                <div className="text-rose-700 mt-0.5">
+                  {cron.lastError || "Kiểm tra nhật ký tại mục Giám sát."}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateTab("ops")}
+                className="px-3 py-1.5 rounded-lg bg-white border border-rose-300 font-bold text-rose-800 hover:bg-rose-100 shrink-0 cursor-pointer"
+              >
+                Mở Giám sát
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

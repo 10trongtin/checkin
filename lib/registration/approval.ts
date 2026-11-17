@@ -358,13 +358,19 @@ export async function listPendingApprovals(eventId: string, tenantId?: string) {
       phone: schema.registrations.phone,
       email: schema.registrations.email,
       agencyId: schema.registrations.agencyId,
+      agencyName: schema.agencies.name,
       attendeeTypeId: schema.registrations.attendeeTypeId,
+      attendeeTypeName: schema.attendeeTypes.name,
       timeSlotId: schema.registrations.timeSlotId,
+      timeSlotLabel: schema.eventTimeSlots.label,
       plannedGuestCount: schema.registrations.plannedGuestCount,
       status: schema.registrations.status,
       createdAt: schema.registrations.createdAt,
     })
     .from(schema.registrations)
+    .leftJoin(schema.agencies, eq(schema.registrations.agencyId, schema.agencies.id))
+    .leftJoin(schema.attendeeTypes, eq(schema.registrations.attendeeTypeId, schema.attendeeTypes.id))
+    .leftJoin(schema.eventTimeSlots, eq(schema.registrations.timeSlotId, schema.eventTimeSlots.id))
     .where(
       and(
         eq(schema.registrations.eventId, eventId),
@@ -374,5 +380,11 @@ export async function listPendingApprovals(eventId: string, tenantId?: string) {
     )
     .orderBy(schema.registrations.createdAt);
 
-  return await query;
+  const rows = await query;
+  return rows.map((r) => ({
+    ...r,
+    agencyName: r.agencyName || "Khách tự do",
+    attendeeTypeName: r.attendeeTypeName || "Khách",
+    timeSlotLabel: r.timeSlotLabel || null,
+  }));
 }

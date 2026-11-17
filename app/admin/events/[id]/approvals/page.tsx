@@ -24,6 +24,7 @@ export default function ApprovalsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [confirmApproveTarget, setConfirmApproveTarget] = useState<PendingItem | null>(null);
 
   async function loadPending() {
     try {
@@ -162,7 +163,7 @@ export default function ApprovalsPage() {
                     <td className="py-3.5 px-4 text-right space-x-2">
                       <button
                         type="button"
-                        onClick={() => handleApprove(item.id)}
+                        onClick={() => setConfirmApproveTarget(item)}
                         disabled={actionLoadingId === item.id}
                         className="px-3 py-1.5 rounded-lg text-xs font-bold text-white shadow-xs cursor-pointer disabled:opacity-50"
                         style={{ backgroundColor: "#0A2969" }}
@@ -182,6 +183,68 @@ export default function ApprovalsPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Dialog before Approving (BT-58) */}
+      {confirmApproveTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-approve-title"
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200 text-xs">
+            <h3 id="confirm-approve-title" className="text-base font-bold text-slate-900">
+              Xác nhận duyệt đăng ký
+            </h3>
+            <p className="text-slate-600 leading-relaxed">
+              Hệ thống sẽ cấp vé QR và gửi email thiệp mời cho khách sau đây. Vui lòng kiểm tra lại thông tin trước khi xác nhận:
+            </p>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1.5">
+              <div>
+                <span className="text-slate-500">Họ và tên:</span>{" "}
+                <strong className="text-slate-900">{confirmApproveTarget.fullName}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500">SĐT:</span>{" "}
+                <span className="font-mono text-slate-800">{confirmApproveTarget.phone}</span>
+              </div>
+              <div>
+                <span className="text-slate-500">Sàn phân phối:</span>{" "}
+                <strong className="text-slate-800">{confirmApproveTarget.agencyName || "Khách tự do"}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500">Khung giờ:</span>{" "}
+                <strong className="text-slate-800">{confirmApproveTarget.timeSlotLabel || "—"}</strong>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmApproveTarget(null)}
+                disabled={actionLoadingId === confirmApproveTarget.id}
+                className="px-4 py-2 rounded-xl border border-slate-200 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Huỷ
+              </button>
+              <button
+                type="button"
+                disabled={actionLoadingId === confirmApproveTarget.id}
+                onClick={async () => {
+                  const targetId = confirmApproveTarget.id;
+                  await handleApprove(targetId);
+                  setConfirmApproveTarget(null);
+                }}
+                className="px-4 py-2 rounded-xl text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                style={{ backgroundColor: "#0A2969" }}
+              >
+                {actionLoadingId === confirmApproveTarget.id
+                  ? "Đang duyệt..."
+                  : "Xác nhận duyệt & cấp vé"}
+              </button>
+            </div>
           </div>
         </div>
       )}

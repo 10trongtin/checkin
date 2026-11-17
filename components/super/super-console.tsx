@@ -663,7 +663,9 @@ export function SuperConsole({
     accounts:
       (summary.pendingInviteUsersCount ?? 0) + (summary.tempLockedUsersCount ?? 0),
     system:
-      (overview?.alerts?.emailErrors24h ?? 0) + (overview?.alerts?.queueIssueCount ?? 0),
+      (overview?.alerts?.emailErrors24h ?? 0) +
+      (overview?.alerts?.queueIssueCount ?? 0) +
+      (overview?.alerts?.cronHealth?.lastStatus === "ERROR" ? 1 : 0),
   };
 
   const bellAlerts = buildSuperBellAlerts(overview);
@@ -1178,6 +1180,12 @@ export function SuperConsole({
           {/* TAB 2: TENANTS LIST (API #21) */}
           {activeTab === "tenants" && (
             <div className="space-y-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">2. Quản lý khách thuê</h2>
+                <p className="text-xs text-slate-500">
+                  Danh sách tổ chức, trạng thái gói, mức sử dụng hạn mức và thao tác tạo/khoá/đổi gói (§10.8 Nhóm 2).
+                </p>
+              </div>
               {/* Clickable 6-stat Tenant Strip (§10.6) */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                 <button
@@ -1541,11 +1549,21 @@ export function SuperConsole({
       )}
 
       {/* TAB 2: SYSTEM SETTINGS 4 GROUPS (API #33) */}
+      {activeTab === "settings" && (
+        <div className="space-y-2">
+          <h2 className="text-lg font-bold text-slate-900">
+            5. Cấu hình hệ thống &amp; Kho mẫu thiệp
+          </h2>
+          <p className="text-xs text-slate-500">
+            Toàn quyền cấu hình SaaS, Email hệ thống, Bảo mật tài khoản, Mặc định vận hành, Thương hiệu mặc định và Kho mẫu thiệp mời (§10.8 Nhóm 5).
+          </p>
+        </div>
+      )}
       {activeTab === "settings" && sysSettings && (
         <form onSubmit={handleSaveSystemSettings} className="space-y-6">
           {/* Group 1: SaaS */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <h2 className="text-base font-bold text-slate-900">1. Cấu hình SaaS &amp; Subdomain</h2>
+            <h3 className="text-base font-bold text-slate-900">5.1. Cấu hình SaaS &amp; Subdomain</h3>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
               <div>
                 <strong>SAAS_ROOT_DOMAIN (biến môi trường):</strong>{" "}
@@ -1620,7 +1638,7 @@ export function SuperConsole({
 
           {/* Group 2: System Email */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <h2 className="text-base font-bold text-slate-900">2. Email hệ thống (scope = SYSTEM) &amp; Mẫu thư</h2>
+            <h3 className="text-base font-bold text-slate-900">5.2. Email hệ thống (scope = SYSTEM) &amp; Mẫu thư</h3>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Nhà cung cấp</label>
@@ -1758,7 +1776,7 @@ export function SuperConsole({
 
           {/* Group 3: Security */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <h2 className="text-base font-bold text-slate-900">3. Bảo mật tài khoản</h2>
+            <h3 className="text-base font-bold text-slate-900">5.3. Bảo mật tài khoản</h3>
             <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Link mời (giờ)</label>
@@ -1858,7 +1876,7 @@ export function SuperConsole({
 
           {/* Group 4: Operational & Maintenance */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <h2 className="text-base font-bold text-slate-900">4. Mặc định vận hành &amp; Bảo trì</h2>
+            <h3 className="text-base font-bold text-slate-900">5.4. Mặc định vận hành &amp; Bảo trì</h3>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs items-center">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">LCD mặc định (5–30s)</label>
@@ -1915,9 +1933,9 @@ export function SuperConsole({
 
           {/* Group 5: Default System Branding */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <h2 className="text-base font-bold text-slate-900">
-              5. Thương hiệu mặc định hệ thống (System Default Branding)
-            </h2>
+            <h3 className="text-base font-bold text-slate-900">
+              5.5. Thương hiệu mặc định hệ thống (System Default Branding)
+            </h3>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Màu chính (Primary Hex)</label>
@@ -2014,7 +2032,7 @@ export function SuperConsole({
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-slate-900">
-              Tài khoản toàn hệ thống
+              4. Tài khoản toàn hệ thống
             </h2>
             <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs">
               <button
@@ -2158,6 +2176,14 @@ export function SuperConsole({
       {/* TAB 7: SECURITY, COMPLIANCE & IMMUTABLE AUDIT LOGS (Group 7 — §10.8) */}
       {activeTab === "compliance" && (
         <div className="space-y-6">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              7. Bảo mật, Tuân thủ &amp; Nhật ký Kiểm toán
+            </h2>
+            <p className="text-xs text-slate-500">
+              Sao lưu, cảnh báo đăng nhập bất thường, yêu cầu PDPL Luật 91/2025 và nhật ký kiểm toán bất biến (§10.8 Nhóm 7).
+            </p>
+          </div>
           <ComplianceSection tenants={tenants} onFeedback={setFeedback} />
           <div className="space-y-4">
             <h3 className="text-base font-bold text-slate-900">Nhật ký kiểm toán hệ thống (Bất biến — không xoá/sửa)</h3>
@@ -2170,7 +2196,7 @@ export function SuperConsole({
               <option value="">Tất cả tổ chức</option>
               {tenants.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.name}
+                  {t.name} ({t.slug})
                 </option>
               ))}
             </select>
@@ -2216,13 +2242,15 @@ export function SuperConsole({
               <tbody className="divide-y divide-slate-100">
                 {auditLogs.map((l) => (
                   <tr key={l.id}>
-                    <td className="py-2.5 px-4 whitespace-nowrap text-slate-600">
+                    <td className="py-2.5 px-4 whitespace-nowrap text-slate-600 align-top">
                       {formatVietnamTimestamp(l.createdAt)}
                     </td>
-                    <td className="py-2.5 px-4">{l.actorName || l.actorEmail || "Hệ thống"}</td>
-                    <td className="py-2.5 px-4 font-semibold">{l.action}</td>
-                    <td className="py-2.5 px-4 max-w-md truncate text-slate-600">
-                      {JSON.stringify(l.detail || {})}
+                    <td className="py-2.5 px-4 align-top">{l.actorName || l.actorEmail || "Hệ thống"}</td>
+                    <td className="py-2.5 px-4 font-semibold align-top">{l.action}</td>
+                    <td className="py-2.5 px-4 text-slate-600 max-w-xl align-top">
+                      <pre className="whitespace-pre-wrap break-words font-mono text-[11px] bg-slate-50 border border-slate-200 rounded-lg p-2">
+                        {JSON.stringify(l.detail || {}, null, 2)}
+                      </pre>
                     </td>
                   </tr>
                 ))}

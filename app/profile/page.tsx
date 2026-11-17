@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { ProfilePanel } from "@/components/auth/profile-panel";
 import { getSessionPageUser } from "@/lib/auth/context";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Tài khoản cá nhân | Picity Check-in",
 };

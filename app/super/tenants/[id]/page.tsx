@@ -834,8 +834,10 @@ export default function SuperTenantDetailPage() {
                     {log.actorName || log.actorEmail || "Hệ thống"}
                   </td>
                   <td className="py-3 px-4 font-semibold text-slate-900">{log.action}</td>
-                  <td className="py-3 px-5 text-slate-600 max-w-md truncate">
-                    {JSON.stringify(log.detail || {})}
+                  <td className="py-3 px-5 text-slate-600 max-w-xl">
+                    <pre className="whitespace-pre-wrap break-words font-mono text-[11px]">
+                      {JSON.stringify(log.detail || {}, null, 2)}
+                    </pre>
                   </td>
                 </tr>
               ))}

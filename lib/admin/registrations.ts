@@ -311,6 +311,7 @@ export async function listEventRegistrations(params: {
     }
 
     for (const e of emailRows) {
+      if (!e.registrationId) continue;
       if (!latestEmailByReg.has(e.registrationId)) {
         latestEmailByReg.set(e.registrationId, {
           id: e.id,

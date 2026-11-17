@@ -173,6 +173,9 @@ export function EventsSection({
           onChange={(e) => {
             setStatus(e.target.value);
             setPage(1);
+            setEvents([]);
+            setTotal(0);
+            setTotalPages(1);
           }}
           className="h-9 px-3 rounded-lg border border-slate-300 bg-white"
         >
@@ -234,7 +237,19 @@ export function EventsSection({
                       {ev.name}
                     </Link>
                     <div className="text-[11px] text-slate-500">
-                      <code>{ev.slug}</code> · {ev.registrationMode}
+                      <code>{ev.slug}</code> ·{" "}
+                      {ev.status === "DELETED" ? (
+                        <span className="font-bold text-rose-700">DELETED</span>
+                      ) : (
+                        <span>
+                          Chế độ:{" "}
+                          {ev.registrationMode === "APPROVAL"
+                            ? "Cần duyệt (APPROVAL)"
+                            : ev.registrationMode === "INVITE_ONLY"
+                            ? "Danh sách mời (INVITE_ONLY)"
+                            : "Mở tự do (OPEN)"}
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td className="py-3 px-4 text-[11px] text-slate-700">
@@ -300,7 +315,7 @@ export function EventsSection({
           </table>
         )}
 
-        {totalPages > 1 && (
+        {!loading && totalPages > 1 && (
           <div className="p-3 border-t border-slate-200 flex items-center justify-between">
             <span className="text-slate-500">
               Trang {page}/{totalPages} ({total} sự kiện)

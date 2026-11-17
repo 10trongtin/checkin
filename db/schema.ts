@@ -510,7 +510,7 @@ export const emailLogs = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "restrict" }),
-    registrationId: uuid("registrationId").notNull().references(() => registrations.id, { onDelete: "cascade" }),
+    registrationId: uuid("registrationId").references(() => registrations.id, { onDelete: "cascade" }),
     eventId: uuid("eventId").notNull().references(() => events.id, { onDelete: "cascade" }),
     type: emailTypeEnum("type").notNull(),
     toEmail: text("toEmail").notNull(),

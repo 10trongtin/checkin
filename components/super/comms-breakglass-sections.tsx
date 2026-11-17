@@ -148,6 +148,12 @@ export function CommsSection({
 
   return (
     <div className="space-y-6 text-xs">
+      <div>
+        <h2 className="text-lg font-bold text-slate-900">8. Hỗ trợ &amp; Truyền thông</h2>
+        <p className="text-slate-500">
+          Phát thông báo vào Admin Portal của tổ chức và quản lý phiếu yêu cầu hỗ trợ (§10.8 Nhóm 8).
+        </p>
+      </div>
       {/* Broadcast / Targeted Announcements */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <form
@@ -293,7 +299,7 @@ export function CommsSection({
               <option value="">-- Chọn --</option>
               {tenants.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.name}
+                  {t.name} ({t.slug})
                 </option>
               ))}
             </select>

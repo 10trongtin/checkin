@@ -299,6 +299,7 @@ export default function AdminEventsPage() {
                     </div>
                     <Link
                       href={`/admin/events/${ev.id}/dashboard`}
+                      prefetch={false}
                       className="text-base font-bold text-slate-900 hover:text-blue-800 transition-colors block w-full break-words"
                     >
                       {ev.name}
@@ -340,6 +341,7 @@ export default function AdminEventsPage() {
                   <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-start sm:justify-end shrink-0">
                     <Link
                       href={`/admin/events/${ev.id}/dashboard`}
+                      prefetch={false}
                       className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow-xs"
                       style={{ backgroundColor: "#0A2969" }}
                     >
@@ -347,6 +349,7 @@ export default function AdminEventsPage() {
                     </Link>
                     <Link
                       href={`/admin/events/${ev.id}/wizard`}
+                      prefetch={false}
                       className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
                     >
                       Cấu hình

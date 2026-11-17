@@ -137,6 +137,20 @@ export function buildSuperBellAlerts(overview: any): SuperBellAlertItem[] {
     });
   }
 
+  // 8. Cron health ERROR -> mục Giám sát (tab "ops") (BT-73)
+  if (a.cronHealth && typeof a.cronHealth === "object" && a.cronHealth.lastStatus === "ERROR") {
+    const cronTime = a.cronHealth.lastRunAt
+      ? formatVietnamTimestamp(a.cronHealth.lastRunAt)
+      : fallbackTimeLabel;
+    items.push({
+      id: `cron-error:${a.cronHealth.lastRunAt || "latest"}`,
+      severity: "error",
+      title: `Cron job lỗi: ${a.cronHealth.lastError || "Thất bại khi chạy định kỳ"}`,
+      timeLabel: cronTime,
+      action: { kind: "tab", tab: "ops" },
+    });
+  }
+
   return items;
 }
 

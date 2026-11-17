@@ -724,7 +724,9 @@ export default function SuperEventDetailPage() {
                   </span>
                   <span className="text-slate-500">{formatVietnamTimestamp(item.createdAt)}</span>
                 </div>
-                <div className="text-slate-600 mt-1 break-all">{JSON.stringify(item.detail || {})}</div>
+                <pre className="text-slate-600 mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] bg-white border border-slate-200 rounded-lg p-2.5 overflow-x-auto">
+                  {JSON.stringify(item.detail || {}, null, 2)}
+                </pre>
               </div>
             ))}
           </div>

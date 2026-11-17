@@ -333,6 +333,7 @@ function EventRegistrationsInner() {
                 <th className="py-3 px-4">Liên hệ</th>
                 <th className="py-3 px-4">Sàn / Loại / Khung giờ</th>
                 <th className="py-3 px-4">Mã vé</th>
+                <th className="py-3 px-4">Giờ đăng ký</th>
                 <th className="py-3 px-4">Trạng thái</th>
                 <th className="py-3 px-4 text-right">Thao tác</th>
               </tr>
@@ -340,13 +341,13 @@ function EventRegistrationsInner() {
             <tbody className="divide-y divide-slate-100">
               {loading && items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-400">
+                  <td colSpan={7} className="py-10 text-center text-slate-400">
                     Đang tải danh sách...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-400">
+                  <td colSpan={7} className="py-10 text-center text-slate-400">
                     Không có hồ sơ đăng ký nào khớp bộ lọc.
                   </td>
                 </tr>
@@ -412,6 +413,9 @@ function EventRegistrationsInner() {
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
+                      </td>
+                      <td className="py-3 px-4 text-[11px] text-slate-600 whitespace-nowrap font-mono">
+                        {formatVietnamTimestamp(item.createdAt)}
                       </td>
                       <td className="py-3 px-4">
                         <span className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-bold ${badge.cls}`}>
@@ -526,6 +530,32 @@ function EventRegistrationsInner() {
                   {selected.status === "CHECKED_IN" && selected.checkedInPartySize != null
                     ? selected.checkedInPartySize
                     : "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-400 text-[10px] uppercase font-bold">Khung giờ</div>
+                <div className="font-semibold text-slate-800">
+                  {selected.timeSlotLabel || "Không phân khung giờ"}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-400 text-[10px] uppercase font-bold">Giờ đăng ký</div>
+                <div className="font-mono font-semibold text-slate-800">
+                  {formatVietnamTimestamp(selected.createdAt)}
+                </div>
+              </div>
+              <div className="col-span-2">
+                <div className="text-slate-400 text-[10px] uppercase font-bold">Lịch sử check-in</div>
+                <div className="font-semibold text-slate-800 mt-0.5">
+                  {selected.checkedInAt ? (
+                    <span className="text-emerald-700">
+                      ✓ Đã check-in lúc{" "}
+                      <span className="font-mono">{formatVietnamTimestamp(selected.checkedInAt)}</span>
+                      {selected.checkinMethod ? ` (${selected.checkinMethod})` : ""}
+                    </span>
+                  ) : (
+                    <span className="text-slate-500">Chưa check-in</span>
+                  )}
                 </div>
               </div>
             </div>

@@ -28,6 +28,7 @@ const ACTION_MAP: Record<string, { label: string; badgeClass: string }> = {
   "registration.reject": { label: "Từ chối đăng ký", badgeClass: "bg-amber-50 text-amber-700 border-amber-200" },
   "registration.delete": { label: "Xoá đăng ký", badgeClass: "bg-rose-50 text-rose-700 border-rose-200" },
   "email_settings.update": { label: "Sửa cấu hình email", badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+  "email.test.send": { label: "Gửi email kiểm tra", badgeClass: "bg-sky-50 text-sky-700 border-sky-200" },
   "walkin.override_capacity": { label: "Vượt sức chứa tại quầy", badgeClass: "bg-amber-50 text-amber-700 border-amber-200" },
 };
 
@@ -197,8 +198,8 @@ export default function AdminAuditLogsPage() {
                         )}
                       </td>
 
-                      <td className="py-3.5 px-6 text-xs text-slate-700 max-w-xs truncate font-mono text-[11px]">
-                        {JSON.stringify(log.detail)}
+                      <td className="py-3.5 px-6 text-xs text-slate-700 max-w-lg font-mono text-[11px]">
+                        <pre className="whitespace-pre-wrap break-words">{JSON.stringify(log.detail)}</pre>
                       </td>
 
                       <td className="py-3.5 px-4 text-slate-500 font-mono text-xs whitespace-nowrap">

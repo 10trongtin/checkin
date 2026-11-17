@@ -7,6 +7,7 @@ import { formatVietnamTimestamp, formatVietnamTime } from "@/lib/format/datetime
 
 interface DashboardStats {
   registered: number;
+  registeredPeople?: number;
   checkedIn: number;
   notArrived: number;
   attendanceRatePct: number | null;
@@ -17,7 +18,9 @@ interface DashboardStats {
     agencyId: string;
     agencyName: string;
     registered: number;
+    registeredPeople?: number;
     checkedIn: number;
+    checkedInPeople?: number;
     attendanceRatePct: number | null;
   }>;
   byAttendeeType: Array<{
@@ -27,14 +30,18 @@ interface DashboardStats {
     colorHex: string;
     quota: number | null;
     registered: number;
+    registeredPeople?: number;
     checkedIn: number;
+    checkedInPeople?: number;
   }>;
   byTimeSlot: Array<{
     id: string;
     label: string;
     capacity: number | null;
     registered: number;
+    registeredPeople?: number;
     checkedIn: number;
+    checkedInPeople?: number;
   }>;
   emailStats: {
     total: number;
@@ -102,6 +109,11 @@ interface EventData {
     welcomeDurationSeconds?: number;
     standbyMessage?: string;
   };
+}
+
+function formatAttendanceRate(pct: number | null | undefined): string {
+  if (pct === null || pct === undefined || Number.isNaN(pct)) return "—";
+  return `${pct.toFixed(1)}%`;
 }
 
 export default function EventDashboardPage() {
@@ -330,10 +342,19 @@ export default function EventDashboardPage() {
           </Link>
           <Link
             href={`/admin/events/${eventId}/wizard`}
+            prefetch={false}
             className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200"
           >
             ⚙️ Cấu hình
           </Link>
+          <a
+            href={`/api/admin/events/${eventId}/export.xlsx`}
+            download
+            className="inline-flex items-center px-4 py-2 rounded-xl text-xs font-bold text-white shadow-xs hover:opacity-95 whitespace-nowrap"
+            style={{ backgroundColor: "#0A2969" }}
+          >
+            📥 Xuất Excel đầy đủ
+          </a>
         </div>
       </div>
 
@@ -449,8 +470,8 @@ export default function EventDashboardPage() {
         </div>
       )}
 
-      {/* TOP SECTION: 3 BIG NUMBERS (§18.10) & 1 INSTANT EXCEL EXPORT BUTTON */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      {/* TOP SECTION: 3 BIG NUMBERS (§18.10, §10.4 — BT-45, BT-46) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Number 1: Đã đăng ký */}
         <Link
           href={`/admin/events/${eventId}/registrations?status=VALID`}
@@ -462,7 +483,9 @@ export default function EventDashboardPage() {
           <div className="text-5xl font-black text-slate-900 mt-2 tracking-tight">
             {stats.registered}
           </div>
-          <span className="text-[11px] text-slate-400 mt-1">khách hợp lệ (bấm xem)</span>
+          <span className="text-[11px] text-slate-500 mt-1">
+            {stats.registered} lượt đăng ký ({stats.registeredPeople ?? stats.registered} người)
+          </span>
         </Link>
 
         {/* Number 2: Đã đến */}
@@ -495,37 +518,8 @@ export default function EventDashboardPage() {
           <div className="text-5xl font-black text-amber-500 mt-2 tracking-tight">
             {stats.notArrived}
           </div>
-          <span className="text-[11px] text-slate-400 mt-1">chưa quét vé (bấm xem)</span>
+          <span className="text-[11px] text-slate-400 mt-1">lượt chưa quét vé (bấm xem)</span>
         </Link>
-
-        {/* 1 Instant Excel Export Button (§18.10, §10.4) */}
-        <div className="bg-blue-900 rounded-2xl p-6 text-white shadow-xs flex flex-col justify-between text-center md:text-left">
-          <div>
-            <div className="text-xs font-bold tracking-wider uppercase opacity-80">
-              Báo cáo sự kiện
-            </div>
-            <div className="text-xl font-bold mt-1">Tải dữ liệu đầy đủ</div>
-            <p className="text-[11px] opacity-80 mt-1 leading-relaxed">
-              Xuất tệp Excel gồm 2 trang tính: Danh sách đăng ký và Báo cáo theo Sàn.
-            </p>
-          </div>
-          <div className="pt-4 space-y-2">
-            <a
-              href={`/api/admin/events/${eventId}/export.xlsx`}
-              download
-              className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-white text-blue-900 shadow-sm hover:bg-slate-100 transition-colors"
-            >
-              📥 Xuất Excel đầy đủ
-            </a>
-            <a
-              href={`/api/admin/events/${eventId}/fallback-list?groupBy=agency&format=xlsx`}
-              download
-              className="inline-flex items-center justify-center w-full py-2 px-4 rounded-xl text-xs font-bold bg-blue-800/80 text-white hover:bg-blue-700 transition-colors"
-            >
-              📋 Danh sách dự phòng khi mất mạng
-            </a>
-          </div>
-        </div>
       </div>
 
       {actionNotice && (
@@ -542,18 +536,25 @@ export default function EventDashboardPage() {
 
       {/* SECOND SECTION: BÁO CÁO THEO SÀN (§10.4, §15) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h2 className="text-base font-bold text-slate-900">Báo cáo theo Sàn phân phối</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Thống kê số lượng khách đăng ký và tỷ lệ tham dự thực tế của từng đơn vị
+              Thống kê số lượt / số người đăng ký và tỷ lệ tham dự thực tế của từng đơn vị
             </p>
           </div>
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={`/api/admin/events/${eventId}/fallback-list?groupBy=agency&format=xlsx`}
+              download
+              className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap"
+            >
+              📋 Danh sách dự phòng khi mất mạng
+            </a>
             <button
               type="button"
               onClick={fetchData}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer whitespace-nowrap"
             >
               🔄 Làm mới
             </button>
@@ -565,8 +566,8 @@ export default function EventDashboardPage() {
             <thead>
               <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] tracking-wider">
                 <th className="py-3 px-4">Sàn phân phối</th>
-                <th className="py-3 px-4 text-center">Đã đăng ký</th>
-                <th className="py-3 px-4 text-center">Đã đến</th>
+                <th className="py-3 px-4 text-center">Đã đăng ký (lượt / người)</th>
+                <th className="py-3 px-4 text-center">Đã đến (lượt / người)</th>
                 <th className="py-3 px-4 text-center">Tỉ lệ đến (%)</th>
               </tr>
             </thead>
@@ -586,7 +587,7 @@ export default function EventDashboardPage() {
                       href={`/admin/events/${eventId}/registrations?agencyId=${item.agencyId}&status=VALID`}
                       className="hover:underline"
                     >
-                      {item.registered}
+                      {item.registered} lượt ({item.registeredPeople ?? item.registered} người)
                     </Link>
                   </td>
                   <td className="py-3 px-4 text-center font-semibold" style={{ color: "#00D2D3" }}>
@@ -594,11 +595,11 @@ export default function EventDashboardPage() {
                       href={`/admin/events/${eventId}/registrations?agencyId=${item.agencyId}&status=CHECKED_IN`}
                       className="hover:underline"
                     >
-                      {item.checkedIn}
+                      {item.checkedIn} lượt ({item.checkedInPeople ?? item.checkedIn} người)
                     </Link>
                   </td>
                   <td className="py-3 px-4 text-center font-bold text-slate-800">
-                    {item.attendanceRatePct !== null ? `${item.attendanceRatePct}%` : "—"}
+                    {formatAttendanceRate(item.attendanceRatePct)}
                   </td>
                 </tr>
               ))}
@@ -606,12 +607,14 @@ export default function EventDashboardPage() {
               {/* Dòng Tổng (§10.4, §15) */}
               <tr className="bg-slate-50 font-black text-slate-900 border-t-2 border-slate-200">
                 <td className="py-3 px-4">Tổng cộng cả sự kiện</td>
-                <td className="py-3 px-4 text-center">{stats.registered}</td>
+                <td className="py-3 px-4 text-center">
+                  {stats.registered} lượt ({stats.registeredPeople ?? stats.registered} người)
+                </td>
                 <td className="py-3 px-4 text-center" style={{ color: "#0A2969" }}>
-                  {stats.checkedIn}
+                  {stats.checkedIn} lượt ({stats.checkedInPeople} người)
                 </td>
                 <td className="py-3 px-4 text-center">
-                  {stats.attendanceRatePct !== null ? `${stats.attendanceRatePct}%` : "—"}
+                  {formatAttendanceRate(stats.attendanceRatePct)}
                 </td>
               </tr>
             </tbody>
@@ -622,9 +625,13 @@ export default function EventDashboardPage() {
       {/* DETAIL KPI STRIP (§10.4, §25.6) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="text-[11px] font-bold text-slate-500">Số vé đã check-in</div>
-          <div className="text-2xl font-black text-slate-900 mt-1">{stats.checkedIn}</div>
-          <div className="text-[11px] text-slate-400 mt-0.5">lượt vé đã quét</div>
+          <div className="text-[11px] font-bold text-slate-500">Tổng người đã đăng ký</div>
+          <div className="text-2xl font-black text-slate-900 mt-1">
+            {stats.registeredPeople ?? stats.registered}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            từ {stats.registered} lượt đăng ký hợp lệ
+          </div>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
           <div className="text-[11px] font-bold text-slate-500">Tổng người dự kiến đã đến</div>
@@ -632,15 +639,15 @@ export default function EventDashboardPage() {
             {stats.checkedInPeople}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
-            Số theo đăng ký, không phải số đếm tại cửa
+            {stats.checkedIn} lượt vé đã check-in
           </div>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
           <div className="text-[11px] font-bold text-slate-500">Tỉ lệ đến</div>
           <div className="text-2xl font-black text-emerald-700 mt-1">
-            {stats.attendanceRatePct !== null ? `${stats.attendanceRatePct}%` : "—"}
+            {formatAttendanceRate(stats.attendanceRatePct)}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">trên tổng số đã đăng ký</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">trên tổng số lượt đã đăng ký</div>
         </div>
         <Link
           href={`/admin/events/${eventId}/approvals`}
@@ -672,11 +679,12 @@ export default function EventDashboardPage() {
                 </div>
                 <div className="text-xs text-slate-600 space-x-3">
                   <span>
-                    Đăng ký: <strong>{at.registered}</strong>
+                    Đăng ký: <strong>{at.registered} lượt</strong> ({at.registeredPeople ?? at.registered} người)
                   </span>
                   <span>
                     Đã đến:{" "}
-                    <strong style={{ color: at.colorHex }}>{at.checkedIn}</strong>
+                    <strong style={{ color: at.colorHex }}>{at.checkedIn} lượt</strong> (
+                    {at.checkedInPeople ?? at.checkedIn} người)
                   </span>
                 </div>
               </div>
@@ -701,11 +709,11 @@ export default function EventDashboardPage() {
                   <span className="text-xs font-bold text-slate-800">{sl.label}</span>
                   <div className="text-xs text-slate-600 space-x-3">
                     <span>
-                      Đã đặt: <strong>{sl.registered}</strong>
-                      {sl.capacity ? ` / ${sl.capacity}` : ""}
+                      Đã đặt: <strong>{sl.registered} lượt</strong>
+                      {sl.capacity ? ` / ${sl.capacity}` : ""} ({sl.registeredPeople ?? sl.registered} người)
                     </span>
                     <span>
-                      Đã vào: <strong>{sl.checkedIn}</strong>
+                      Đã vào: <strong>{sl.checkedIn} lượt</strong> ({sl.checkedInPeople ?? sl.checkedIn} người)
                     </span>
                   </div>
                 </div>
@@ -782,9 +790,9 @@ export default function EventDashboardPage() {
                         {ag.agencyName}
                       </span>
                       <span className="font-bold text-slate-700 shrink-0">
-                        {ag.checkedIn}/{ag.registered}{" "}
+                        {ag.checkedIn}/{ag.registered} lượt ({ag.checkedInPeople ?? ag.checkedIn}/{ag.registeredPeople ?? ag.registered} người){" "}
                         <span style={{ color: "#0A2969" }}>
-                          ({ag.attendanceRatePct !== null ? `${ag.attendanceRatePct}%` : "0%"})
+                          ({formatAttendanceRate(ag.attendanceRatePct)})
                         </span>
                       </span>
                     </div>

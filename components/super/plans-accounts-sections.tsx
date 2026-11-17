@@ -64,6 +64,12 @@ export function PlansSection({
 
   return (
     <div className="space-y-6">
+      <div>
+        <h2 className="text-lg font-bold text-slate-900">3. Quản lý gói dịch vụ (4 gói cố định)</h2>
+        <p className="text-xs text-slate-500">
+          Danh mục 4 gói cố định và hạn mức mặc định theo Phase 1 (§10.8 Nhóm 3).
+        </p>
+      </div>
       <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900">
         <strong>Phase 1 (4 gói cố định — không thu tiền online):</strong> Chỉ sử dụng 4 gói cố định{" "}
         <code>INTERNAL</code>, <code>STANDARD</code>, <code>PREMIUM</code>, <code>CUSTOM</code>. Không tạo gói mới
