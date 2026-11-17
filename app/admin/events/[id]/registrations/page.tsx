@@ -784,7 +784,7 @@ function EventRegistrationsInner() {
                             <strong>{ch.purposeKey}</strong> ({ch.source}, v{ch.textVersion})
                           </span>
                           <span className={ch.granted ? "text-emerald-700 font-semibold" : "text-rose-700 font-semibold"}>
-                            {ch.granted ? "Đồng ý" : "Rút lại"} • {formatVietnamTimestamp(ch.createdAt)}
+                            {ch.granted ? "Đồng ý" : ch.source === "ADMIN_RECORD" ? "Rút lại" : "Không đồng ý"} • {formatVietnamTimestamp(ch.createdAt)}
                           </span>
                         </div>
                       ))}

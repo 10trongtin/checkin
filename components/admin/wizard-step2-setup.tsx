@@ -956,8 +956,19 @@ export function WizardStep2Setup({
             Trường biểu mẫu đăng ký
           </h3>
           <p className="text-[11px] text-slate-500">
-            Họ tên, Số điện thoại, Email, Ảnh đại diện và ô đồng ý xử lý dữ liệu cá nhân là cố định.
+            Họ tên, Số điện thoại, Email, Ảnh đại diện và 3 mục đồng ý riêng biệt (không tick sẵn) là cố định theo quy định:
           </p>
+          <ul className="mt-1.5 space-y-1 text-[11px] text-slate-600 list-disc pl-5">
+            <li>
+              <strong>Xử lý dữ liệu cá nhân để tham dự sự kiện</strong> (Bắt buộc) — kèm liên kết Chính sách quyền riêng tư
+            </li>
+            <li>
+              <strong>Hiển thị họ tên và ảnh đại diện trên màn chào khi check-in</strong> (Tuỳ chọn)
+            </li>
+            <li>
+              <strong>Nhận thông tin về các sự kiện và ưu đãi liên quan từ ban tổ chức</strong> (Tuỳ chọn)
+            </li>
+          </ul>
         </div>
 
         <div className="flex flex-wrap gap-4 text-xs">

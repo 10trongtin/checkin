@@ -14,6 +14,7 @@ export function CommsSection({
 }) {
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [supportRequests, setSupportRequests] = useState<any[]>([]);
+  const [supportStatusFilter, setSupportStatusFilter] = useState<"ALL" | "OPEN" | "IN_PROGRESS" | "RESOLVED">("ALL");
   const [selectedTicket, setSelectedTicket] = useState<any | null>(null);
   const [annForm, setAnnForm] = useState({
     targetScope: "ALL",
@@ -33,9 +34,13 @@ export function CommsSection({
 
   const loadComms = useCallback(async () => {
     try {
+      const ticketsUrl =
+        supportStatusFilter !== "ALL"
+          ? `/api/super/support-tickets?status=${encodeURIComponent(supportStatusFilter)}`
+          : "/api/super/support-tickets";
       const [annRes, ticRes] = await Promise.all([
         fetch("/api/super/announcements"),
-        fetch("/api/super/support-tickets"),
+        fetch(ticketsUrl),
       ]);
       const [annJson, ticJson] = await Promise.all([annRes.json(), ticRes.json()]);
       if (annRes.ok) setAnnouncements(annJson.announcements || []);
@@ -49,7 +54,7 @@ export function CommsSection({
     } catch {
       // ignore
     }
-  }, []);
+  }, [supportStatusFilter]);
 
   useEffect(() => {
     loadComms();
@@ -322,48 +327,79 @@ export function CommsSection({
           </button>
         </form>
 
-        <div className="space-y-2">
-          {supportRequests.map((s) => (
-            <div
-              key={s.id}
-              className="p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/70 transition-colors"
-            >
-              <button
-                type="button"
-                onClick={() => setSelectedTicket(s)}
-                className="text-left flex-1 min-w-[220px] cursor-pointer"
+        <div className="pt-2 border-t border-slate-100 space-y-3" data-testid="support-tickets-section">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-bold text-slate-900">
+              Danh sách phiếu hỗ trợ ({supportRequests.length})
+            </h4>
+            <div className="flex items-center gap-2">
+              <label htmlFor="support-tickets-status-filter" className="text-[11px] font-semibold text-slate-600">
+                Lọc trạng thái:
+              </label>
+              <select
+                id="support-tickets-status-filter"
+                data-testid="support-tickets-status-filter"
+                value={supportStatusFilter}
+                onChange={(e) => setSupportStatusFilter(e.target.value as any)}
+                className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-semibold"
               >
-                <div className="font-bold text-slate-900">
-                  {s.tenantName || "Tổ chức"} — {s.subject || s.title}
-                </div>
-                <div className="text-slate-600 line-clamp-1">{s.description || s.content}</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">
-                  Tạo lúc {formatVietnamTimestamp(s.createdAt)} · Kênh {s.channel || "EMAIL"} · Ưu tiên{" "}
-                  {s.priority || "NORMAL"}
-                </div>
-              </button>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  data-testid={`support-ticket-detail-btn-${s.id}`}
-                  onClick={() => setSelectedTicket(s)}
-                  className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
-                >
-                  Xem chi tiết
-                </button>
-                <select
-                  aria-label={`Trạng thái phiếu ${s.subject || s.title}`}
-                  value={s.status}
-                  onChange={(e) => handleSupportStatus(s.id, e.target.value)}
-                  className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-bold"
-                >
-                  <option value="OPEN">OPEN</option>
-                  <option value="IN_PROGRESS">IN_PROGRESS</option>
-                  <option value="RESOLVED">RESOLVED</option>
-                </select>
-              </div>
+                <option value="ALL">Tất cả trạng thái</option>
+                <option value="OPEN">OPEN</option>
+                <option value="IN_PROGRESS">IN_PROGRESS</option>
+                <option value="RESOLVED">RESOLVED</option>
+              </select>
             </div>
-          ))}
+          </div>
+
+          {supportRequests.length === 0 ? (
+            <div className="p-6 rounded-xl border border-dashed border-slate-200 text-center text-slate-500">
+              Không tìm thấy phiếu hỗ trợ nào.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {supportRequests.map((s) => (
+                <div
+                  key={s.id}
+                  className="p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/70 transition-colors"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTicket(s)}
+                    className="text-left flex-1 min-w-[220px] cursor-pointer"
+                  >
+                    <div className="font-bold text-slate-900">
+                      {s.tenantName || "Tổ chức"} — {s.subject || s.title}
+                    </div>
+                    <div className="text-slate-600 line-clamp-1">{s.description || s.content}</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      Tạo lúc {formatVietnamTimestamp(s.createdAt)} · Kênh {s.channel || "EMAIL"} · Ưu tiên{" "}
+                      {s.priority || "NORMAL"}
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid={`support-ticket-detail-btn-${s.id}`}
+                      onClick={() => setSelectedTicket(s)}
+                      className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
+                    >
+                      Xem chi tiết
+                    </button>
+                    <select
+                      aria-label={`Trạng thái phiếu ${s.subject || s.title}`}
+                      value={s.status}
+                      onChange={(e) => handleSupportStatus(s.id, e.target.value)}
+                      className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-bold"
+                    >
+                      <option value="OPEN">OPEN</option>
+                      <option value="IN_PROGRESS">IN_PROGRESS</option>
+                      <option value="RESOLVED">RESOLVED</option>
+                    </select>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

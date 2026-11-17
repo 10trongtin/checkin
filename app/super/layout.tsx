@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { getSuperAdminPageContext } from "@/lib/auth/context";
 import { LogoutButton } from "@/components/admin/logout-button";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Điều phối hệ thống | Picity Check-in",
   robots: { index: false, follow: false },

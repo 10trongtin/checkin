@@ -72,10 +72,18 @@ function formatLimit(value: number | null): string {
   return value === null ? "∞" : String(value);
 }
 
-export function SuperConsole() {
-  const [activeTab, setActiveTab] = useState<SuperTabKey>("overview");
-  const [eventsInitTenantId, setEventsInitTenantId] = useState("");
-  const [eventsInitStatus, setEventsInitStatus] = useState("ALL");
+export function SuperConsole({
+  initialTab = "overview",
+  initialTenantId = "",
+  initialStatus = "ALL",
+}: {
+  initialTab?: SuperTabKey;
+  initialTenantId?: string;
+  initialStatus?: string;
+} = {}) {
+  const [activeTab, setActiveTab] = useState<SuperTabKey>(initialTab);
+  const [eventsInitTenantId, setEventsInitTenantId] = useState(initialTenantId);
+  const [eventsInitStatus, setEventsInitStatus] = useState(initialStatus);
   const [overview, setOverview] = useState<any>(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [catalogPlans, setCatalogPlans] = useState<any[]>([]);

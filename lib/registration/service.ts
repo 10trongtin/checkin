@@ -187,7 +187,7 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
   // Resolve consent purposes (§25.9)
   const consentPurposes: PublicConsentPurpose[] = [];
   const rawConsentConfig = (event.consentConfig as any) || {};
-  const textVersion = rawConsentConfig.textVersion || "v1.0";
+  const textVersion = rawConsentConfig.textVersion || "DRAFT-0.0";
 
   const defaultPurposes: PublicConsentPurpose[] = [
     {
@@ -932,12 +932,20 @@ export async function registerAttendee(
 
     // 8. Single Write CTE: registration + invite claim + 3 consents + email_log + 3 jobs
     const rawConsentConfig = (event.consentConfig as any) || {};
-    const textVersion = rawConsentConfig.textVersion || "v1.0";
+    const textVersion = rawConsentConfig.textVersion || "DRAFT-0.0";
     const consentChoices = input.consents || [];
 
-    const epGranted = Boolean(consentChoices.find((c) => c.purposeKey === "EVENT_PROCESSING")?.granted);
-    const lcdGranted = Boolean(consentChoices.find((c) => c.purposeKey === "LCD_DISPLAY")?.granted);
-    const mktGranted = Boolean(consentChoices.find((c) => c.purposeKey === "MARKETING")?.granted);
+    const epChoice = consentChoices.find((c) => c.purposeKey === "EVENT_PROCESSING");
+    const lcdChoice = consentChoices.find((c) => c.purposeKey === "LCD_DISPLAY");
+    const mktChoice = consentChoices.find((c) => c.purposeKey === "MARKETING");
+
+    const epGranted = Boolean(epChoice?.granted);
+    const lcdGranted = Boolean(lcdChoice?.granted);
+    const mktGranted = Boolean(mktChoice?.granted);
+
+    const epIncluded = epChoice !== undefined;
+    const lcdIncluded = lcdChoice !== undefined;
+    const mktIncluded = mktChoice !== undefined;
 
     const epHash = hashConsentText(`EVENT_PROCESSING consent text ${textVersion}`);
     const lcdHash = hashConsentText(`LCD_DISPLAY consent text ${textVersion}`);
@@ -1012,10 +1020,11 @@ export async function registerAttendee(
         FROM ins_reg
         CROSS JOIN (
           VALUES
-            ('EVENT_PROCESSING', ${epGranted}::boolean, ${epHash}::text),
-            ('LCD_DISPLAY', ${lcdGranted}::boolean, ${lcdHash}::text),
-            ('MARKETING', ${mktGranted}::boolean, ${mktHash}::text)
-        ) AS v(purpose, granted, text_hash)
+            ('EVENT_PROCESSING', ${epGranted}::boolean, ${epHash}::text, ${epIncluded}::boolean),
+            ('LCD_DISPLAY', ${lcdGranted}::boolean, ${lcdHash}::text, ${lcdIncluded}::boolean),
+            ('MARKETING', ${mktGranted}::boolean, ${mktHash}::text, ${mktIncluded}::boolean)
+        ) AS v(purpose, granted, text_hash, included)
+        WHERE v.included = true
       ),
       ins_email AS (
         INSERT INTO "email_logs" (

@@ -9,6 +9,55 @@ import {
 } from "@/lib/saas/config";
 
 const ACCESS_TOKEN_COOKIE = "picity_sb_access_token";
+const REFRESH_TOKEN_COOKIE = "picity_sb_refresh_token";
+
+function isJwtExpiredOrNearExpiry(token: string, leewaySeconds = 30): boolean {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return true;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded)) as { exp?: number };
+    if (typeof payload.exp !== "number") return false;
+    return payload.exp * 1000 <= Date.now() + leewaySeconds * 1000;
+  } catch {
+    return true;
+  }
+}
+
+async function refreshSupabaseTokensEdge(
+  refreshToken: string
+): Promise<{ accessToken: string; refreshToken: string; expiresIn: number } | null> {
+  const url = process.env.SUPABASE_URL;
+  const anonKey = process.env.SUPABASE_ANON_KEY;
+  if (!url || !anonKey || !refreshToken) return null;
+
+  try {
+    const res = await fetch(`${url.replace(/\/+$/, "")}/auth/v1/token?grant_type=refresh_token`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: anonKey,
+      },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+    if (!data.access_token || !data.refresh_token) return null;
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresIn: typeof data.expires_in === "number" ? data.expires_in : 3600,
+    };
+  } catch {
+    return null;
+  }
+}
 
 interface EdgeResolvedHost {
   kind:
@@ -390,19 +439,75 @@ export async function middleware(request: NextRequest) {
     return applyEmbedCspResponse(decodeURIComponent(embedMatch[1]), request);
   }
 
-  // 3. Protect Admin & Check-in pages (Note: /super enforces SUPER_ADMIN in SSR & returns 404 per §10.6)
+  // 3. Auto-refresh expired JWT access tokens via refresh_token on authenticated pages/APIs (12h session continuity)
+  const needsAuthSession =
+    pathname.startsWith("/super") ||
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/checkin") ||
+    pathname.startsWith("/profile") ||
+    pathname.startsWith("/api/super") ||
+    pathname.startsWith("/api/admin") ||
+    pathname.startsWith("/api/auth");
+
+  let effectiveAccessToken = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value;
+  let refreshedTokens: { accessToken: string; refreshToken: string; expiresIn: number } | null = null;
+  const currentRefreshToken = request.cookies.get(REFRESH_TOKEN_COOKIE)?.value;
+
+  if (
+    needsAuthSession &&
+    currentRefreshToken &&
+    (!effectiveAccessToken || isJwtExpiredOrNearExpiry(effectiveAccessToken))
+  ) {
+    refreshedTokens = await refreshSupabaseTokensEdge(currentRefreshToken);
+    if (refreshedTokens) {
+      effectiveAccessToken = refreshedTokens.accessToken;
+    }
+  }
+
+  // Protect Admin & Check-in pages (Note: /super enforces SUPER_ADMIN in SSR & returns 404 per §10.6)
   const isProtectedPage =
     pathname.startsWith("/admin") || pathname.startsWith("/checkin");
 
-  if (!isProtectedPage) {
-    return NextResponse.next();
-  }
-
-  const accessToken = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value;
-  if (!accessToken) {
+  if (isProtectedPage && !effectiveAccessToken) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("redirect", pathname);
     return NextResponse.redirect(loginUrl);
+  }
+
+  if (refreshedTokens) {
+    const requestHeaders = new Headers(request.headers);
+    const updatedCookies = request.cookies
+      .getAll()
+      .filter((c) => c.name !== ACCESS_TOKEN_COOKIE && c.name !== REFRESH_TOKEN_COOKIE);
+    updatedCookies.push(
+      { name: ACCESS_TOKEN_COOKIE, value: refreshedTokens.accessToken },
+      { name: REFRESH_TOKEN_COOKIE, value: refreshedTokens.refreshToken }
+    );
+    requestHeaders.set(
+      "cookie",
+      updatedCookies.map((c) => `${c.name}=${c.value}`).join("; ")
+    );
+
+    const response = NextResponse.next({
+      request: { headers: requestHeaders },
+    });
+    const isProd = process.env.NODE_ENV === "production";
+    const sessionMaxAge = 12 * 3600;
+    response.cookies.set(ACCESS_TOKEN_COOKIE, refreshedTokens.accessToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: "lax",
+      path: "/",
+      maxAge: Math.max(refreshedTokens.expiresIn, sessionMaxAge),
+    });
+    response.cookies.set(REFRESH_TOKEN_COOKIE, refreshedTokens.refreshToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: "lax",
+      path: "/",
+      maxAge: sessionMaxAge,
+    });
+    return response;
   }
 
   return NextResponse.next();

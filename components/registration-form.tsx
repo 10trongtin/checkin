@@ -49,8 +49,36 @@ function emitEmbedMessage(
 
 export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFormProps) {
   const { event, branding, agencies, attendeeTypes, timeSlots, consentPurposes } = eventData;
+  const fallbackConsentPurposes = [
+    {
+      key: "EVENT_PROCESSING" as const,
+      label: "Xử lý dữ liệu tổ chức sự kiện",
+      required: true,
+      text: "Tôi đồng ý xử lý dữ liệu cá nhân để tham dự sự kiện",
+      textVersion: "DRAFT-0.0",
+    },
+    {
+      key: "LCD_DISPLAY" as const,
+      label: "Hiển thị trên màn hình chào",
+      required: false,
+      text: "Đồng ý hiển thị họ tên và ảnh đại diện trên màn chào khi check-in.",
+      textVersion: "DRAFT-0.0",
+    },
+    {
+      key: "MARKETING" as const,
+      label: "Nhận thông tin & ưu đãi",
+      required: false,
+      text: "Đồng ý nhận thông tin về các sự kiện và ưu đãi liên quan từ ban tổ chức.",
+      textVersion: "DRAFT-0.0",
+    },
+  ];
+  const displayConsentPurposes = (["EVENT_PROCESSING", "LCD_DISPLAY", "MARKETING"] as const).map(
+    (k) =>
+      consentPurposes.find((p) => p.key === k) ||
+      fallbackConsentPurposes.find((p) => p.key === k)!
+  );
   const primaryConsentRequired =
-    consentPurposes.find((p) => p.key === "EVENT_PROCESSING")?.required ?? true;
+    displayConsentPurposes.find((p) => p.key === "EVENT_PROCESSING")?.required ?? true;
 
   // Self-selectable attendee types only (Sale / Khách / Đối tác; hide VIP / Nhân sự)
   const selectableAttendeeTypes = attendeeTypes.filter(
@@ -284,9 +312,9 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
         formData.append("avatar", avatarFile);
       }
 
-      const consentList = Object.entries(consents).map(([purposeKey, granted]) => ({
-        purposeKey,
-        granted,
+      const consentList = displayConsentPurposes.map((p) => ({
+        purposeKey: p.key,
+        granted: Boolean(consents[p.key]),
       }));
       formData.append("consents", JSON.stringify(consentList));
 
@@ -942,29 +970,47 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             </div>
           </details>
 
-          {/* 1 Ô đồng ý xử lý dữ liệu cá nhân ngắn gọn + link quyền riêng tư (KHÔNG tích sẵn) */}
-          <div className="pt-2 border-t border-slate-200 space-y-2">
-            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none leading-relaxed">
-              <input
-                type="checkbox"
-                checked={Boolean(consents["EVENT_PROCESSING"])}
-                onChange={() => handleConsentToggle("EVENT_PROCESSING")}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer flex-shrink-0"
-              />
-              <span>
-                Tôi đồng ý xử lý dữ liệu cá nhân để tham dự sự kiện theo{" "}
-                <a
-                  href="/privacy"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="ml-1 font-semibold underline hover:opacity-80"
-                  style={{ color: primaryColor }}
+          {/* 3 Ô đồng ý tách biệt theo từng mục đích §25.9 (KHÔNG tích sẵn) */}
+          <div className="pt-2 border-t border-slate-200 space-y-2.5" data-testid="public-consent-group">
+            {displayConsentPurposes.map((purpose) => {
+              const isEvent = purpose.key === "EVENT_PROCESSING";
+              return (
+                <label
+                  key={purpose.key}
+                  className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none leading-relaxed"
                 >
-                  Chính sách quyền riêng tư
-                </a>
-                .{primaryConsentRequired && <span className="text-rose-500 font-bold"> *</span>}
-              </span>
-            </label>
+                  <input
+                    type="checkbox"
+                    data-testid={`consent-checkbox-${purpose.key}`}
+                    checked={Boolean(consents[purpose.key])}
+                    onChange={() => handleConsentToggle(purpose.key)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer flex-shrink-0"
+                  />
+                  <span>
+                    {isEvent ? (
+                      <>
+                        Tôi đồng ý xử lý dữ liệu cá nhân để tham dự sự kiện theo{" "}
+                        <a
+                          href="/privacy"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="ml-1 font-semibold underline hover:opacity-80"
+                          style={{ color: primaryColor }}
+                        >
+                          Chính sách quyền riêng tư
+                        </a>
+                        .{primaryConsentRequired && <span className="text-rose-500 font-bold"> *</span>}
+                      </>
+                    ) : (
+                      <>
+                        {purpose.text}{" "}
+                        <span className="text-slate-400 font-medium">(tuỳ chọn)</span>
+                      </>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
 
             {errors.consents && (
               <p className="text-xs font-semibold text-rose-600">{errors.consents}</p>

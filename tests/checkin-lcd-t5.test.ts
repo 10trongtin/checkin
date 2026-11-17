@@ -1020,4 +1020,68 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
       }
     });
   });
+
+  // =========================================================================
+  // 10. Multi-Segment Plain Ticket Code & ALREADY_CHECKED_IN Hold (BT-14, BT-15)
+  // =========================================================================
+  describe("Multi-hyphen ticketCode & ALREADY_CHECKED_IN Hold (BT-14, BT-15)", () => {
+    it("accepts multi-hyphen plain ticket codes like PCT-MAU-ZQW7BE on verify and holds ALREADY_CHECKED_IN until tap", async () => {
+      const parsed = parseQrPayload("PCT-MAU-ZQW7BE");
+      expect(parsed).toEqual({ ticketCode: "PCT-MAU-ZQW7BE" });
+
+      const sampleCode = `PCT-MAU-BT14${Date.now().toString().slice(-4)}`;
+      const [regSample] = await db
+        .insert(schema.registrations)
+        .values({
+          tenantId,
+          eventId,
+          agencyId,
+          attendeeTypeId: attendeeTypeIdStandard,
+          fullName: "Khách Test BT14",
+          phone: "0912000188",
+          email: "bt14@example.com",
+          ticketCode: sampleCode,
+          ticketSignature: signTicket(sampleCode, eventId),
+          status: "REGISTERED",
+        })
+        .returning();
+
+      try {
+        // 1st scan using plain ticketCode (no QR query params) -> SUCCESS
+        const firstRes = await verifyAndCheckIn({
+          payload: sampleCode,
+          eventId,
+          tenantId,
+          checkedInBy: userId,
+          checkinMethod: "QR",
+        });
+        expect(firstRes.result).toBe("SUCCESS");
+        expect(firstRes.checkedInAt).toBeTruthy();
+
+        // 2nd scan of same plain ticketCode -> ALREADY_CHECKED_IN with firstCheckedInAt (never INVALID)
+        const dupRes = await verifyAndCheckIn({
+          payload: sampleCode,
+          eventId,
+          tenantId,
+          checkedInBy: userId,
+          checkinMethod: "QR",
+        });
+        expect(dupRes.result).toBe("ALREADY_CHECKED_IN");
+        expect(dupRes.firstCheckedInAt).toBeTruthy();
+        expect(new Date(dupRes.firstCheckedInAt!).getTime()).toBe(
+          new Date(firstRes.checkedInAt!).getTime()
+        );
+
+        const checkinUiSrc = fs.readFileSync(
+          path.join(process.cwd(), "app", "checkin", "[eventId]", "page.tsx"),
+          "utf-8"
+        );
+        expect(checkinUiSrc).toContain('data.result === "ALREADY_CHECKED_IN"');
+        expect(checkinUiSrc).toContain("clearResultAutoHide()");
+        expect(checkinUiSrc).toContain("Chạm màn hình để đóng và quét tiếp");
+      } finally {
+        await db.delete(schema.registrations).where(eq(schema.registrations.id, regSample.id));
+      }
+    });
+  });
 });

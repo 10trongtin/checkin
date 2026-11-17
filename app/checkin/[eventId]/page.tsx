@@ -150,13 +150,21 @@ export default function ReceptionCheckinPage() {
     }
   };
 
-  // Schedule auto-return to scanning after 2 seconds (2000ms) for any scan result
+  // Schedule auto-return to scanning after 2 seconds (2000ms) for SUCCESS results;
+  // ALREADY_CHECKED_IN must stay visible until receptionist taps to close (BT-15).
+  const clearResultAutoHide = useCallback(() => {
+    if (autoHideTimerRef.current) {
+      clearTimeout(autoHideTimerRef.current);
+      autoHideTimerRef.current = null;
+    }
+  }, []);
+
   const scheduleResultAutoHide = useCallback(() => {
-    if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
+    clearResultAutoHide();
     autoHideTimerRef.current = setTimeout(() => {
       setLastResult(null);
     }, 2000);
-  }, []);
+  }, [clearResultAutoHide]);
 
   useEffect(() => {
     return () => {
@@ -622,7 +630,11 @@ export default function ReceptionCheckinPage() {
 
         const data: ScanResult = await res.json();
         setLastResult(data);
-        scheduleResultAutoHide();
+        if (data.result === "ALREADY_CHECKED_IN") {
+          clearResultAutoHide();
+        } else {
+          scheduleResultAutoHide();
+        }
 
         if (data.result === "SUCCESS") {
           playSound("success");
@@ -645,7 +657,7 @@ export default function ReceptionCheckinPage() {
         setManualCodeInput("");
       }
     },
-    [eventId, scheduleResultAutoHide]
+    [eventId, clearResultAutoHide, scheduleResultAutoHide]
   );
 
   useEffect(() => {
@@ -709,7 +721,11 @@ export default function ReceptionCheckinPage() {
 
       const data: ScanResult = await res.json();
       setLastResult(data);
-      scheduleResultAutoHide();
+      if (data.result === "ALREADY_CHECKED_IN") {
+        clearResultAutoHide();
+      } else {
+        scheduleResultAutoHide();
+      }
       setShowManualModal(false);
       setManualLookupData(null);
       setManualLookupError(null);
@@ -1476,7 +1492,7 @@ export default function ReceptionCheckinPage() {
 
           {lastResult.firstCheckedInAt && (
             <div style={{ fontSize: "15px", fontWeight: 700, marginTop: "4px" }}>
-              Đã quét lúc: {formatVietnamTime(lastResult.firstCheckedInAt)}
+              Đã quét lúc: {formatVietnamTimestamp(lastResult.firstCheckedInAt)}
             </div>
           )}
 
@@ -1499,10 +1515,13 @@ export default function ReceptionCheckinPage() {
               position: "absolute",
               bottom: "24px",
               fontSize: "13px",
-              opacity: 0.8,
+              opacity: 0.85,
+              fontWeight: 600,
             }}
           >
-            Tự động quay lại quét tiếp sau 2 giây (chạm màn hình để đóng ngay)
+            {lastResult.result === "ALREADY_CHECKED_IN"
+              ? "Chạm màn hình để đóng và quét tiếp"
+              : "Tự động quay lại quét tiếp sau 2 giây (chạm màn hình để đóng ngay)"}
           </div>
         </div>
       )}

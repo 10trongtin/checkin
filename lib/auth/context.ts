@@ -364,12 +364,13 @@ export async function getSuperAdminContext(
  * Returns null so page/layout can trigger `notFound()` (404).
  */
 export async function getSuperAdminPageContext(): Promise<SuperAdminContext | null> {
+  // Read cookies BEFORE checking env flags so Next.js always marks /super routes dynamic (BT-39)
+  const cookieStore = await cookies();
   if (!isSaasEnabled()) {
     return null;
   }
 
   try {
-    const cookieStore = await cookies();
     const token = cookieStore.get(ACCESS_TOKEN_COOKIE)?.value;
     const sessionId = cookieStore.get(SESSION_ID_COOKIE)?.value ?? null;
     if (!token) {

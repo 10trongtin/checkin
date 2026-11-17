@@ -871,17 +871,48 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
       expect(content).not.toContain("data.ticketCode");
     });
 
-    it("renders single concise consent checkbox with /privacy link (not pre-checked)", async () => {
+    it("renders 3 separate consent checkboxes (EVENT_PROCESSING required, LCD_DISPLAY & MARKETING optional, none pre-checked) with /privacy link (BT-04, BT-60)", async () => {
       const fs = await import("fs");
       const path = await import("path");
       const formSrc = fs.readFileSync(path.resolve("components/registration-form.tsx"), "utf-8");
+      const step2Src = fs.readFileSync(path.resolve("components/admin/wizard-step2-setup.tsx"), "utf-8");
       const privacySrc = fs.readFileSync(path.resolve("app/privacy/page.tsx"), "utf-8");
 
+      expect(formSrc).toContain("displayConsentPurposes.map");
+      expect(formSrc).toContain("consent-checkbox-${purpose.key}");
+      expect(formSrc).toContain('"EVENT_PROCESSING"');
+      expect(formSrc).toContain('"LCD_DISPLAY"');
+      expect(formSrc).toContain('"MARKETING"');
       expect(formSrc).toContain('consents["EVENT_PROCESSING"]');
       expect(formSrc).toContain('href="/privacy"');
       expect(formSrc).toContain("Chính sách quyền riêng tư");
-      expect(formSrc).not.toContain("consentPurposes.map");
+      expect(step2Src).toContain("3 mục đồng ý riêng biệt");
       expect(privacySrc).toContain("Chính sách quyền riêng tư");
+
+      // BT-60: registering with only EVENT_PROCESSING in consents writes only 1 row (no spurious LCD/MARKETING rows)
+      const agencies = await db.select().from(schema.agencies).where(eq(schema.agencies.eventId, evOpenId));
+      const types = await db.select().from(schema.attendeeTypes).where(eq(schema.attendeeTypes.eventId, evOpenId));
+      const slots = await db.select().from(schema.eventTimeSlots).where(eq(schema.eventTimeSlots.eventId, evOpenId));
+      const singleConsentRes = await registerAttendee("event-open-t3", {
+        fullName: "Nguyễn BT60 Một Dòng",
+        phone: "0912000199",
+        email: "bt60-one@example.com",
+        agencyId: agencies[0].id,
+        attendeeTypeId: types[0].id,
+        timeSlotId: slots[0]?.id,
+        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      });
+      expect(singleConsentRes.success).toBe(true);
+      if (singleConsentRes.success && singleConsentRes.status === "REGISTERED") {
+        const consentRows = await db
+          .select()
+          .from(schema.registrationConsents)
+          .where(eq(schema.registrationConsents.registrationId, singleConsentRes.registrationId));
+        expect(consentRows).toHaveLength(1);
+        expect(consentRows[0].purposeKey).toBe("EVENT_PROCESSING");
+        expect(consentRows[0].granted).toBe(true);
+        expect(consentRows[0].textVersion).toBe("DRAFT-0.0");
+      }
     });
   });
 });

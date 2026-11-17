@@ -133,6 +133,11 @@ export default function SuperTenantDetailPage() {
       const res = await fetch(`/api/super/tenants/${tenantId}/overview`);
       const json = await res.json();
       if (!res.ok) {
+        if (res.status === 404 && json.error?.code === "NOT_FOUND") {
+          throw new Error(
+            "Phiên Super Admin không còn hiệu lực hoặc bạn đang đăng nhập bằng tài khoản tổ chức. Vui lòng đăng nhập lại bằng tài khoản SUPER_ADMIN."
+          );
+        }
         throw new Error(json.error?.message || "Không thể tải chi tiết tổ chức");
       }
       setData(json);

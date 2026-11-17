@@ -61,8 +61,8 @@ export function parseQrPayload(payload: string): { ticketCode: string; signature
     }
   }
 
-  // 3. Direct ticket code: e.g. PCT-8K2F9A
-  if (/^[A-Z0-9]+-[A-Z0-9]+$/i.test(trimmed)) {
+  // 3. Direct ticket code (supports single or multi-segment prefixes, e.g. PCT-8K2F9A or PCT-MAU-ZQW7BE)
+  if (/^[A-Z0-9]+(?:-[A-Z0-9]+)+$/i.test(trimmed)) {
     return { ticketCode: trimmed.toUpperCase() };
   }
 

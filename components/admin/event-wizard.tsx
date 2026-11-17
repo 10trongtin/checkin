@@ -97,20 +97,22 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   } | null>(null);
   const skipDraftSyncRef = useRef(true);
   const stepToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rotateModalOpenedAtRef = useRef<number>(0);
+  const [hydratingEvent, setHydratingEvent] = useState<boolean>(Boolean(initialEventId));
   const [showInlineErrors, setShowInlineErrors] = useState(false);
 
-  // Form State
+  // Form State (existing persisted events wait for live DB hydration; never seed placeholder values on initial mount)
   const [presetKey, setPresetKey] = useState<"LE_MO_BAN" | "THAM_QUAN_NHA_MAU" | "SU_KIEN_MO">(
     "LE_MO_BAN"
   );
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
-  const [location, setLocation] = useState("Trung tâm Hội nghị Picity");
+  const [location, setLocation] = useState(initialEventId ? "" : "Trung tâm Hội nghị Picity");
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [registrationDeadline, setRegistrationDeadline] = useState("");
   const [capacity, setCapacity] = useState<number | "">("");
-  const [ticketPrefix, setTicketPrefix] = useState("PCT");
+  const [ticketPrefix, setTicketPrefix] = useState(initialEventId ? "" : "PCT");
   const [description, setDescription] = useState("");
   const [coverImageUrl, setCoverImageUrl] = useState("");
 
@@ -422,9 +424,19 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     };
   }, []);
 
-  // Check for saved draft on mount (§18.15) — never hijack explicit ?step=N deep-links
+  // Check for saved draft on mount ONLY for brand-new unsaved events (§18.15, BT-51, BT-63).
+  // Persisted events (initialEventId) always hydrate from live DB and never load/save stale local drafts.
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (initialEventId) {
+      try {
+        window.localStorage.removeItem(draftStorageKey);
+      } catch {
+        // Ignore storage errors
+      }
+      setPendingDraft(null);
+      return;
+    }
     if (!initialStep) {
       try {
         const raw = window.localStorage.getItem(draftStorageKey);
@@ -442,11 +454,11 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
       skipDraftSyncRef.current = false;
     }, 400);
     return () => clearTimeout(timer);
-  }, [draftStorageKey, initialStep]);
+  }, [draftStorageKey, initialStep, initialEventId]);
 
-  // Auto-save draft on any field/step change (§18.15)
+  // Auto-save draft ONLY during unsaved /new draft creation (§18.15, BT-51, BT-63)
   useEffect(() => {
-    if (typeof window === "undefined" || skipDraftSyncRef.current || isPublished) return;
+    if (typeof window === "undefined" || initialEventId || skipDraftSyncRef.current || isPublished) return;
     setDraftSaveState("saving");
     const timer = setTimeout(() => {
       try {
@@ -667,15 +679,20 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
 
   // Load existing event data if editing
   useEffect(() => {
-    if (!initialEventId) return;
+    if (!initialEventId) {
+      setHydratingEvent(false);
+      return;
+    }
     async function fetchEvent() {
       try {
+        setHydratingEvent(true);
         setLoading(true);
         await hydrateEvent(initialEventId as string);
       } catch (err: any) {
         setError(err.message);
       } finally {
         setLoading(false);
+        setHydratingEvent(false);
       }
     }
     fetchEvent();
@@ -1030,8 +1047,13 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     }
   }
 
-  async function handleIssueOrRotateLcdToken() {
-    if (!eventId) return;
+  async function handleIssueOrRotateLcdToken(confirmedByModal = false) {
+    if (!eventId || lcdBusy) return;
+    // BT-28: Strictly block rotating an active LCD token unless explicitly confirmed inside the open 2-step dialog
+    if (hasLcdToken) {
+      if (!confirmedByModal || !lcdRotateConfirmOpen) return;
+      if (Date.now() - rotateModalOpenedAtRef.current < 250) return;
+    }
     try {
       setLcdBusy(true);
       setError(null);
@@ -1107,6 +1129,20 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     if (targetNum <= highestReachedStep) return eventId !== null || targetNum === 1;
     return false;
   };
+
+  if (hydratingEvent) {
+    return (
+      <div
+        data-testid="wizard-hydrating-skeleton"
+        className="max-w-4xl mx-auto bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2 shadow-xs"
+      >
+        <div className="text-sm font-bold text-slate-900">Đang tải cấu hình sự kiện trực tiếp…</div>
+        <div className="text-xs text-slate-500">
+          Vui lòng đợi giây lát để đồng bộ dữ liệu sự kiện mới nhất.
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -2094,40 +2130,26 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                       🖥️ Mở màn chào
                     </a>
                     {userRole === "ADMIN" && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={lcdBusy}
-                          onClick={() => {
-                            if (hasLcdToken) {
-                              setLcdRevokeConfirmOpen(false);
-                              setLcdRotateConfirmOpen(true);
-                            } else {
-                              void handleIssueOrRotateLcdToken();
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
-                        >
-                          {lcdBusy
-                            ? "Đang tạo..."
-                            : hasLcdToken
-                            ? "Tạo link màn chào mới"
-                            : "Cấp link màn chào"}
-                        </button>
-                        {hasLcdToken && (
-                          <button
-                            type="button"
-                            disabled={lcdBusy}
-                            onClick={() => {
-                              setLcdRotateConfirmOpen(false);
-                              setLcdRevokeConfirmOpen(true);
-                            }}
-                            className="px-3 py-1.5 rounded-lg text-xs font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-50"
-                          >
-                            Ngắt kết nối
-                          </button>
-                        )}
-                      </>
+                      <button
+                        type="button"
+                        disabled={lcdBusy}
+                        onClick={() => {
+                          if (hasLcdToken) {
+                            setLcdRevokeConfirmOpen(false);
+                            rotateModalOpenedAtRef.current = Date.now();
+                            setLcdRotateConfirmOpen(true);
+                          } else {
+                            void handleIssueOrRotateLcdToken(true);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                      >
+                        {lcdBusy
+                          ? "Đang tạo..."
+                          : hasLcdToken
+                          ? "Tạo link màn chào mới"
+                          : "Cấp link màn chào"}
+                      </button>
                     )}
                   </div>
                 </div>
@@ -2146,7 +2168,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                       <button
                         type="button"
                         disabled={lcdBusy}
-                        onClick={handleIssueOrRotateLcdToken}
+                        onClick={() => void handleIssueOrRotateLcdToken(true)}
                         className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer disabled:opacity-50"
                       >
                         {lcdBusy ? "Đang tạo..." : "Tạo link mới"}
@@ -2160,6 +2182,29 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                         Giữ link cũ
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {/* Nút Ngắt kết nối đặt riêng 1 hàng độc lập + hộp xác nhận riêng (§10.2, BT-29) */}
+                {userRole === "ADMIN" && hasLcdToken && (
+                  <div
+                    data-testid="lcd-disconnect-row"
+                    className="pt-2.5 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span className="text-[11px] text-slate-500">
+                      Thu hồi kết nối hiện tại để dừng mọi TV đang mở bằng mã cũ:
+                    </span>
+                    <button
+                      type="button"
+                      disabled={lcdBusy}
+                      onClick={() => {
+                        setLcdRotateConfirmOpen(false);
+                        setLcdRevokeConfirmOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-50"
+                    >
+                      Ngắt kết nối
+                    </button>
                   </div>
                 )}
 

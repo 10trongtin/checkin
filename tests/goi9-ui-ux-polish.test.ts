@@ -391,5 +391,12 @@ describe("SPEC v3 GÓI 9 — Sửa UI/UX (9a–9e): LCD Preview, Wizard, Form, L
     expect(dashboardSrc).toContain("Danh sách dự phòng khi mất mạng");
     expect(overviewSrc).toContain("Tổng quan toàn tổ chức");
     expect(overviewSrc).toContain("pickerMode");
+
+    // GÓI S1 guards: BT-28 (confirmedByModal), BT-29 (separate disconnect row), BT-51/52/63 (hydratingEvent + no local draft for initialEventId)
+    expect(wizardSrc).toContain("handleIssueOrRotateLcdToken(confirmedByModal");
+    expect(wizardSrc).toContain("rotateModalOpenedAtRef");
+    expect(wizardSrc).toContain('data-testid="lcd-disconnect-row"');
+    expect(wizardSrc).toContain('data-testid="wizard-hydrating-skeleton"');
+    expect(wizardSrc).toContain("if (initialEventId) {");
   });
 });

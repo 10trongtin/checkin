@@ -521,4 +521,41 @@ describe("SPEC v3 GÓI 2 — Super Admin Endpoints #41-#47, Ctrl+K Search, §11 
     );
     expect((await drList.json()).requests.some((r: any) => r.id === drId)).toBe(true);
   });
+
+  it("GÓI S1 (BT-39, BT-64, BT-54, BT-65): /super forces dynamic SSR, hydrates initialTab, refreshes expired JWTs, and shows support tickets table + filter", () => {
+    const superLayoutSrc = fs.readFileSync(
+      path.join(process.cwd(), "app", "super", "layout.tsx"),
+      "utf-8"
+    );
+    const superPageSrc = fs.readFileSync(
+      path.join(process.cwd(), "app", "super", "page.tsx"),
+      "utf-8"
+    );
+    const authContextSrc = fs.readFileSync(
+      path.join(process.cwd(), "lib", "auth", "context.ts"),
+      "utf-8"
+    );
+    const middlewareSrc = fs.readFileSync(
+      path.join(process.cwd(), "middleware.ts"),
+      "utf-8"
+    );
+    const tenantDetailSrc = fs.readFileSync(
+      path.join(process.cwd(), "app", "super", "tenants", "[id]", "page.tsx"),
+      "utf-8"
+    );
+    const commsSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "super", "comms-breakglass-sections.tsx"),
+      "utf-8"
+    );
+
+    expect(superLayoutSrc).toContain('export const dynamic = "force-dynamic"');
+    expect(superPageSrc).toContain('export const dynamic = "force-dynamic"');
+    expect(superPageSrc).toContain("initialTab={initialTab}");
+    expect(authContextSrc).toContain("const cookieStore = await cookies();");
+    expect(middlewareSrc).toContain("refreshSupabaseTokensEdge");
+    expect(tenantDetailSrc).toContain('json.error?.code === "NOT_FOUND"');
+    expect(commsSrc).toContain('data-testid="support-tickets-section"');
+    expect(commsSrc).toContain('data-testid="support-tickets-status-filter"');
+    expect(commsSrc).toContain("Không tìm thấy phiếu hỗ trợ nào.");
+  });
 });
