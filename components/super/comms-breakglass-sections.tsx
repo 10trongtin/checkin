@@ -264,7 +264,7 @@ export function CommsSection({
                   <div className="font-bold text-slate-900">
                     [{a.severity}] {a.title}
                   </div>
-                  <div className="text-slate-600">{a.content}</div>
+                  <div className="text-slate-600">{a.content || a.body}</div>
                   <div className="text-[11px] text-slate-400 mt-0.5">
                     Phạm vi: {a.targetScope}
                     {a.targetPlanKey ? ` (${a.targetPlanKey})` : ""}
