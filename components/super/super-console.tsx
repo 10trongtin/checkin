@@ -11,6 +11,7 @@ import { SystemTemplatesSection } from "./templates-branding-section";
 import { EventsSection } from "./events-section";
 import {
   buildSuperBellAlerts,
+  computeSuperSidebarAlertCounts,
   markAlertAsRead,
   markAllAlertsAsRead,
   SUPER_READ_ALERTS_STORAGE_KEY,
@@ -657,19 +658,8 @@ export function SuperConsole({
     }
   }
 
-  const alertCounts = {
-    tenants:
-      (overview?.alerts?.expiringTenantsCount ?? 0) +
-      (overview?.alerts?.quotaAlertTenantsCount ?? 0),
-    accounts:
-      (summary.pendingInviteUsersCount ?? 0) + (summary.tempLockedUsersCount ?? 0),
-    system:
-      (overview?.alerts?.emailErrors24h ?? 0) +
-      (overview?.alerts?.queueIssueCount ?? 0) +
-      (overview?.alerts?.cronHealth?.lastStatus === "ERROR" ? 1 : 0),
-  };
-
   const bellAlerts = buildSuperBellAlerts(overview);
+  const alertCounts = computeSuperSidebarAlertCounts(bellAlerts);
   const unreadBellCount = bellAlerts.filter((item) => !readAlertIds.includes(item.id)).length;
 
   function persistReadAlertIds(nextIds: string[]) {

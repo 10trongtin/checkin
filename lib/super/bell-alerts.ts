@@ -154,6 +154,36 @@ export function buildSuperBellAlerts(overview: any): SuperBellAlertItem[] {
   return items;
 }
 
+export interface SuperSidebarAlertCounts {
+  tenants: number;
+  accounts: number;
+  system: number;
+}
+
+/**
+ * Computes sidebar group alert badges from the exact `buildSuperBellAlerts(overview)` source
+ * so sidebar badges, header bell count, and Overview panel count always agree 1-to-1 (BT-73).
+ */
+export function computeSuperSidebarAlertCounts(
+  bellAlerts: SuperBellAlertItem[]
+): SuperSidebarAlertCounts {
+  let tenants = 0;
+  let accounts = 0;
+  let system = 0;
+
+  for (const item of bellAlerts) {
+    if (item.action.kind === "link") {
+      tenants += 1;
+    } else if (item.action.kind === "tab" && item.action.tab === "accounts") {
+      accounts += 1;
+    } else if (item.action.kind === "tab" && item.action.tab === "ops") {
+      system += 1;
+    }
+  }
+
+  return { tenants, accounts, system };
+}
+
 export function markAlertAsRead(currentReadIds: string[], alertId: string): string[] {
   if (!alertId || currentReadIds.includes(alertId)) return currentReadIds;
   return [...currentReadIds, alertId].slice(-200);

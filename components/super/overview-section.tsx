@@ -182,12 +182,16 @@ export function OverviewSection({
             <h3 className="text-sm font-bold text-slate-900">Cảnh báo cần xử lý</h3>
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                bellAlerts.length === 0
+                loading && !overview
+                  ? "bg-slate-100 text-slate-600 border border-slate-200"
+                  : bellAlerts.length === 0
                   ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                   : "bg-rose-50 text-rose-700 border border-rose-200"
               }`}
             >
-              {bellAlerts.length === 0
+              {loading && !overview
+                ? "Đang tải số liệu cảnh báo…"
+                : bellAlerts.length === 0
                 ? "0 cảnh báo · Mọi hệ thống đang hoạt động tốt"
                 : `${bellAlerts.length} cảnh báo cần xử lý`}
             </span>

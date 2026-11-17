@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   buildSuperBellAlerts,
+  computeSuperSidebarAlertCounts,
   markAlertAsRead,
   markAllAlertsAsRead,
 } from "@/lib/super/bell-alerts";
@@ -143,5 +144,29 @@ describe("Super Admin Notification Bell Alerts", () => {
     expect(src).toContain("Xem tất cả cảnh báo");
     expect(src).toContain("Không có cảnh báo nào");
     expect(src).toContain('getElementById("super-alerts-panel")');
+    expect(src).toContain("computeSuperSidebarAlertCounts(bellAlerts)");
+  });
+
+  it("BT-73: counts sidebar 'Hệ thống' badge as alert count (1), never raw job count (10)", () => {
+    const items = buildSuperBellAlerts({
+      generatedAt: "2026-11-17T09:00:00.000Z",
+      alerts: {
+        expiringTenants: [],
+        quotaAlertTenants: [],
+        emailErrors24h: 0,
+        queueIssueCount: 10, // 7 FAILED + 3 overdue jobs inside 1 alert item
+        tempLockedUsersCount: 0,
+        pendingInvitesCount: 0,
+        loginLockedEvents24h: 0,
+        cronHealth: { lastStatus: "OK", lastRunAt: "2026-11-17T08:53:57.738Z" },
+      },
+    });
+
+    const counts = computeSuperSidebarAlertCounts(items);
+    expect(items).toHaveLength(1);
+    expect(counts.system).toBe(1);
+    expect(counts.tenants).toBe(0);
+    expect(counts.accounts).toBe(0);
+    expect(counts.tenants + counts.accounts + counts.system).toBe(items.length);
   });
 });
