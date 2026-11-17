@@ -353,7 +353,7 @@ REGISTERED ──hết hạn vé──────► EXPIRED      (tự động
 
 Đăng ký chờ duyệt giữ chỗ tạm trong các lớp sức chứa (§25.5) cho tới khi được duyệt, bị từ chối, hoặc sự kiện kết thúc; bị từ chối/huỷ thì chỗ giữ được giải phóng ngay.
 
-Trạng thái sự kiện (`Event.status`): `DRAFT → OPEN → CLOSED → ARCHIVED`. Chỉ `OPEN` mới nhận đăng ký mới. `CLOSED` vẫn cho check-in nếu lễ tân đang mở phiên quét trong ngày sự kiện (xem §6.6).
+Trạng thái sự kiện (`Event.status`): `DRAFT → OPEN → CLOSED → ARCHIVED`, cộng 2 trạng thái kết thúc đặc biệt: `CANCELLED` (sự kiện bị hủy — vé đã phát vô hiệu, đăng ký chuyển CANCELLED, không mở lại được) và `DELETED` (xóa mềm bởi Super Admin — ẩn khỏi Tenant Portal, vé vô hiệu, đăng ký chuyển CANCELLED, khôi phục được trong 30 ngày, xem §10.8 nhóm 10). Chỉ `OPEN` mới nhận đăng ký mới. `CLOSED` vẫn cho check-in nếu lễ tân đang mở phiên quét trong ngày sự kiện (xem §6.6). `CANCELLED`/`DELETED` là trạng thái cuối — không chuyển ngược lại DRAFT/OPEN (trừ khôi phục `DELETED` trong 30 ngày về trạng thái trước khi xóa).
 
 ### 4.3. Luồng phụ bắt buộc phải có
 
@@ -393,13 +393,14 @@ Cấu trúc thư mục gợi ý (Next.js):
 app/
   e/[eventSlug]/page.tsx          # form đăng ký công khai
   e/[eventSlug]/embed/page.tsx    # bản nhúng gọn cho trang của khách (§26)
-public/
-  embed.js                        # đoạn mã 1 dòng: tự tạo khung + tự co giãn chiều cao (§26.2)
   t/[ticketCode]/page.tsx         # trang thiệp
   checkin/[eventId]/page.tsx      # trang lễ tân (cần đăng nhập, vai trò Lễ tân+)
   lcd/[eventId]/page.tsx          # trang LCD (token riêng, chỉ đọc)
   admin/                          # console (cần đăng nhập)
+  super/                          # Super Admin Console (§10.8)
   api/                            # route handlers theo §9.3
+public/
+  embed.js                        # đoạn mã 1 dòng: tự tạo khung + tự co giãn chiều cao (§26.2)
 lib/
   ticket.ts                       # sinh mã vé, ký HMAC, tạo QR + thiệp
   email.ts                        # gửi email qua cấu hình ESP
@@ -487,7 +488,7 @@ Khi đăng ký cũ ở trạng thái `CANCELLED`: cho phép đăng ký mới bì
 
 ### 6.6. Sức chứa & hạn đăng ký
 
-- Nếu `Event.capacity` có đặt và số đăng ký chưa huỷ ≥ capacity: form hiện "Đã đủ số lượng đăng ký" và khoá submit (trừ khi Admin bật danh sách chờ — Phase 1 mặc định không có danh sách chờ, chỉ hiện thông báo).
+- Nếu `Event.capacity` có đặt và **tổng số người đã giữ chỗ** (tổng `1 + plannedGuestCount` của các đăng ký ở `PENDING_APPROVAL`/`REGISTERED`/`CHECKED_IN`) ≥ capacity: form hiện "Đã đủ số lượng đăng ký" và khoá submit (trừ khi Admin bật danh sách chờ — Phase 1 mặc định không có danh sách chờ, chỉ hiện thông báo). **Chú ý:** sức chứa tính theo **số người**, không phải số đăng ký — bản cũ ghi "số đăng ký chưa huỷ ≥ capacity" là sai, đã sửa theo §25.5 lớp 1 (cả `events.capacity` và `event_time_slots.capacity` đều tính theo người).
 - Nếu `now > Event.registrationDeadline`: khoá submit, hiện thông báo đóng đăng ký.
 - Hai kiểm tra này phải thực hiện lại ở server tại thời điểm submit (không chỉ ẩn nút ở client), tránh race condition vượt sức chứa: dùng transaction / atomic increment khi tạo đăng ký.
 - Đây chỉ là 2 lớp đầu (toàn sự kiện + hạn). Khi sự kiện bật khung giờ / hạn mức Sàn / hạn mức loại người tham dự, submit phải kiểm tra đủ các lớp ở §25.5 trong cùng transaction; thiếu một lớp là chưa đạt.
@@ -681,7 +682,11 @@ Unique: `(hostname)` toàn hệ thống — một hostname không thuộc 2 sự
 | registrationDeadline | timestamptz | Mặc định = startsAt |
 | ticketPrefix | text | Mặc định `PCT` |
 | ticketExpiresAt | timestamptz NULL | NULL = dùng mặc định cuối ngày sự kiện + 12h |
-| status | enum `DRAFT,OPEN,CLOSED,ARCHIVED` | Mặc định DRAFT |
+| status | enum `DRAFT,OPEN,CLOSED,ARCHIVED,CANCELLED,DELETED` | Mặc định DRAFT. `CANCELLED` = hủy sự kiện, `DELETED` = xóa mềm (khôi phục trong 30 ngày, §10.8 nhóm 10) |
+| cancelledReason | text NULL | Lý do hủy sự kiện (bắt buộc khi chuyển CANCELLED) |
+| deletedAt | timestamptz NULL | Thời điểm xóa mềm (NULL khi chưa xóa) |
+| deletedBy | uuid NULL (FK → `users.id`) | Super Admin đã xóa mềm |
+| deleteReason | text NULL | Lý do xóa (bắt buộc khi xóa) |
 | formConfig | jsonb | Cấu hình trường §10.2 (bật/tắt/bắt buộc/thứ tự/nhãn/tuỳ chọn select) |
 | invitationConfig | jsonb | Màu thiệp, logo, bật/tắt từng khối nội dung thiệp, và `templateId` (FK logic → `invitation_templates.id`, §19.2) — sự kiện chưa chọn mẫu thì dùng mẫu mặc định của hệ thống khi phân giải, không để null khi render |
 | landingConfig | jsonb NOT NULL (mặc định `{}`) | Nội dung landing page (§19.4): `{ heroTitle, heroSubtitle, heroImageUrl, countdownEnabled, introHtml (đã làm sạch), agenda: [{time, title, description}], locationText, mapEmbedUrl, footerContact, formAnchorVisible }` — nội dung do Admin soạn bằng form; `mapEmbedUrl` là link nhúng bản đồ do Admin dán vào, hệ thống không tự sinh (§16 câu 15) |
@@ -770,7 +775,21 @@ Ràng buộc ở DB: `role = 'SUPER_ADMIN' ⇔ tenantId IS NULL`. Lễ tân/BTC 
 
 Các bảng của §25 (`attendee_types`, `event_time_slots`, `invite_list_entries`, `invite_imports`, `event_integrations`, `integration_deliveries`, `registration_consents`) khai ở §25.11 — cùng quy tắc `tenantId` ở đầu mục này.
 
-**`audit_logs`**: `id`, `tenantId FK NULL` (tenant bị tác động; NULL với hành động ở tầng hệ thống), `actorUserId FK NULL` (NULL = hành động public/hệ thống), `action` text (ví dụ `event.open`, `ticket.revoke`, `ticket.reissue`, `registration.cancel`, `registration.manual_checkin`, `registration.party_size.change` (§25.6 — sửa `checkedInPartySize`, ghi giá trị cũ/mới + lý do), `email.resend`, `settings.email.update`, `event.embed.update`, `user.role.change`, và khi bật SaaS: `tenant.create`, `tenant.suspend`, `tenant.plan.change`, `domain.add`, `domain.verify`, `domain.primary.change`, `domain.remove` — §17.8), `entityType`, `entityId`, `detail jsonb` (giá trị trước/sau ở mức cần thiết, **không** ghi password/secret), `ip`, `createdAt`.
+**`audit_logs`**: `id`, `tenantId FK NULL` (tenant bị tác động; NULL với hành động ở tầng hệ thống), `actorUserId FK NULL` (NULL = hành động public/hệ thống), `action` text (ví dụ `event.open`, `ticket.revoke`, `ticket.reissue`, `registration.cancel`, `registration.manual_checkin`, `registration.party_size.change` (§25.6 — sửa `checkedInPartySize`, ghi giá trị cũ/mới + lý do), `email.resend`, `settings.email.update`, `event.embed.update`, `user.role.change`, và khi bật SaaS: `tenant.create`, `tenant.suspend`, `tenant.plan.change`, `domain.add`, `domain.verify`, `domain.primary.change`, `domain.remove` — §17.8; và khi bật Super Admin toàn quyền (§10.8): `event.update` (Super Admin sửa sự kiện của tenant, kèm giá trị trước/sau), `event.close`, `event.cancel`, `event.delete`, `event.hard_delete`, `event.restore`, `super.event.view` (Super Admin xem chi tiết sự kiện/đăng ký của tenant — ghi tóm tắt, không ghi SĐT/Email vào audit), `break_glass.start`, `break_glass.end`, `tenant.data_request.create`, `tenant.data_request.execute`, `announcement.send`, `feature_flag.change`), `entityType`, `entityId`, `detail jsonb` (giá trị trước/sau ở mức cần thiết, **không** ghi password/secret, **không** ghi SĐT/Email của người đăng ký vào audit), `ip`, `createdAt`.
+
+**Các bảng của Super Admin toàn quyền (§10.8) — thêm ở migration mới (đánh số tiếp theo sau migration gần nhất, cùng migration với `events.status` mở rộng CANCELLED/DELETED; không sửa migration cũ, xem §24):**
+
+**`tenant_announcements`**: `id`, `tenantId FK NULL` (NULL = gửi tất cả tenant), `planTarget text NULL` (chỉ gửi tenant dùng gói này — dùng khi `tenantId` NULL), `title`, `body`, `createdBy FK → users.id` (Super Admin), `isActive bool` (mặc định true), `expiresAt timestamptz NULL` (NULL = hiện tới khi tắt), `createdAt`. Banner hiện trong Tenant Admin Portal khi Admin đăng nhập, tới khi `isActive = false` hoặc quá `expiresAt`. Không lưu trạng thái đã đọc theo user ở Phase 1.
+
+**`support_tickets`**: `id`, `tenantId FK`, `title`, `content`, `status` enum `OPEN,IN_PROGRESS,RESOLVED` (mặc định OPEN), `createdBy FK → users.id NULL` (NULL = ghi lại từ email ngoài hệ thống), `resolvedBy FK → users.id NULL`, `resolvedAt timestamptz NULL`, `createdAt`, `updatedAt`. Phase 1: tenant gửi yêu cầu qua email ngoài hệ thống, Super Admin ghi lại nội dung + trạng thái xử lý ở đây (API #42); không có chat hỗ trợ trong hệ thống.
+
+**`login_history`**: `id`, `userId FK → users.id`, `tenantId FK NULL` (NULL = Super Admin), `ip`, `userAgent text NULL`, `success bool`, `createdAt`. Ghi **mọi** lần đăng nhập (thành công + thất bại) — dùng cho cảnh báo đăng nhập bất thường ở §10.8 nhóm 7 (≥ 5 lần sai / 1 tài khoản / 15 phút, hoặc IP chưa từng dùng cho tài khoản đó). Không ghi mật khẩu hay token. Giữ 90 ngày, quá hạn xóa theo batch ở cron (không phải job tự xóa dữ liệu đăng ký — §21 chỉ cấm tự xóa dữ liệu đăng ký/khách, không cấm xoay vòng log đăng nhập; thời hạn 90 ngày ghi rõ ở đây, không tự đổi).
+
+**`feature_flags`**: `id`, `tenantId FK`, `featureKey text` (ví dụ `custom_domains`, `embed`, `walk_in`), `enabled bool`, `updatedBy FK → users.id`, `updatedAt`. Unique (`tenantId`, `featureKey`). Công tắc tính năng theo tenant ở §10.8 nhóm 5 — mặc định mọi tính năng bật, Super Admin chỉ tắt khi cần (ví dụ tắt custom domain cho tenant dùng thử).
+
+**`break_glass_sessions`**: `id`, `superAdminId FK → users.id`, `tenantId FK`, `reason text` (bắt buộc, không được trống), `startedAt`, `expiresAt` (tối đa `startedAt + 30 phút`), `endedAt timestamptz NULL` (NULL = đang mở), `createdAt`. Mọi hành động trong phiên gắn cờ `break_glass=true` trong `audit_logs` (§10.8 nhóm 9). Một Super Admin chỉ có tối đa 1 phiên đang mở cho 1 tenant tại 1 thời điểm.
+
+**`tenant_data_requests`**: `id`, `tenantId FK`, `type` enum `EXPORT,DELETE` (xuất dữ liệu / xóa dữ liệu 1 tenant theo Luật Bảo vệ DLCN 91/2025), `status` enum `PENDING,APPROVED,EXECUTED,REJECTED` (mặc định PENDING), `requestedBy FK → users.id`, `decidedBy FK → users.id NULL`, `reason text`, `executedAt timestamptz NULL`, `createdAt`, `updatedAt`. `DELETE` chỉ thực thi sau xác nhận 2 bước của Super Admin + ghi audit `tenant.data_request.execute`; `EXPORT` trả file qua kênh an toàn, không gửi qua email thường.
 
 ### 9.1.1. Sơ đồ quan hệ dữ liệu (ERD) — đọc để hiểu nhanh toàn bộ DB
 
@@ -784,7 +803,7 @@ Cách đọc sơ đồ (ký pháp crow's foot của Mermaid):
 - `PK` = khoá chính, `FK` = khoá ngoại, `UK` = unique. Cột không ghi gì là cột thường.
 - Trong sơ đồ chỉ liệt kê khoá chính, khoá ngoại và các cột định hình quan hệ / trạng thái chính. Toàn bộ cột còn lại (jsonb cấu hình, nội dung, mốc thời gian phụ) nằm ở §9.1 / §25.11.
 
-19 bảng chia thành 4 nhóm để đọc:
+25 bảng chia thành 5 nhóm để đọc:
 
 | Nhóm | Bảng | Vai trò trong 1 câu |
 |---|---|---|
@@ -792,6 +811,7 @@ Cách đọc sơ đồ (ký pháp crow's foot của Mermaid):
 | Đăng ký & check-in | `agencies`, `attendee_types`, `event_time_slots`, `registrations`, `invite_imports`, `invite_list_entries`, `registration_consents` | Ai đăng ký, thuộc Sàn / loại / khung giờ nào, có vé chưa, đã vào chưa, đã đồng ý gì |
 | Gửi & tích hợp | `email_logs`, `jobs`, `event_integrations`, `integration_deliveries` | Thiệp / email / nhắc lịch đã gửi chưa, việc nền đang chạy, dữ liệu đã đẩy ra ngoài chưa |
 | Kiểm soát | `audit_logs` | Ai đã làm gì, lên dòng nào, lúc nào — chỉ ghi, không sửa |
+| Super Admin toàn quyền (§10.8) | `tenant_announcements`, `support_tickets`, `login_history`, `feature_flags`, `break_glass_sessions`, `tenant_data_requests` | Thông báo cho tenant, yêu cầu hỗ trợ, lịch sử đăng nhập, công tắc tính năng, phiên break-glass, yêu cầu xuất/xóa dữ liệu |
 
 Điểm neo của toàn bộ sơ đồ: `tenants` ở trên cùng và `events` ở giữa. Mọi bảng nghiệp vụ đều mang `tenantId` trỏ về `tenants` (quy tắc đầu §9.1), và hầu hết bảng vận hành đều trỏ thêm về `events`. `registrations` là bảng trung tâm của luồng người dùng: nó nhận khoá ngoại từ sự kiện, Sàn, loại người tham dự, khung giờ, danh sách mời và người duyệt / người check-in.
 
@@ -930,6 +950,12 @@ erDiagram
     tenants |o--o{ audit_logs : "is audited in (NULL for system actions)"
     users |o--o{ audit_logs : "acts (NULL = public / system)"
     invitation_templates |o--o{ events : "selected via invitationConfig.templateId (logical, no DB FK)"
+    tenants |o--o{ tenant_announcements : "receives (NULL = all tenants)"
+    tenants ||--o{ support_tickets : "files support requests"
+    users ||--o{ login_history : "logs in"
+    tenants ||--o{ feature_flags : "has feature switches"
+    tenants ||--o{ break_glass_sessions : "is accessed via break-glass"
+    tenants ||--o{ tenant_data_requests : "requests export / deletion"
 
     invite_imports {
         uuid id PK
@@ -1002,6 +1028,44 @@ erDiagram
         text entityType
         uuid entityId "logical ref, no FK"
     }
+    tenant_announcements {
+        uuid id PK
+        uuid tenantId FK "NULL = all tenants"
+        text planTarget "NULL = all plans"
+        text title
+        bool isActive
+    }
+    support_tickets {
+        uuid id PK
+        uuid tenantId FK
+        enum status "OPEN IN_PROGRESS RESOLVED"
+    }
+    login_history {
+        uuid id PK
+        uuid userId FK
+        uuid tenantId FK "NULL = Super Admin"
+        text ip
+        bool success
+    }
+    feature_flags {
+        uuid id PK
+        uuid tenantId FK
+        text featureKey
+        bool enabled
+    }
+    break_glass_sessions {
+        uuid id PK
+        uuid superAdminId FK
+        uuid tenantId FK
+        text reason
+        timestamptz expiresAt "max startedAt + 30 min"
+    }
+    tenant_data_requests {
+        uuid id PK
+        uuid tenantId FK
+        enum type "EXPORT DELETE"
+        enum status "PENDING APPROVED EXECUTED REJECTED"
+    }
     invitation_templates {
         uuid id PK
         text key UK
@@ -1017,7 +1081,10 @@ erDiagram
 
 | Quan hệ | Cardinality | Ý nghĩa nghiệp vụ |
 |---|---|---|
-| `tenants` → `events`, `agencies`, `attendee_types`, `event_time_slots`, `invite_imports`, `invite_list_entries`, `jobs`, `event_integrations`, `integration_deliveries`, `registration_consents` | 1 – nhiều | Mọi dòng nghiệp vụ thuộc đúng 1 tenant; đây là đường cách ly dữ liệu (§12.6, §17.3) |
+| `tenants` → `events`, `agencies`, `attendee_types`, `event_time_slots`, `invite_imports`, `invite_list_entries`, `jobs`, `event_integrations`, `integration_deliveries`, `registration_consents`, `tenant_announcements`, `support_tickets`, `feature_flags`, `break_glass_sessions`, `tenant_data_requests` | 1 – nhiều | Mọi dòng nghiệp vụ thuộc đúng 1 tenant; đây là đường cách ly dữ liệu (§12.6, §17.3) |
+| `users` → `login_history` | 1 – nhiều | Mỗi lần đăng nhập là 1 dòng; Super Admin xem toàn hệ thống qua API #43 |
+| `users` → `break_glass_sessions` (`superAdminId`) | 1 – nhiều | Phiên break-glass do Super Admin nào mở, cho tenant nào (§10.8 nhóm 9) |
+| `users` → `tenant_announcements`, `support_tickets`, `tenant_data_requests` (`createdBy` / `requestedBy` / `decidedBy`) | 0/1 – nhiều | Ai tạo thông báo / ghi yêu cầu hỗ trợ / yêu cầu và quyết định xuất-xóa dữ liệu |
 | `tenants` → `users` | 0/1 – nhiều | User thường thuộc 1 tenant; Super Admin là ngoại lệ duy nhất với `tenantId` NULL |
 | `tenants` → `email_settings`, `audit_logs` | 0/1 – nhiều | NULL chỉ cho dòng `SYSTEM` của email và hành động tầng hệ thống của audit |
 | `events` → `agencies`, `attendee_types`, `event_time_slots` | 1 – nhiều | Sàn, loại và khung giờ định nghĩa riêng cho từng sự kiện, không dùng chung |
@@ -1040,7 +1107,7 @@ erDiagram
 - Ba unique từng phần không vẽ được bằng ký pháp ERD: đúng 1 domain primary `ACTIVE` cho mỗi sự kiện; `(eventId, phone)` của đăng ký chỉ tính khi trạng thái chưa huỷ / từ chối / hết hạn; 1 SĐT chỉ có 1 dòng mời đang chờ trong 1 sự kiện.
 - Các cột jsonb (`events.formConfig`, `invitationConfig`, `landingConfig`, `brandOverride`, `lcdConfig`, `consentConfig`, `embedConfig`, `tenants.brandConfig`, `registrations.customFields`) là cấu hình nằm trong dòng, không phải bảng riêng — không tạo bảng con cho chúng. Danh sách trang được phép nhúng nằm trong `events.embedConfig.allowedOrigins`, không tạo bảng riêng cho danh sách này.
 - Quan hệ sức chứa không phải khoá ngoại: 4 lớp ở §25.5 (toàn sự kiện, khung giờ, Sàn, loại) là phép đếm trên `registrations` trong cùng 1 transaction, không có bảng đếm riêng.
-- Kiểm tra cho AI Coding ở Task T1: migration tạo xong, đối chiếu lại 2 sơ đồ này — đủ 19 bảng, đủ các khoá ngoại ở bảng tra trên, và `tenantId` có ở mọi bảng nghiệp vụ. Thiếu 1 bảng, 1 khoá ngoại hoặc 1 cột `tenantId` là chưa xong T1.
+- Kiểm tra cho AI Coding ở Task T1: migration tạo xong, đối chiếu lại 2 sơ đồ này — đủ 25 bảng, đủ các khoá ngoại ở bảng tra trên, và `tenantId` có ở mọi bảng nghiệp vụ. Thiếu 1 bảng, 1 khoá ngoại hoặc 1 cột `tenantId` là chưa xong T1.
 
 ### 9.2. Quy tắc dữ liệu chung
 
@@ -1079,7 +1146,7 @@ Base: `/api`. JSON. Lỗi luôn theo mẫu: `{ "error": { "code": "STRING_CODE",
 | 19 | `POST /api/admin/events/[id]/domains/[domainId]/verify` + `GET /api/admin/events/[id]/domains/[domainId]/status` | Admin của tenant | — | Verify: kiểm tra CNAME + TXT ở DNS thật, nếu đạt thì đăng ký domain với provider (§5) và chuyển trạng thái theo §17.5, trả `{ status, sslStatus, lastError }`. Status: đọc trạng thái đã lưu + làm mới từ provider (poll, không cache quá 60 giây). Kiểm tra nền định kỳ cũng cập nhật cùng các trường này (§17.5) |
 | 20 | `GET /api/public/resolve` | Public (nội bộ cho middleware) | Header `Host` (server tự đọc, client không truyền tenantId) | `{ tenantId, eventId, eventSlug, domainType: "PRIMARY"\|"SUBDOMAIN"\|"CUSTOM"\|"ADMIN", effectiveBaseUrl }` — dùng cho tenant resolution §17.5; Host không khớp domain nào → `404 { error.code: "DOMAIN_NOT_FOUND" }`; khớp sự kiện ở domain tenant khác → vẫn `404` (không lộ tồn tại, §12.6) |
 | 21 | `GET/POST /api/super/tenants` + `PATCH /api/super/tenants/[id]` + `POST /api/super/tenants/[id]/resend-invite` | Super Admin only | POST (tạo tenant, §17.11): `{ name, slug, plan, contactName, contactPhone, contactEmail, address?, notes?, registrationSource: "MANUAL", planStartedAt?, planExpiresAt?, allowCustomDomains?, maxCustomDomainsPerEvent?, adminEmail, adminName }` — `contactPhone`/`contactEmail` bắt buộc; `slug` kebab-case, 3–100 ký tự, duy nhất toàn hệ thống; lỗi: slug trùng → `409 TENANT_SLUG_TAKEN`, adminEmail đã thuộc tenant khác → `409 ADMIN_EMAIL_TAKEN`, thiếu trường bắt buộc → `422 VALIDATION_ERROR`. GET danh sách: query `search, plan, status, page, pageSize` (mặc định 20/trang). PATCH: sửa thông tin tenant + đổi `plan`/`planLimits`/`planExpiresAt`/`allowCustomDomains`/`maxCustomDomainsPerEvent`/`status` (suspend bắt buộc kèm `suspendedReason`); đổi `slug` chỉ cho phép khi tenant chưa có sự kiện OPEN. Resend-invite: gửi lại email mời đặt mật khẩu cho Admin đầu tiên, trả trạng thái lời mời mới | GET: danh sách tenant kèm mỗi dòng: tên, slug, gói, trạng thái, người liên hệ + SĐT, ngày tạo, `planExpiresAt`, số sự kiện (tổng/OPEN), số đăng ký tháng dương lịch hiện tại (`Asia/Ho_Chi_Minh`), mức sử dụng so với hạn mức (`{ used, limit }` cho sự kiện OPEN / đăng ký / tài khoản / custom domain). POST: trả tenant đã tạo + `inviteStatus: { sent: true/false, inviteState: "PENDING", expiresAt }` — `sent: false` là chưa xong, phải gửi lại. Mọi thao tác ghi audit (§17.8). User thuộc tenant gọi vào đây → `403` (route `/super` thì 404 theo §10.6, riêng API trả 403) |
-| 22 | `GET /api/super/tenants/[id]/overview` | Super Admin only | — | Tổng quan 1 tenant (§10.6): (1) thông tin đăng ký gói đầy đủ (§17.11) + lịch sử đổi gói; (2) chỉ số tổng hợp: sự kiện (tổng/OPEN/DRAFT/CLOSED), đăng ký (tổng/tháng này/đã đến/tỉ lệ đến), email tháng này (đã gửi/thất bại), domain + trạng thái SSL; (3) danh sách user của tenant (tên, email, vai trò, `isActive`, `lastLoginAt`, trạng thái lời mời `PENDING`/`ACCEPTED`/`EXPIRED`/`FAILED`); (4) audit của tenant. Chỉ số tổng hợp, **không** trả SĐT/Email/họ tên sale của tenant (§17.8, §12.6) |
+| 22 | `GET /api/super/tenants/[id]/overview` | Super Admin only | — | Tổng quan 1 tenant (§10.6): (1) thông tin đăng ký gói đầy đủ (§17.11) + lịch sử đổi gói; (2) chỉ số tổng hợp: sự kiện (tổng/OPEN/DRAFT/CLOSED/CANCELLED/ARCHIVED/DELETED), đăng ký (tổng/tháng này/đã đến/tỉ lệ đến), email tháng này (đã gửi/thất bại), domain + trạng thái SSL; (3) danh sách user của tenant (tên, email, vai trò, `isActive`, `lastLoginAt`, trạng thái lời mời `PENDING`/`ACCEPTED`/`EXPIRED`/`FAILED`); (4) audit của tenant. Endpoint này chỉ trả chỉ số tổng hợp, **không** trả dữ liệu đăng ký chi tiết — dữ liệu khách chi tiết của tenant đi qua API #47 (sự kiện) và API #11 (đăng ký, khi gọi với quyền Super Admin), theo quyết định "Super Admin toàn quyền" (§10.8 nhóm 10, §12.6, §17.8) |
 | 33 | `GET/PATCH /api/super/settings` | Super Admin only | PATCH các nhóm cấu hình hệ thống (§10.6 — Super Admin **toàn quyền** cấu hình, không mục nào chỉ đọc ở giao diện mà không sửa được ở đâu khác): (1) **SaaS:** `allowNewTenantCustomDomains`, `defaultMaxCustomDomainsPerEvent`, `defaultPlan` cho tenant mới; riêng `SAAS_ROOT_DOMAIN` **không** sửa được qua API này — nó là biến môi trường deploy (§13), đổi thì phải đổi env + redeploy, giao diện chỉ hiện giá trị hiện tại kèm cảnh báo này; (2) **Email hệ thống:** cấu hình `scope = SYSTEM` (theo §9.1 `email_settings`) + mẫu email hệ thống (mời đặt mật khẩu, quên mật khẩu, thông báo domain sẵn sàng) — mẫu chỉ sửa được nội dung chữ, không sửa được link/token trong mẫu; (3) **Bảo mật tài khoản:** thời hạn link mời (mặc định 48 giờ), thời hạn link quên mật khẩu (mặc định 1 giờ), số lần sai mật khẩu trước khi khoá tạm (mặc định 5), thời gian khoá tạm (mặc định 15 phút), thời hạn session (mặc định 12 giờ), nhắc đổi mật khẩu sau bao nhiêu ngày (mặc định 180); (4) **Mặc định vận hành:** thời lượng màn chào LCD mặc định (5–30 giây, mặc định 10), thời hạn vé mặc định, bật/tắt chế độ bảo trì (bật thì toàn bộ form công khai hiện trang “Hệ thống đang bảo trì”, Admin vẫn vào được) | Trả toàn bộ cấu hình hệ thống hiện tại (chia nhóm như request, giá trị env chỉ hiện không sửa được). Mọi thay đổi ghi audit `system.config.change` kèm người đổi + nhóm cấu hình + giá trị trước/sau. Đổi cấu hình bảo mật thì áp dụng ngay cho lần đăng nhập/lời mời tiếp theo, không áp dụng ngược cho link đã gửi |
 | 34 | `GET/POST/PATCH /api/super/admins` | Super Admin only | POST: `{ name, email }` (tạo Super Admin khác, gửi email mời đặt mật khẩu 48 giờ như §17.8); PATCH: khoá/mở tài khoản Super Admin | Danh sách Super Admin (tên, email, `lastLoginAt`, `isActive`). Tự khoá / tự hạ quyền Super Admin cuối cùng → `422 LAST_SUPER_ADMIN` (§11). Mọi thao tác ghi audit |
 | 23 | `GET/PATCH /api/admin/settings/brand` | Admin của tenant only (BTC chỉ xem branding đã phân giải qua API #10) | PATCH: `{ logoUrl, primaryColor, secondaryColor, fontKey }` (từng phần; màu dạng `#RRGGBB`, logo qua upload §6.3 mở rộng cho branding) | GET: `brandConfig` của tenant + branding đã phân giải ở tầng tenant (đã áp mặc định hệ thống cho trường trống). PATCH ghi `tenants.brandConfig`, áp dụng cho mọi sự kiện không có ghi đè (§19.3); ghi audit `settings.brand.update`. User tenant khác gọi → 404 theo §12.6 |
@@ -1092,6 +1159,17 @@ Base: `/api`. JSON. Lỗi luôn theo mẫu: `{ "error": { "code": "STRING_CODE",
 | 30 | `GET/PATCH /api/admin/events/[id]/integration` + `POST /api/admin/events/[id]/integration/test` + `GET /api/admin/events/[id]/integration/deliveries` + `POST /api/admin/integration-deliveries/[id]/retry` | Admin only (xem: BTC+) | PATCH: `{ enabled, destinationUrl, events: [...] }` (`events` là danh sách `eventKind` theo §25.11: `REGISTRATION_CREATED` / `REGISTRATION_APPROVED` / `CHECKED_IN` / `TEST`) + khoá ký đặt riêng, không trả lại giá trị thật | Cấu hình đẩy dữ liệu (§25.8). Test: gửi 1 bản ghi thử có đánh dấu thử tới địa chỉ nhận và trả kết quả thật. Deliveries: log từng lần đẩy + thử lại thủ công |
 | 31 | `GET /api/admin/events/[id]/fallback-list` | Lễ tân+ | Query: `groupBy=agency\|slot\|type`, `format=xlsx\|print` | Danh sách dự phòng mất mạng (§25.10): file in được, nhóm theo Sàn (mặc định), có mã vé, họ tên, loại, khung giờ, cột trống để đánh dấu giấy; header ghi thời điểm xuất và cảnh báo số liệu chốt tại thời điểm đó |
 | 32 | `GET/PATCH /api/admin/events/[id]/embed` | Admin only (BTC chỉ xem) | PATCH: `{ enabled, allowedOrigins: string[] }` — server chuẩn hoá từng mục về địa chỉ gốc (thêm `https://` khi Admin chỉ gõ tên miền, bỏ đường dẫn và dấu `/` cuối, viết thường tên miền, loại trùng); mục chứa ký tự thay thế hoặc không phải tên miền hợp lệ → `422 EMBED_ORIGIN_INVALID`; bật mà danh sách sau chuẩn hoá rỗng → `422 EMBED_ORIGIN_REQUIRED` | GET: `{ embedConfig, embedUrl, iframeSnippet, scriptSnippet }` — `embedUrl` dựng từ domain hiệu lực (§17.6) + `/e/[eventSlug]/embed`; hai đoạn mã dựng sẵn theo §26.2 để Admin sao chép, Admin không tự gõ địa chỉ khung. PATCH ghi `events.embedConfig` + audit `event.embed.update`. User tenant khác gọi → 404 theo §12.6 |
+| 37 | `GET/POST/PATCH /api/admin/events/[id]/agencies` | BTC+ (sửa: Admin/BTC được gán) | POST/PATCH: `{ name, quota?, isActive }` — `quota` = hạn mức đăng ký của Sàn (§25.5 lớp 3, NULL = không đặt) | Danh sách Sàn của sự kiện (§25.5). Xoá = tắt `isActive` khi đã có đăng ký dùng Sàn đó (không xoá cứng). Sàn tắt thì form công khai không hiện Sàn đó nữa, đăng ký cũ giữ nguyên |
+| 38 | `POST /api/admin/events/[id]/lcd-token` + `DELETE /api/admin/events/[id]/lcd-token` | Admin only (BTC chỉ xem trạng thái) | POST: `{ rotate?: bool }` — cấp mới hoặc xoay mã màn chào | Trả `{ lcdToken, lcdUrl, expiresAt }` — mã màn chào (§10.2) để mở trang LCD mà không cần tài khoản đăng nhập; token chỉ hiện **1 lần** lúc cấp/xoay, hệ thống chỉ lưu hàm băm. DELETE: thu hồi token ngay (LCD đang mở bị ngắt). Xoay token ghi audit `event.lcd_token.rotate` |
+| 39 | `POST /api/admin/events/[id]/dry-run` | BTC+ (sự kiện được gán) | `{ }` — không nhận dữ liệu test từ client; hệ thống tự sinh dữ liệu test từ `formConfig` của chính sự kiện (§18.8) | Chạy thử 4 bước (§10.3, §18.8): đăng ký thử → gửi email thử → quét thử → kiểm tra màn chào. Trả `{ steps: [{ step, status: "PASSED"\|"FAILED"\|"SKIPPED", message, fixAction? }] }` — mỗi bước lỗi báo đúng tên trường/nguyên nhân + đúng 1 nút tới đúng chỗ sửa (§18.11). Dữ liệu test có `isTest = true`, tự xoá sau test |
+| 40 | `GET /api/super/overview` | Super Admin only | Query: `month?` (mặc định tháng hiện tại, `Asia/Ho_Chi_Minh`) | 6 số lớn của §10.8 nhóm 1 (tổng tenant ACTIVE/SUSPENDED, sự kiện OPEN hôm nay, đăng ký tháng này, đã check-in hôm nay, email gửi lỗi 24h, việc trong hàng đợi đang chờ/quá hạn) + danh sách cảnh báo cần xử lý (tenant sắp hết hạn ≤ 30 ngày, vượt hạn mức, email hệ thống lỗi, hàng đợi tắc, đăng nhập sai tăng đột biến). Tính từ các bảng đã có, không cần bảng riêng |
+| 41 | `GET/POST/PATCH/DELETE /api/super/announcements` | Super Admin only | POST: `{ tenantId?, planTarget?, title, body, expiresAt? }` — `tenantId` NULL + `planTarget` NULL = tất cả tenant; chỉ 1 trong 2 được đặt | Danh sách + tạo/sửa/tắt thông báo cho tenant (§10.8 nhóm 8, bảng `tenant_announcements`). DELETE = tắt `isActive` (không xoá cứng — giữ lịch sử đã gửi). Banner hiện trong Tenant Admin Portal khi Admin đăng nhập |
+| 42 | `GET/POST/PATCH /api/super/support-tickets` | Super Admin only | POST: `{ tenantId, title, content }`; PATCH: `{ status }` (`OPEN`/`IN_PROGRESS`/`RESOLVED`) | Danh sách + ghi lại yêu cầu hỗ trợ của tenant (§10.8 nhóm 8, bảng `support_tickets`). Phase 1 tenant gửi qua email ngoài hệ thống — console chỉ ghi lại nội dung + trạng thái xử lý |
+| 43 | `GET /api/super/login-history` | Super Admin only | Query: `userId?, tenantId?, success?, page, pageSize` | Lịch sử đăng nhập toàn hệ thống (§10.8 nhóm 7, bảng `login_history`): ai, lúc nào, IP, thiết bị, thành công/thất bại + cờ cảnh báo bất thường (≥ 5 lần sai / 1 tài khoản / 15 phút, hoặc IP chưa từng dùng cho tài khoản đó) |
+| 44 | `GET/PATCH /api/super/feature-flags` | Super Admin only | PATCH: `{ tenantId, featureKey, enabled }` | Công tắc tính năng theo tenant (§10.8 nhóm 5, bảng `feature_flags`). GET: danh sách cờ của 1 tenant hoặc tất cả tenant. Mọi thay đổi ghi audit `feature_flag.change` |
+| 45 | `POST /api/super/break-glass/start` + `POST /api/super/break-glass/end` + `GET /api/super/break-glass/sessions` | Super Admin only | Start: `{ tenantId, reason }` — `reason` bắt buộc, không được trống | Mở/kết thúc phiên break-glass (§10.8 nhóm 9, bảng `break_glass_sessions`): phiên tối đa 30 phút, tự hết hạn; mọi hành động trong phiên gắn cờ `break_glass=true` trong audit; hệ thống tự gửi email báo Admin tenant khi mở phiên. Một Super Admin chỉ có tối đa 1 phiên đang mở cho 1 tenant |
+| 46 | `POST /api/super/tenants/[id]/data-requests` + `GET /api/super/data-requests` | Super Admin only | POST: `{ type: "EXPORT"\|"DELETE", reason }` | Yêu cầu xuất/xóa dữ liệu 1 tenant (§10.8 nhóm 7, bảng `tenant_data_requests`, Luật Bảo vệ DLCN 91/2025). `DELETE` chỉ thực thi sau xác nhận 2 bước + ghi audit `tenant.data_request.execute`; `EXPORT` trả file qua kênh an toàn |
+| 47 | `GET /api/super/events` + `GET/PATCH/DELETE /api/super/events/[id]` + `POST /api/super/events/[id]/restore` | Super Admin only | Query (GET danh sách): `search, tenantId, status, page, pageSize` (mặc định 20/trang). PATCH: mọi trường của sự kiện (kể cả khi đã OPEN — chỉ áp dụng cho đăng ký mới). DELETE: `{ reason, confirmName }` — `confirmName` phải đúng tên sự kiện | Danh sách + xem/sửa/đóng/hủy/xóa sự kiện của mọi tenant (§10.8 nhóm 10). Đóng (CLOSED) / hủy (CANCELLED, vé vô hiệu, đăng ký → CANCELLED) đều bắt buộc nhập lý do. DELETE = xóa mềm (DELETED, khôi phục trong 30 ngày qua `restore`); sau 30 ngày nút **Xóa cứng** hiện — xóa cứng thủ công, xác nhận 2 bước, ghi audit `event.hard_delete`; không có job tự xóa (§21). Mọi thao tác ghi audit + tự gửi email báo Admin tenant. Không được xóa sự kiện đang OPEN khi chưa đóng/hủy → `422 EVENT_MUST_CLOSE_FIRST` |
 
 
 Validation lỗi (form): `422 { error: { code: "VALIDATION_ERROR", fields: { phone: "...", email: "..." } } }`. Rate limit: `429`. Chưa đăng nhập: `401`. Thiếu quyền: `403`. Không tồn tại: `404`.
@@ -1119,7 +1197,7 @@ Validation lỗi (form): `422 { error: { code: "VALIDATION_ERROR", fields: { pho
 
 ### 10.2. Trang LCD (`/lcd/[eventId]`)
 
-- Truy cập bằng **LCD token** riêng theo sự kiện (chuỗi ngẫu nhiên dài, Admin tạo/thu hồi ở cấu hình sự kiện; truyền qua query `?token=` ở lần mở đầu rồi lưu sessionStorage). Không dùng tài khoản người. Token sai → màn hình đen + dòng "Sai token hiển thị".
+- Truy cập bằng **LCD token** riêng theo sự kiện (chuỗi ngẫu nhiên dài, Admin tạo/thu hồi ở cấu hình sự kiện — API #38 cấp/xoay/thu hồi mã màn chào; token chỉ hiện **1 lần** lúc cấp/xoay, hệ thống chỉ lưu hàm băm; truyền qua query `?token=` ở lần mở đầu rồi lưu sessionStorage). Không dùng tài khoản người. Token sai → màn hình đen + dòng "Sai token hiển thị".
 - Thiết kế toàn màn hình 16:9, tự chạy trên trình duyệt TV, không cần thao tác sau khi mở.
 - **Màn chờ** (mặc định): logo Picity, tên sự kiện, ngày giờ/địa điểm, tổng đã đăng ký / đã check-in (nếu lcdConfig bật), danh sách 3–5 người vừa check-in gần nhất (tên + Sàn, ảnh nhỏ).
 - **Màn chào** (khi có check-in SUCCESS mới): **ảnh đại diện của sale ở chính giữa, lớn và trang trọng** — khung tròn/viền nổi bật theo brand, là yếu tố thị giác lớn nhất màn hình; bên dưới: dòng "Trân trọng chào mừng", họ tên cỡ chữ lớn nhất, tên Sàn, giờ check-in, và **chip loại người tham dự** (đúng màu + nhãn của loại, §25.2) để người dự và lễ tân nhận luồng. Không hiện SĐT/Email/mã vé đầy đủ trên LCD (mã vé có thể hiện 4 ký tự cuối nếu Admin bật).
@@ -1140,7 +1218,7 @@ Mục tiêu: Admin/BTC tự tạo sự kiện mới trong ~15 phút, không cầ
 | 4 | Màn hình chào, Lễ tân & dự phòng mất mạng | Thời lượng màn chào, nội dung màn chờ, gán tài khoản lễ tân vào sự kiện; **khu vực dự phòng ngày sự kiện** (§25.10): nút tải danh sách in theo Sàn, nhắc tải danh sách về máy lễ tân, dòng hướng dẫn chuẩn bị 4G dự phòng — tất cả bằng câu thường, không phải cấu hình kỹ thuật. Việc tạo mã mở màn hình chào hệ thống tự làm — giao diện gọi là “Mã mở màn hình chào”, không dùng từ token | Ít nhất 1 lễ tân được gán **hoặc** xác nhận "Tôi sẽ gán sau" |
 | 5 | Kiểm tra lại tất cả + Mở đăng ký | Màn **“Kiểm tra lại tất cả”** (§18.15): 1 bảng tóm tắt 4 bước trước — mỗi bước 1 dòng (tên sự kiện + ngày giờ + địa điểm; trường đăng ký đã bật; mẫu thiệp + nhắc lịch; màn chào + lễ tân) kèm nút **Sửa** quay về đúng bước đó — rồi mới tới 1 nút **“Chạy thử 1 lượt”** (§18.8) + nút "Mở đăng ký" | Đã xem lại đủ 4 bước + chạy thử đạt → nút "Mở đăng ký" mới enable |
 
-**Phía người mua chỉ có 1 nút “Chạy thử 1 lượt” (§18.8) — không hiện 4 test rời.** Bấm nút này, hệ thống tự chạy lần lượt 4 kiểm tra nội bộ dưới đây bằng dữ liệu test có đánh dấu `isTest` (tự xoá sau test), tự đăng ký thử, tự gửi email thử tới chính email của Admin, tự quét thử và tự kiểm tra màn chào, rồi chỉ báo 1 kết quả cuối bằng ngôn ngữ người dùng: “Đã sẵn sàng mở đăng ký” hoặc câu lỗi dễ hiểu kèm việc hệ thống đã tự làm / việc duy nhất người dùng cần làm (§18.11). Chi tiết từng bước kiểm tra chỉ hiện trong mục nâng cao / nhật ký dành cho người vận hành kỹ thuật, không hiện mặc định cho người mua.
+**Phía người mua chỉ có 1 nút “Chạy thử 1 lượt” (§18.8, API #39) — không hiện 4 test rời.** Bấm nút này, hệ thống tự chạy lần lượt 4 kiểm tra nội bộ dưới đây bằng dữ liệu test có đánh dấu `isTest` (tự xoá sau test), tự đăng ký thử, tự gửi email thử tới chính email của Admin, tự quét thử và tự kiểm tra màn chào, rồi chỉ báo 1 kết quả cuối bằng ngôn ngữ người dùng: “Đã sẵn sàng mở đăng ký” hoặc câu lỗi dễ hiểu kèm việc hệ thống đã tự làm / việc duy nhất người dùng cần làm (§18.11). Chi tiết từng bước kiểm tra chỉ hiện trong mục nâng cao / nhật ký dành cho người vận hành kỹ thuật, không hiện mặc định cho người mua.
 
 4 kiểm tra nội bộ (không đổi so với trước, chỉ đổi cách trình bày cho người mua):
 
@@ -1242,8 +1320,8 @@ Route: `/super` — chỉ session có `role = SUPER_ADMIN` mới vào được; 
 
 | Bảng điều khiển | Route | Ai vào | Quản lý cái gì (bắt buộc phải có) | Không được làm gì |
 |---|---|---|---|---|
-| **Super Admin Console** — bảng của chủ nền tảng (người bán SaaS) | `/super` | Chỉ `role = SUPER_ADMIN` | (1) Tenant: tạo/sửa/khóa tenant, thông tin liên hệ (§17.11), gói + hạn mức, ngày hết hạn gói, lịch sử đổi gói; (2) Tài khoản Super Admin (API #34); (3) Cấu hình hệ thống 4 nhóm (API #33); (4) Giám sát toàn hệ thống: tổng tenant, đăng ký tháng này, email hệ thống, audit toàn hệ thống; (5) Mọi con số bấm được tới đúng user/danh sách đã tạo ra nó (§10.6); (6) **Toàn quyền sự kiện (§10.8 nhóm 10): xem chi tiết từng sự kiện và từng đăng ký của mọi tenant, sửa mọi trường của sự kiện, đóng/hủy sự kiện, xóa sự kiện** | Không check-in hộ, không gửi email thay tenant (làm qua tài khoản Admin của tenant); không đặt mật khẩu thay user; không đăng xuất hộ user; xóa sự kiện bắt buộc nhập lý do + xác nhận + báo cho Admin của tenant đó |
-| **Tenant Admin Portal** — bảng của từng khách thuê | `/admin` (các trang §10.1–§10.5) | `role = TENANT_ADMIN` trở lên, chỉ trong tenant của mình | (1) Sự kiện: Wizard 5 bước, mở/đóng đăng ký; (2) Đăng ký: duyệt, danh sách, báo cáo theo Sàn, xuất Excel; (3) Người dùng của tenant (§11.1): tạo user bằng lời mời, khóa/mở, mở khóa tạm, gán sự kiện, xem chi tiết 1 user; (4) Vận hành ngày sự kiện: lễ tân quét QR, màn LCD; (5) Cấu hình của tenant: Tích hợp Email, tên miền riêng, mẫu thiệp, branding; (6) Trang "Hướng dẫn nhanh" 6 việc (§18.16) | Không vào được `/super` (nhận 404); không thấy/sửa tenant khác; không sửa cấu hình hệ thống (API #33); không đặt mật khẩu thay user |
+| **Super Admin Console** — bảng của chủ nền tảng (người bán SaaS) | `/super` | Chỉ `role = SUPER_ADMIN` | Đủ **10 nhóm chức năng theo §10.8** (đếm theo §10.8, không đếm lại theo cách khác): (1) Tổng quan vận hành, (2) Khách thuê, (3) Gói (4 giá trị cố định §17.9), (4) Tài khoản toàn hệ thống, (5) Cấu hình hệ thống, (6) Giám sát & vận hành, (7) Bảo mật & tuân thủ, (8) Hỗ trợ & truyền thông, (9) Break-glass, (10) Quản lý sự kiện mọi tenant — xem chi tiết từng sự kiện và từng đăng ký, sửa mọi trường của sự kiện, đóng/hủy sự kiện, xóa sự kiện | Không check-in hộ, không gửi email thay tenant (làm qua tài khoản Admin của tenant); không đặt mật khẩu thay user; không đăng xuất hộ user; xóa sự kiện bắt buộc nhập lý do + xác nhận + báo cho Admin của tenant đó |
+| **Tenant Admin Portal** — bảng của từng khách thuê | `/admin` (các trang §10.1–§10.5) | `role = ADMIN` trở lên, chỉ trong tenant của mình | (1) Sự kiện: Wizard 5 bước, mở/đóng đăng ký; (2) Đăng ký: duyệt, danh sách, báo cáo theo Sàn, xuất Excel; (3) Người dùng của tenant (§11.1): tạo user bằng lời mời, khóa/mở, mở khóa tạm, gán sự kiện, xem chi tiết 1 user; (4) Vận hành ngày sự kiện: lễ tân quét QR, màn LCD; (5) Cấu hình của tenant: Tích hợp Email, tên miền riêng, mẫu thiệp, branding; (6) Trang "Hướng dẫn nhanh" 6 việc (§18.16) | Không vào được `/super` (nhận 404); không thấy/sửa tenant khác; không sửa cấu hình hệ thống (API #33); không đặt mật khẩu thay user |
 
 - **IAM — chức năng dùng chung ở cả 2 bảng, chỉ khác phạm vi:** đăng nhập/đăng xuất; trang cá nhân (sửa tên/SĐT/avatar của chính mình); đổi mật khẩu khi đang đăng nhập; quên mật khẩu `/forgot-password` (API #35: link 1 lần, hết hạn 1 giờ, thông báo chung không lộ email tồn tại, rate limit 5/giờ/email + 20/giờ/IP); danh sách phiên đăng nhập + đăng xuất từng thiết bị/toàn bộ; chính sách mật khẩu §12.3 (tối thiểu 10 ký tự hoa+thường+số, không trùng 3 mật khẩu gần nhất, nhắc đổi sau 180 ngày, khóa tạm 15 phút sau 5 lần sai); vòng đời tài khoản: mời → kích hoạt → khóa/mở → thu hồi phiên ngay khi khóa; mọi can thiệp vào tài khoản người khác chỉ qua gửi lại lời mời / gửi link đặt lại / khóa-mở tài khoản — **không ai được đặt mật khẩu thay người khác, không ai xem được mật khẩu của ai** — và mọi can thiệp đều ghi audit.
 - **Ranh giới dữ liệu (luật cứng, đã cập nhật theo quyết định của chủ nền tảng 2026-11-16):** Super Admin có toàn quyền xem/sửa/xóa sự kiện và xem chi tiết từng đăng ký của mọi tenant (§10.8 nhóm 10) — vì chủ nền tảng chịu trách nhiệm toàn bộ hệ thống và dữ liệu của các tenant trong cùng công ty. Mọi lần Super Admin xem/sửa/xóa sự kiện hay đăng ký của tenant đều ghi audit (ai, lúc nào, xem/sửa/xóa cái gì). Tenant Admin chỉ thấy dữ liệu trong tenant của mình; mọi truy vấn đều lọc `tenant_id` ở server (§17.3, §12.6). Break-glass (§10.8 nhóm 9) chỉ còn dùng cho thao tác thay tenant không có sẵn trong console (ví dụ gửi email với tư cách tenant) — xem/sửa/xóa sự kiện không cần break-glass nữa, vì đã là quyền trực tiếp của Super Admin.
@@ -1252,54 +1330,98 @@ Route: `/super` — chỉ session có `role = SUPER_ADMIN` mới vào được; 
 
 > "Toàn quyền" nghĩa là: Super Admin làm được **mọi việc ở tầng nền tảng** — tạo/sửa/khóa bất kỳ tenant, tài khoản, gói, cấu hình, mẫu hệ thống nào; **xem/sửa/xóa sự kiện và xem chi tiết từng đăng ký của mọi tenant** (nhóm 10); xem mọi số liệu, nhật ký, hàng đợi, lỗi của toàn hệ thống; bật/tắt chế độ bảo trì; can thiệp khẩn cấp khi tenant gặp sự cố. Toàn quyền **không** có nghĩa là làm việc không để lại dấu vết. 4 giới hạn cứng của toàn quyền (vi phạm là FAIL nghiệm thu): (1) không xem/không đặt/không đổi mật khẩu của bất kỳ ai — chỉ gửi link đặt lại; (2) không xóa, không sửa nhật ký audit — audit là bất biến, kể cả với Super Admin; (3) không tự khóa/tự hạ quyền Super Admin cuối cùng (`422 LAST_SUPER_ADMIN`); (4) xóa sự kiện bắt buộc nhập lý do + xác nhận bằng cách gõ tên sự kiện + hệ thống tự báo cho Admin của tenant đó — không được xóa lặng lẽ. Mọi hành động của Super Admin đều ghi audit kèm người làm + thời gian + giá trị trước/sau; Super Admin không tắt được audit.
 
-**Nhóm 1 — Tổng quan vận hành (Platform Overview, màn hình đầu tiên của `/super`):** 6 số lớn: tổng tenant (ACTIVE/SUSPENDED), sự kiện OPEN hôm nay, đăng ký tháng này, đã check-in hôm nay, email gửi lỗi 24h qua, việc trong hàng đợi đang chờ/quá hạn. Bên dưới: cảnh báo cần xử lý (tenant sắp hết hạn gói ≤ 30 ngày, tenant vượt hạn mức, email hệ thống lỗi, hàng đợi tắc, đăng nhập sai tăng đột biến) — mỗi cảnh báo 1 nút tới đúng chỗ xử lý. Mọi con số bấm được tới đúng danh sách đã tạo ra nó (§10.6).
+**Nhóm 1 — Tổng quan vận hành (Platform Overview, màn hình đầu tiên của `/super`, API #40):** 6 số lớn — tính trực tiếp từ các bảng đã có (`tenants`, `events`, `registrations`, `email_logs`, `jobs`), không cần bảng riêng: tổng tenant (ACTIVE/SUSPENDED), sự kiện OPEN hôm nay, đăng ký tháng này, đã check-in hôm nay, email gửi lỗi 24h qua, việc trong hàng đợi đang chờ/quá hạn. Bên dưới: cảnh báo cần xử lý (tenant sắp hết hạn gói ≤ 30 ngày, tenant vượt hạn mức, email hệ thống lỗi, hàng đợi tắc, đăng nhập sai tăng đột biến) — mỗi cảnh báo 1 nút tới đúng chỗ xử lý. Mọi con số bấm được tới đúng danh sách đã tạo ra nó (§10.6).
 
 **Nhóm 2 — Quản lý khách thuê (Tenant Management, API #21/#22):** tạo tenant (1 transaction với Admin đầu tiên, §17.11); sửa thông tin tenant + liên hệ (không sửa được `slug` sau khi tenant đã có sự kiện OPEN); đổi gói (ghi lịch sử đổi gói + audit `tenant.plan.change`); tạm khóa/mở lại tenant (bắt buộc nhập lý do, thu hồi session ngay, tenant bị khóa thấy trang `/suspended`); xem chi tiết tenant 4 khối (§10.6); tìm kiếm/lọc/phân trang 20/trang; ghi chú nội bộ per tenant (chỉ Super Admin thấy); xuất danh sách tenant ra Excel.
 
-**Nhóm 3 — Quản lý gói (Plan Catalog):** xem/sửa danh mục gói của hệ thống (tên gói, 4 hạn mức `maxOpenEvents` / `maxRegistrationsPerEvent` / `maxCustomDomainsPerEvent` / `maxUsers`, mô tả); tạo gói mới; ngừng bán 1 gói (tenant đang dùng gói đó không bị đổi gói, chỉ không chọn được cho tenant mới). Phase 1 **không** có thu tiền — đổi gói là thao tác tay của Super Admin sau thỏa thuận ngoài hệ thống (§17.11); thu tiền + tự đăng ký gói là Phase 2, không làm ở đây.
+**Nhóm 3 — Quản lý gói (Plan):** gói là **4 giá trị cố định** trong DB (`tenants.plan` enum `INTERNAL, STANDARD, PREMIUM, CUSTOM`, §9.1) — **không có bảng gói, không có "tạo gói mới" hay "ngừng bán gói" ở Phase 1**. Super Admin chỉ được: (a) xem bảng 4 gói + 4 hạn mức của từng gói (§17.9); (b) đổi gói của 1 tenant sang 1 trong 4 giá trị đó (API #21 PATCH, ghi audit `tenant.plan.change` + hiện lịch sử đổi gói ở chi tiết tenant); (c) ghi đè 4 hạn mức của riêng 1 tenant qua `tenants.planLimits` (§17.9). Muốn thêm giá trị gói thứ 5 thì phải sửa spec + migration mới (không tự thêm ở console). Phase 1 **không** có thu tiền — đổi gói là thao tác tay của Super Admin sau thỏa thuận ngoài hệ thống (§17.11); thu tiền + tự đăng ký gói là Phase 2, không làm ở đây.
 
 **Nhóm 4 — Quản lý tài khoản toàn hệ thống (Accounts & IAM, API #16/#34/#35/#36):** danh sách mọi tài khoản (Super Admin + user các tenant) với tìm kiếm theo tên/email, lọc theo tenant/vai trò/trạng thái; xem chi tiết 1 user bất kỳ (thông tin, trạng thái lời mời, lần đăng nhập cuối, phiên đang mở, nhật ký hoạt động); gửi lại email mời đặt mật khẩu; gửi link đặt lại mật khẩu; khóa/mở tài khoản; mở khóa tạm (sau 5 lần sai); thu hồi toàn bộ phiên của 1 user; xem danh sách tài khoản bị khóa tạm / chưa kích hoạt (kèm nút xử lý). Tạo/khóa tài khoản Super Admin khác (API #34). Không đặt mật khẩu thay user, không xem mật khẩu của ai.
 
-**Nhóm 5 — Cấu hình hệ thống (System Configuration, API #33):** toàn quyền 4 nhóm (§10.6): SaaS, Email hệ thống + mẫu email hệ thống, Bảo mật tài khoản, Mặc định vận hành + chế độ bảo trì. Thêm: quản lý thư viện mẫu thiệp hệ thống (§19.2 — thêm/sửa/ẩn mẫu, đặt mẫu mặc định); branding mặc định của hệ thống (§19.3); công tắc tính năng theo tenant (feature flags — bật/tắt 1 tính năng cho 1 tenant cụ thể, ví dụ tắt custom domain cho tenant dùng thử). Mọi thay đổi ghi audit `system.config.change`.
+**Nhóm 5 — Cấu hình hệ thống (System Configuration, API #33):** toàn quyền 4 nhóm (§10.6): SaaS, Email hệ thống + mẫu email hệ thống, Bảo mật tài khoản, Mặc định vận hành + chế độ bảo trì. Thêm: quản lý thư viện mẫu thiệp hệ thống (§19.2 — thêm/sửa/ẩn mẫu, đặt mẫu mặc định); branding mặc định của hệ thống (§19.3); công tắc tính năng theo tenant (feature flags — bật/tắt 1 tính năng cho 1 tenant cụ thể, ví dụ tắt custom domain cho tenant dùng thử; bảng `feature_flags` + API #44). Mọi thay đổi ghi audit `system.config.change`.
 
-**Nhóm 6 — Giám sát & vận hành (Monitoring & Ops):** hàng đợi `jobs` (lọc theo loại/trạng thái/tenant, xem lỗi, chạy lại việc FAILED, xóa việc quá hạn); nhật ký gửi email hệ thống (gửi/thất bại/bounce, theo tenant); trạng thái đẩy dữ liệu webhook (`integration_deliveries`); sức khỏe cron (lần chạy cuối, lần tới, lỗi gần nhất); dung lượng dùng (database, storage, email) so với hạn mức gói Supabase/Vercel; log lỗi ứng dụng 7 ngày gần nhất (không chứa secret/PII). Trang này chỉ xem + chạy lại việc, không sửa dữ liệu nghiệp vụ.
+**Nhóm 6 — Giám sát & vận hành (Monitoring & Ops):** hàng đợi `jobs` (lọc theo loại/trạng thái/tenant, xem lỗi, chạy lại việc FAILED, xóa việc quá hạn); nhật ký gửi email hệ thống (gửi/thất bại/bounce, theo tenant); trạng thái đẩy dữ liệu webhook (`integration_deliveries`); sức khỏe cron (lần chạy cuối, lần tới, lỗi gần nhất); dung lượng dùng (database, storage, email) so với hạn mức gói Supabase/Vercel; log lỗi ứng dụng 7 ngày gần nhất (không chứa secret/PII). Trang này chỉ xem + chạy lại việc, không sửa dữ liệu nghiệp vụ. Số liệu đọc từ các bảng đã có (`jobs`, `email_logs`, `integration_deliveries`) — không cần API riêng, dùng `GET /api/super/overview` (API #40) cho 6 số lớn và các endpoint đọc hiện có cho chi tiết.
 
-**Nhóm 7 — Bảo mật & tuân thủ (Security & Compliance):** nhật ký audit toàn hệ thống (lọc theo tenant / actor / action / khoảng ngày, xuất Excel, không xóa/sửa); lịch sử đăng nhập toàn hệ thống (ai, lúc nào, IP, thiết bị, thành công/thất bại); cảnh báo đăng nhập bất thường (sai nhiều lần, IP lạ); yêu cầu xuất/xóa dữ liệu của tenant (theo Luật Bảo vệ DLCN 91/2025 — Super Admin xác nhận và thực thi xóa dữ liệu 1 tenant khi tenant yêu cầu/chấm dứt, có ghi audit, có xác nhận 2 bước); xem trạng thái sao lưu (Supabase PITR/backup — chỉ xem trạng thái, khôi phục làm ở Supabase Dashboard, không làm trong console này ở Phase 1).
+**Nhóm 7 — Bảo mật & tuân thủ (Security & Compliance):** nhật ký audit toàn hệ thống (lọc theo tenant / actor / action / khoảng ngày, xuất Excel, không xóa/sửa); lịch sử đăng nhập toàn hệ thống (bảng `login_history` + API #43: ai, lúc nào, IP, thiết bị, thành công/thất bại); cảnh báo đăng nhập bất thường (sai nhiều lần, IP lạ — tính từ `login_history`, ngưỡng: ≥ 5 lần sai / 1 tài khoản / 15 phút hoặc IP chưa từng dùng cho tài khoản đó); yêu cầu xuất/xóa dữ liệu của tenant (bảng `tenant_data_requests` + API #46, theo Luật Bảo vệ DLCN 91/2025 — Super Admin xác nhận và thực thi xóa dữ liệu 1 tenant khi tenant yêu cầu/chấm dứt, có ghi audit, có xác nhận 2 bước); xem trạng thái sao lưu (Supabase PITR/backup — chỉ xem trạng thái, khôi phục làm ở Supabase Dashboard, không làm trong console này ở Phase 1).
 
-**Nhóm 8 — Hỗ trợ & truyền thông (Support & Comms):** gửi thông báo cho tenant (chọn tất cả tenant / 1 gói / 1 tenant, tiêu đề + nội dung, hiện thành banner trong Tenant Admin Portal khi tenant đăng nhập, có lịch sử đã gửi); ghi chú hỗ trợ per tenant (nội bộ, chỉ Super Admin thấy); xem yêu cầu hỗ trợ của tenant (Phase 1: tenant gửi qua email ngoài hệ thống — console chỉ ghi lại nội dung + trạng thái xử lý, không có chat hỗ trợ trong hệ thống).
+**Nhóm 8 — Hỗ trợ & truyền thông (Support & Comms):** gửi thông báo cho tenant (bảng `tenant_announcements` + API #41: chọn tất cả tenant / 1 gói / 1 tenant, tiêu đề + nội dung, hiện thành banner trong Tenant Admin Portal khi tenant đăng nhập, có lịch sử đã gửi); ghi chú hỗ trợ per tenant (nội bộ, chỉ Super Admin thấy — dùng `tenants.notes`); xem yêu cầu hỗ trợ của tenant (bảng `support_tickets` + API #42. Phase 1: tenant gửi qua email ngoài hệ thống — console chỉ ghi lại nội dung + trạng thái xử lý, không có chat hỗ trợ trong hệ thống).
 
-**Nhóm 9 — Truy cập hỗ trợ khẩn cấp, Break-glass:** khi tenant báo sự cố mà console không xử lý được (ví dụ cần gửi email với tư cách tenant, cần thao tác trong Tenant Portal thay tenant), Super Admin được phép mở phiên hỗ trợ khẩn cấp: bắt buộc nhập lý do bằng chữ (không có lý do thì không mở được); phiên tối đa 30 phút, tự hết hạn, chỉ xem + làm đúng việc đã nêu lý do; mọi hành động trong phiên gắn cờ `break_glass=true` trong audit; hệ thống tự gửi email cho Admin của tenant đó ("Super Admin đã truy cập hỗ trợ lúc HH:mm vì lý do: ..."). Hết phiên thì quyền truy cập thu hồi ngay. Xem/sửa/xóa sự kiện **không** cần break-glass nữa — đó đã là quyền trực tiếp của Super Admin (nhóm 10).
+**Nhóm 9 — Truy cập hỗ trợ khẩn cấp, Break-glass (bảng `break_glass_sessions` + API #45):** khi tenant báo sự cố mà console không xử lý được (ví dụ cần gửi email với tư cách tenant, cần thao tác trong Tenant Portal thay tenant), Super Admin được phép mở phiên hỗ trợ khẩn cấp: bắt buộc nhập lý do bằng chữ (không có lý do thì không mở được); phiên tối đa 30 phút, tự hết hạn, chỉ xem + làm đúng việc đã nêu lý do; mọi hành động trong phiên gắn cờ `break_glass=true` trong audit; hệ thống tự gửi email cho Admin của tenant đó ("Super Admin đã truy cập hỗ trợ lúc HH:mm vì lý do: ..."). Hết phiên thì quyền truy cập thu hồi ngay. Xem/sửa/xóa sự kiện **không** cần break-glass nữa — đó đã là quyền trực tiếp của Super Admin (nhóm 10). Break-glass là ngoại lệ **duy nhất** được phép thao tác thay tenant; §17.8 ghi rõ ranh giới này.
 
-**Nhóm 10 — Quản lý sự kiện của mọi tenant, toàn quyền (quyết định của chủ nền tảng 2026-11-16):** danh sách **mọi sự kiện của mọi tenant** trong 1 bảng (tìm kiếm theo tên sự kiện/slug/tenant, lọc theo trạng thái DRAFT/OPEN/CLOSED/DELETED, sắp xếp theo ngày tạo/ngày diễn ra, phân trang 20/trang) — mỗi dòng hiện tenant, tên sự kiện, ngày giờ, trạng thái, số đăng ký/đã đến, nút Xem chi tiết. **Xem chi tiết 1 sự kiện:** đầy đủ như Tenant Admin thấy (cấu hình, trường đăng ký, mẫu thiệp, danh sách đăng ký kèm SĐT/Email, lịch sử email, lịch sử check-in, báo cáo theo Sàn, Dashboard của sự kiện) + thêm khối "Lịch sử can thiệp của Super Admin" (ai đã xem/sửa/xóa sự kiện này, lúc nào, làm gì). **Sửa sự kiện:** sửa được mọi trường (tên, ngày giờ, địa điểm, sức chứa, trường đăng ký, mẫu thiệp, nhắc lịch) kể cả khi sự kiện đã OPEN — thay đổi chỉ áp dụng cho đăng ký mới, đăng ký cũ giữ nguyên (§10.4); mỗi lần sửa ghi audit `event.update` kèm giá trị trước/sau + người sửa, và hệ thống tự gửi email báo cho Admin của tenant đó ("Sự kiện <tên> đã được Super Admin sửa: <tóm tắt thay đổi>"). **Đóng/hủy sự kiện:** đóng đăng ký (chuyển CLOSED, khách đã đăng ký giữ nguyên vé) hoặc hủy sự kiện (vé đã phát vô hiệu, đăng ký chuyển CANCELLED) — cả 2 đều bắt buộc nhập lý do + ghi audit + báo cho Admin của tenant đó. **Xóa sự kiện:** bắt buộc nhập lý do + gõ đúng tên sự kiện để xác nhận (chống bấm nhầm) + ghi audit `event.delete` + báo cho Admin của tenant đó; xóa là **xóa mềm** (trạng thái `DELETED`, ẩn khỏi Tenant Portal, vé vô hiệu, đăng ký chuyển CANCELLED) và Super Admin khôi phục được trong 30 ngày (nút Khôi phục trong danh sách sự kiện, lọc trạng thái DELETED); sau 30 ngày hệ thống xóa cứng dữ liệu sự kiện đó (trừ audit). Không được xóa sự kiện đang OPEN mà chưa đóng/hủy trước — hệ thống chặn và yêu cầu đóng/hủy trước, rồi mới cho xóa.
+**Nhóm 10 — Quản lý sự kiện của mọi tenant, toàn quyền (quyết định của chủ nền tảng 2026-11-16, API #47):** danh sách **mọi sự kiện của mọi tenant** trong 1 bảng (tìm kiếm theo tên sự kiện/slug/tenant, lọc theo trạng thái DRAFT/OPEN/CLOSED/CANCELLED/ARCHIVED/DELETED, sắp xếp theo ngày tạo/ngày diễn ra, phân trang 20/trang) — mỗi dòng hiện tenant, tên sự kiện, ngày giờ, trạng thái, số đăng ký/đã đến, nút Xem chi tiết. **Xem chi tiết 1 sự kiện:** đầy đủ như Tenant Admin thấy (cấu hình, trường đăng ký, mẫu thiệp, danh sách đăng ký kèm SĐT/Email, lịch sử email, lịch sử check-in, báo cáo theo Sàn, Dashboard của sự kiện) + thêm khối "Lịch sử can thiệp của Super Admin" (ai đã xem/sửa/xóa sự kiện này, lúc nào, làm gì). **Sửa sự kiện:** sửa được mọi trường (tên, ngày giờ, địa điểm, sức chứa, trường đăng ký, mẫu thiệp, nhắc lịch) kể cả khi sự kiện đã OPEN — thay đổi chỉ áp dụng cho đăng ký mới, đăng ký cũ giữ nguyên (§10.4); mỗi lần sửa ghi audit `event.update` kèm giá trị trước/sau + người sửa, và hệ thống tự gửi email báo cho Admin của tenant đó ("Sự kiện <tên> đã được Super Admin sửa: <tóm tắt thay đổi>"). **Đóng/hủy sự kiện:** đóng đăng ký (chuyển CLOSED, khách đã đăng ký giữ nguyên vé) hoặc hủy sự kiện (vé đã phát vô hiệu, đăng ký chuyển CANCELLED) — cả 2 đều bắt buộc nhập lý do + ghi audit + báo cho Admin của tenant đó. **Xóa sự kiện:** bắt buộc nhập lý do + gõ đúng tên sự kiện để xác nhận (chống bấm nhầm) + ghi audit `event.delete` + báo cho Admin của tenant đó; xóa là **xóa mềm** (trạng thái `DELETED`, ẩn khỏi Tenant Portal, vé vô hiệu, đăng ký chuyển CANCELLED) và Super Admin khôi phục được trong 30 ngày (nút Khôi phục trong danh sách sự kiện, lọc trạng thái DELETED). Sau 30 ngày, nút **Xóa cứng** mới hiện — xóa cứng là thao tác **thủ công** của Super Admin (xác nhận 2 bước, ghi audit `event.hard_delete`, trừ audit vẫn giữ); **Phase 1 không có job tự xoá** (§21) — hệ thống không tự xóa cứng bất kỳ dữ liệu nào. Không được xóa sự kiện đang OPEN mà chưa đóng/hủy trước — hệ thống chặn và yêu cầu đóng/hủy trước, rồi mới cho xóa.
+
+### 10.9. Sơ đồ menu 2 bảng điều khiển — gọn nhẹ, đủ chức năng (§18.17)
+
+**Tenant Admin Portal — 5 mục chính:**
+
+| Mục chính | Menu con / nội dung bên trong |
+|---|---|
+| **Tổng quan** | 3 số lớn + cảnh báo + việc cần làm + 3 nút nhanh: Tạo sự kiện, Quét QR, Xuất Excel |
+| **Sự kiện** | Danh sách sự kiện + nút Tạo mới. Bấm vào 1 sự kiện → 4 tab trong cùng 1 trang: **Tổng quan** (3 số, báo cáo theo Sàn, trạng thái đẩy dữ liệu) / **Đăng ký** (danh sách, chờ duyệt, danh sách mời, xuất Excel, tải danh sách dự phòng) / **Lễ tân & LCD** (mở trang quét, cài đặt màn chào, xem trước LCD) / **Cài đặt** (trường đăng ký, mẫu thiệp, nhắc lịch, domain, nhúng form) |
+| **Người dùng** | Danh sách user, tạo user bằng lời mời, khóa/mở, mở khóa tạm, gán sự kiện, xem chi tiết 1 user |
+| **Cài đặt** | Branding của tenant, Tích hợp Email (mức tenant), tên miền, Hướng dẫn nhanh |
+| **Tài khoản** | Trang cá nhân, đổi mật khẩu, phiên đăng nhập, đăng xuất |
+
+**Super Admin Console (`/super`) — 5 mục chính:**
+
+| Mục chính | Menu con |
+|---|---|
+| **Tổng quan** | 6 số lớn + cảnh báo cần xử lý (§10.8 nhóm 1) |
+| **Khách thuê** | Danh sách tenant, tạo tenant, quản lý gói, chi tiết tenant 4 khối (§10.6) |
+| **Sự kiện** | Tất cả sự kiện mọi tenant, sự kiện đã xóa (khôi phục trong 30 ngày), xem/sửa/xóa sự kiện (§10.8 nhóm 10) |
+| **Tài khoản** | Super Admin, tất cả người dùng (tìm theo tên/email, khóa/mở, gửi lại mời, thu hồi phiên) |
+| **Hệ thống** | Cấu hình (4 nhóm API #33), mẫu thiệp & branding mặc định, giám sát (jobs, email, cron, dung lượng, log lỗi), bảo mật & audit, thông báo cho tenant |
+
+**Bảng đối chiếu — chức năng cũ ở đâu, giờ ở đâu (không chức năng nào được mất):**
+
+| Chức năng cũ (menu trước khi gọn) | Vị trí mới |
+|---|---|
+| Dashboard (Tenant) | Tổng quan |
+| Sự kiện (danh sách) | Sự kiện |
+| Wizard 5 bước | Sự kiện → nút Tạo sự kiện mới |
+| Cấu hình trường | Sự kiện → [sự kiện] → tab Cài đặt → Trường đăng ký |
+| Đăng ký (danh sách, chờ duyệt, danh sách mời, xuất Excel) | Sự kiện → [sự kiện] → tab Đăng ký |
+| Phân quyền | Người dùng |
+| Tích hợp Email (mức tenant) | Cài đặt → Tích hợp Email |
+| Thiết lập (tenant) | Cài đặt |
+| Hướng dẫn nhanh | Cài đặt + nút "?" ở header mọi trang |
+| Danh sách tenant / chi tiết tenant (Super Admin) | Khách thuê |
+| Cấu hình hệ thống (Super Admin) | Hệ thống → Cấu hình |
+| Tài khoản Super Admin | Tài khoản → Super Admin |
+| Audit toàn hệ thống | Hệ thống → Bảo mật & Audit |
+| Giám sát jobs/email/cron (Super Admin) | Hệ thống → Giám sát |
+| Thông báo cho tenant | Hệ thống → Thông báo |
+| Quản lý sự kiện mọi tenant (Super Admin) | Sự kiện |
 
 ## 11. Phân quyền
 
-4 vai trò trong tenant + 1 vai trò toàn hệ thống khi bật SaaS. Kiểm tra quyền ở **server** trên mọi API (ẩn nút ở client không được tính là bảo mật). Một user có 1 vai trò hệ thống; việc được gán vào sự kiện nào quản lý qua `event_assignments` — BTC/Lễ tân/Viewer chỉ tác động trên sự kiện được gán; Admin tác động mọi sự kiện **trong tenant của mình**. Super Admin đứng ngoài mọi tenant: chỉ quản lý tenant và cấu hình hệ thống, không kế thừa quyền nghiệp vụ trong tenant (§17.8).
+4 vai trò trong tenant + 1 vai trò toàn hệ thống khi bật SaaS. Kiểm tra quyền ở **server** trên mọi API (ẩn nút ở client không được tính là bảo mật). Một user có 1 vai trò hệ thống; việc được gán vào sự kiện nào quản lý qua `event_assignments` — BTC/Lễ tân/Viewer chỉ tác động trên sự kiện được gán; Admin tác động mọi sự kiện **trong tenant của mình**. Super Admin **toàn quyền với sự kiện và đăng ký của mọi tenant** (§10.8 nhóm 10: xem chi tiết, sửa, đóng/hủy, xóa sự kiện; xem/sửa đăng ký) — quyết định của chủ nền tảng 2026-11-16, mọi lần xem/sửa/xóa đều ghi audit. Super Admin **không** làm việc lễ tân (quét QR, đăng ký tại quầy) và **không** gửi email với tư cách tenant (làm qua tài khoản Admin của tenant, hoặc break-glass §10.8 nhóm 9 khi console không xử lý được).
 
 | Chức năng | Super Admin | Admin (tenant) | Quản lý sự kiện (BTC) | Lễ tân | Xem báo cáo |
 |---|:---:|:---:|:---:|:---:|:---:|
 | Tạo / khoá / đổi gói tenant (§17.8) | ✓ | — | — | — | — |
 | Xem tổng quan tổng hợp của tenant (§10.6) | ✓ | — | — | — | — |
+| Xem chi tiết / sửa / đóng / hủy / xóa sự kiện của mọi tenant (§10.8 nhóm 10, API #47) | ✓ | — | — | — | — |
 | Tạo / nhân bản sự kiện (Wizard) | — | ✓ | ✓ | — | — |
-| Mở / đóng đăng ký | — | ✓ | ✓ (sự kiện được gán) | — | — |
-| Sửa cấu hình trường / thiệp / LCD / nội dung landing / ghi đè brand của sự kiện (§19) | — | ✓ | ✓ (được gán) | — | — |
+| Mở / đóng đăng ký | ✓ (mọi tenant) | ✓ | ✓ (sự kiện được gán) | — | — |
+| Sửa cấu hình trường / thiệp / LCD / nội dung landing / ghi đè brand của sự kiện (§19) | ✓ (mọi tenant) | ✓ | ✓ (được gán) | — | — |
 | Cài đặt Brand của tenant (§19.3, API #23) | — | ✓ (tenant mình) | Xem | — | — |
 | Cấu hình nhúng form: bật/tắt + danh sách trang được phép (§26, API #32) | — | ✓ (tenant mình) | Xem đoạn mã + trạng thái | — | — |
-| Đổi mẫu thiệp sau khi sự kiện đã OPEN (luồng tạo lại + gửi lại, §19.2) | — | ✓ | — | — | — |
+| Đổi mẫu thiệp sau khi sự kiện đã OPEN (luồng tạo lại + gửi lại, §19.2) | ✓ (mọi tenant) | ✓ | — | — | — |
 | Thêm / xác minh / đặt primary / gỡ custom domain (§17.7) | — | ✓ | Xem trạng thái | — | — |
 | Quét QR + tra cứu tay + check-in | — | ✓ | ✓ | ✓ (được gán) | — |
-| Check-in hộ / cấp lại vé / huỷ đăng ký | — | ✓ | ✓ (được gán) | — | — |
-| Sửa tổng người dự kiến đã đến (`checkedInPartySize`) trong chi tiết đăng ký (§25.6) | — | ✓ | ✓ (được gán) | — | — |
-| Xem danh sách đăng ký (đầy đủ SĐT/Email) | — | ✓ | ✓ (được gán) | Che một phần | ✓ (được gán) |
+| Check-in hộ / cấp lại vé / huỷ đăng ký | ✓ (mọi tenant) | ✓ | ✓ (được gán) | — | — |
+| Sửa tổng người dự kiến đã đến (`checkedInPartySize`) trong chi tiết đăng ký (§25.6) | ✓ (mọi tenant) | ✓ | ✓ (được gán) | — | — |
+| Xem danh sách đăng ký (đầy đủ SĐT/Email) | ✓ (mọi tenant) | ✓ | ✓ (được gán) | Che một phần | ✓ (được gán) |
 | Gửi lại email / gửi nhắc lịch hàng loạt | — | ✓ | ✓ (được gán) | — | — |
-| Duyệt / từ chối đăng ký chờ duyệt (§25.4) | — | ✓ | ✓ (được gán) | — | — |
-| Nhập / sửa danh sách mời từ Excel (§25.4) | — | ✓ | ✓ (được gán) | — | — |
-| Cấu hình loại người tham dự / khung giờ / hạn mức (§25.2, §25.3, §25.5) | — | ✓ | ✓ (được gán) | — | — |
+| Duyệt / từ chối đăng ký chờ duyệt (§25.4) | ✓ (mọi tenant) | ✓ | ✓ (được gán) | — | — |
+| Nhập / sửa danh sách mời từ Excel (§25.4) | ✓ (mọi tenant) | ✓ | ✓ (được gán) | — | — |
+| Cấu hình loại người tham dự / khung giờ / hạn mức (§25.2, §25.3, §25.5) | ✓ (mọi tenant) | ✓ | ✓ (được gán) | — | — |
 | Đăng ký tại quầy cho khách đến thẳng (§25.6) | — | ✓ | ✓ | ✓ (được gán) | — |
 | Cấu hình địa chỉ nhận dữ liệu đẩy ra + xem log đẩy (§25.8) | Chỉ hệ thống | ✓ (tenant mình) | Xem log | — | — |
-| Tải danh sách dự phòng mất mạng (§25.10) | — | ✓ | ✓ | ✓ (được gán) | — |
-| Xuất Excel | — | ✓ | ✓ | — | ✓ |
-| Xem Dashboard | — | ✓ | ✓ | Chỉ bộ đếm tại trang quét | ✓ |
+| Tải danh sách dự phòng mất mạng (§25.10) | ✓ (mọi tenant) | ✓ | ✓ | ✓ (được gán) | — |
+| Xuất Excel | ✓ (mọi tenant) | ✓ | ✓ | — | ✓ |
+| Xem Dashboard | ✓ (mọi tenant) | ✓ | ✓ | Chỉ bộ đếm tại trang quét | ✓ |
 | Tab Tích hợp Email (xem + sửa) | Chỉ `scope = SYSTEM` | ✓ (tenant mình) | — | — | — |
 | Quản lý người dùng & phân quyền | Chỉ tài khoản Super Admin | ✓ (tenant mình) | — | — | — |
 | Tạo user + gửi lại lời mời đặt mật khẩu + đặt lại mật khẩu cho user khác (§11.1) | ✓ (mọi tenant, qua chi tiết tenant) | ✓ (tenant mình) | — | — | — |
@@ -1348,7 +1470,16 @@ Trang **Quản lý người dùng** (Admin của tenant quản lý user trong te
 - Mật khẩu do **Supabase Auth** quản lý: app không tự lưu hash mật khẩu, không có cột `passwordHash` trong bảng `users` (§9.1) ở bất kỳ migration nào — liên kết tài khoản Supabase Auth qua `authUserId`; migration đầu tiên tạo bảng theo khớp nối này. Chính sách mật khẩu đặt ở Supabase Auth **và** kiểm tra lại ở server: tối thiểu 10 ký tự, gồm ít nhất 1 chữ hoa, 1 chữ thường, 1 số; không trùng 3 mật khẩu gần nhất; `passwordChangedAt` quá 180 ngày thì cảnh báo ở trang cá nhân (§11.2), không khoá tài khoản.
 - **Quên mật khẩu:** luồng duy nhất là §11.2 / API #35 (trang `/forgot-password` → email link 1 lần, hết hạn 1 giờ → đặt mật khẩu mới). Không có kênh đặt lại mật khẩu nào khác (không qua Zalo, không qua Admin nhập mật khẩu thay, không qua link không hết hạn). Email quên mật khẩu gửi bằng cơ chế email hệ thống (§8), không tính vào `email_logs` sự kiện, và **không** gửi khi tài khoản đang `isActive = false` hoặc `inviteState ≠ ACCEPTED` (tài khoản chưa đặt mật khẩu xong thì dùng gửi lại lời mời §11.1, không dùng quên mật khẩu).
 - Session cookie: `httpOnly`, `Secure`, `SameSite=Lax`; hết hạn 12 giờ; đăng xuất xoá session ở server. Mọi lần đăng nhập thành công cập nhật `users.lastLoginAt`; mọi lần đăng nhập sai tăng `failedLoginCount`.
-- Chống brute-force đăng nhập: khoá tạm 15 phút sau 5 lần sai liên tiếp / tài khoản (`lockedUntilAt` = giờ sai lần 5 + 15 phút, `failedLoginCount` giữ nguyên để Admin thấy). Trong thời gian khoá tạm, đăng nhập đúng mật khẩu cũng bị từ chối với thông báo chung “Tài khoản tạm khoá, thử lại sau 15 phút hoặc liên hệ Admin”. Hết 15 phút tự mở (đặt `lockedUntilAt = NULL`, `failedLoginCount = 0` ở lần đăng nhập đúng đầu tiên); Admin/Super Admin mở khoá sớm được (§11.1). Khoá tạm do sai mật khẩu **khác** khoá tài khoản (`isActive = false`): khoá tạm tự hết, khoá tài khoản chỉ Admin mở lại.
+- Chống brute-force đăng nhập: khoá tạm 15 phút sau 5 lần sai liên tiếp / tài khoản (`lockedUntilAt` = giờ sai lần 5 + 15 phút, `failedLoginCount` giữ nguyên để Admin thấy). Trong thời gian khoá tạm, đăng nhập đúng mật khẩu cũng bị từ chối với thông báo chung “Tài khoản tạm khoá, thử lại sau 15 phút hoặc liên hệ Admin”. Hết 15 phút tự mở (đặt `lockedUntilAt = NULL`, `failedLoginCount = 0` ở lần đăng nhập đúng đầu tiên); Admin/Super Admin mở khoá sớm được (§11.1). Khoá tạm do sai mật khẩu **khác** khoá tài khoản (`isActive = false`): khoá tạm tự hết, khoá tài khoản chỉ Admin mở lại. **Bổ sung — giới hạn theo IP (bản cũ chỉ khóa theo tài khoản, kẻ tấn công có thể dò lần lượt nhiều tài khoản từ 1 IP):** tối đa **20 lần đăng nhập sai / 1 giờ / 1 IP** — vượt thì IP đó nhận `429` trong 1 giờ, không phân biệt tài khoản. Mọi lần đăng nhập (thành công + thất bại) ghi `login_history` (§9.1, §10.8 nhóm 7).
+- **Bảng giới hạn gọi (rate limit) — dùng chung 1 chỗ, các mục khác không tự đặt số khác:**
+
+| Luồng | Giới hạn | Vượt thì |
+|---|---|---|
+| Đăng ký công khai (API #2) | 5 lần submit / 10 phút / IP; 3 đăng ký / SĐT / sự kiện (§6.4) | `429` |
+| Đăng nhập | 5 lần sai liên tiếp / tài khoản → khóa tạm 15 phút; 20 lần sai / 1 giờ / IP → `429` trong 1 giờ | Khóa tạm / `429` |
+| Quên mật khẩu (API #35) | 5 yêu cầu / giờ / email + 20 yêu cầu / giờ / IP (§11.2) | `429`, không gửi thêm email |
+| Gửi lại thiệp qua mã vé (API #5) | Sale tự bấm tối đa 5 lần / vé / ngày (§8.4); Admin không giới hạn | `429` |
+| Chạy thử dry-run (API #39) | 10 lần / giờ / sự kiện | `429` |
 - Đặt lại / đổi mật khẩu thành công thì thu hồi toàn bộ session cũ của tài khoản đó (trừ phiên đang đổi mật khẩu, §11.2). Tạm khoá tenant (§17.8) hoặc khoá tài khoản (§11.1) cũng thu hồi session ngay trong cùng thao tác — không chỉ chặn lần đăng nhập sau.
 - Mọi API admin kiểm tra session + quyền + gán sự kiện ở server.
 
@@ -1369,7 +1500,7 @@ Trang **Quản lý người dùng** (Admin của tenant quản lý user trong te
 - Tenant context chỉ được suy ra từ: (a) session của user nội bộ (`users.tenantId`), hoặc (b) Host header đã phân giải qua `event_domains` / subdomain (§17.5). Mọi `tenantId` / `eventId` do client tự gửi trong body/query đều bị bỏ qua hoặc đối chiếu với context — lệch là `404`, không phải `403` (không xác nhận tài nguyên của tenant khác có tồn tại).
 - Test bắt buộc (nằm trong §15): dùng tài khoản + domain của tenant A gọi mọi API đọc/sửa tài nguyên của tenant B theo ID đoán được → tất cả trả 404/rỗng; trang thiệp của tenant B mở từ domain tenant A → 404.
 - File trên object storage cũng phân theo tiền tố `tenants/<tenantId>/...`; URL ảnh/thiệp ký hoặc qua route có kiểm tra tenant — không dùng URL storage công khai đoán được để xem chéo tenant.
-- Super Admin xem tổng hợp của tenant phải qua API #22 (chỉ số tổng hợp); mọi truy vấn vượt ranh giới tenant của Super Admin đều ghi `audit_logs` kèm actor.
+- Super Admin **toàn quyền với sự kiện và đăng ký của mọi tenant** (§10.8 nhóm 10, quyết định của chủ nền tảng 2026-11-16): xem chi tiết từng sự kiện và từng đăng ký (kèm SĐT/Email) qua API #47 và API #11 (khi gọi với quyền Super Admin), sửa/đóng/hủy/xóa sự kiện, duyệt/từ chối đăng ký, xuất Excel. API #22 vẫn chỉ trả chỉ số tổng hợp của 1 tenant (không trả dữ liệu khách) — dữ liệu khách chi tiết đi qua API #47/#11. **Mọi** lần Super Admin xem/sửa/xóa dữ liệu của tenant đều ghi `audit_logs` kèm actor + tenant + hành động; việc này phải được ghi rõ trong hợp đồng/thỏa thuận với tenant và trong văn bản đồng ý trên form (§25.9) theo Luật Bảo vệ DLCN 91/2025 (xem §17.8). Các user khác (Admin/BTC/Lễ tân/Viewer) vẫn bị cách ly tuyệt đối theo tenant của mình — tài khoản tenant A gọi tài nguyên tenant B theo ID đoán được → 404/rỗng.
 
 ### 12.7. Nhúng form vào trang của khách — chặn trang giả mạo
 
@@ -1484,8 +1615,8 @@ Chạy toàn bộ trên bản build ứng viên. Ghi PASS/FAIL từng mục; cò
 - [ ] ★ Không tìm thấy chuỗi "zalo", "mini app", "zns", "oa id" (không phân biệt hoa thường) trong toàn bộ giao diện, API response và tài liệu người dùng của bản build.
 - [ ] Secret không xuất hiện trong repo, log, hay API response (kiểm tra API settings email chỉ trả `hasApiKey`).
 - [ ] Rate limit đăng ký + đăng nhập hoạt động (gọi lặp bị 429 / khoá tạm).
-- [ ] ★ Hai bảng điều khiển + IAM (§10.7): Super Admin Console đủ 6 nhóm chức năng (tenant, tài khoản Super Admin, cấu hình hệ thống, giám sát, audit, toàn quyền sự kiện) — xem chi tiết từng sự kiện và từng đăng ký của mọi tenant; Tenant Admin Portal đủ 6 nhóm (sự kiện, đăng ký, user của tenant, lễ tân/LCD, cấu hình tenant, Hướng dẫn nhanh); Tenant Admin vào `/super` nhận 404; IAM đủ quên/đổi mật khẩu, trang cá nhân, phiên đăng nhập, chính sách mật khẩu §12.3; không ai đặt mật khẩu thay người khác; mọi can thiệp tài khoản đều ghi audit.
-- [ ] ★ Super Admin toàn quyền (§10.8): đủ 10 nhóm (tổng quan vận hành, tenant, gói, tài khoản toàn hệ thống, cấu hình hệ thống, giám sát & vận hành, bảo mật & tuân thủ, hỗ trợ & truyền thông, break-glass, quản lý sự kiện mọi tenant); sửa được mọi trường của sự kiện kể cả đã OPEN (chỉ áp dụng cho đăng ký mới, ghi audit + báo Admin tenant); đóng/hủy sự kiện bắt buộc nhập lý do; xóa sự kiện bắt buộc nhập lý do + gõ đúng tên sự kiện, xóa mềm, khôi phục được trong 30 ngày, không xóa sự kiện đang OPEN khi chưa đóng/hủy; 4 giới hạn cứng giữ nguyên (không xem/đặt mật khẩu ai, không xóa/sửa audit, không khóa Super Admin cuối, xóa sự kiện phải có lý do + xác nhận + báo tenant); break-glass bắt buộc nhập lý do, tối đa 30 phút, gắn cờ audit, tự gửi email báo tenant; mọi hành động Super Admin ghi audit; Super Admin không tắt được audit.
+- [ ] ★ Hai bảng điều khiển + IAM (§10.7): Super Admin Console đủ **10 nhóm chức năng theo §10.8** (đếm theo §10.8, không đếm 6 nhóm như bản cũ) — xem chi tiết từng sự kiện và từng đăng ký của mọi tenant; Tenant Admin Portal đủ 6 nhóm (sự kiện, đăng ký, user của tenant, lễ tân/LCD, cấu hình tenant, Hướng dẫn nhanh); Tenant Admin vào `/super` nhận 404; IAM đủ quên/đổi mật khẩu, trang cá nhân, phiên đăng nhập, chính sách mật khẩu §12.3; không ai đặt mật khẩu thay người khác; mọi can thiệp tài khoản đều ghi audit.
+- [ ] ★ Super Admin toàn quyền (§10.8): đủ 10 nhóm (tổng quan vận hành, tenant, gói, tài khoản toàn hệ thống, cấu hình hệ thống, giám sát & vận hành, bảo mật & tuân thủ, hỗ trợ & truyền thông, break-glass, quản lý sự kiện mọi tenant); sửa được mọi trường của sự kiện kể cả đã OPEN (chỉ áp dụng cho đăng ký mới, ghi audit + báo Admin tenant); đóng/hủy sự kiện bắt buộc nhập lý do; xóa sự kiện bắt buộc nhập lý do + gõ đúng tên sự kiện, xóa mềm, khôi phục được trong 30 ngày, sau 30 ngày chỉ xóa cứng thủ công (không có job tự xóa, §21), không xóa sự kiện đang OPEN khi chưa đóng/hủy; 4 giới hạn cứng giữ nguyên (không xem/đặt mật khẩu ai, không xóa/sửa audit, không khóa Super Admin cuối, xóa sự kiện phải có lý do + xác nhận + báo tenant); break-glass bắt buộc nhập lý do, tối đa 30 phút, gắn cờ audit, tự gửi email báo tenant; mọi hành động Super Admin ghi audit; Super Admin không tắt được audit.
 
 **SaaS Nấc 1 — multi-tenant + subdomain** *(chỉ áp dụng khi `SAAS_ENABLED=true`; khi chưa bật SaaS, đánh dấu N/A cả nhóm này trừ mục đầu tiên)*
 
@@ -1493,7 +1624,7 @@ Chạy toàn bộ trên bản build ứng viên. Ghi PASS/FAIL từng mục; cò
 - [ ] ★ Cách ly chéo tenant (§12.6): tài khoản/domain tenant A không đọc/sửa được bất kỳ tài nguyên nào của tenant B (đăng ký, vé, sự kiện, file) — mọi trường hợp trả 404/rỗng, kể cả khi đoán đúng ID.
 - [ ] ★ Super Admin tạo tenant mới → tenant có Admin đầu tiên đăng nhập được, chỉ thấy dữ liệu của tenant mình; user tenant gọi API `/api/super/*` bị 403; Super Admin gọi API nghiệp vụ của tenant bị từ chối.
 - [ ] ★ Thông tin đăng ký gói (§17.11): tạo tenant thiếu `contactPhone` hoặc `contactEmail` → `422 VALIDATION_ERROR`; `slug` trùng → `409 TENANT_SLUG_TAKEN`; `adminEmail` đã thuộc tenant khác → `409 ADMIN_EMAIL_TAKEN`; email mời đặt mật khẩu gửi thất bại thì `inviteStatus.sent = false` (không được báo tạo xong) và gửi lại được (link mới 48 giờ, link cũ vô hiệu); tài khoản chưa đặt mật khẩu không đăng nhập được.
-- [ ] ★ Dashboard Super Admin (§10.6, API #21–#22): danh sách tenant hiện đúng người liên hệ + SĐT, ngày hết hạn gói + cảnh báo ≤ 30 ngày, số đăng ký tháng dương lịch hiện tại (`Asia/Ho_Chi_Minh`) và mức sử dụng so với hạn mức từng tenant; chi tiết tenant hiện đủ thông tin đăng ký gói + lịch sử đổi gói + danh sách user kèm trạng thái lời mời, và **không** trả SĐT/Email/họ tên sale của tenant.
+- [ ] ★ Dashboard Super Admin (§10.6, API #21–#22, #40, #47): danh sách tenant hiện đúng người liên hệ + SĐT, ngày hết hạn gói + cảnh báo ≤ 30 ngày, số đăng ký tháng dương lịch hiện tại (`Asia/Ho_Chi_Minh`) và mức sử dụng so với hạn mức từng tenant; chi tiết tenant hiện đủ thông tin đăng ký gói + lịch sử đổi gói + danh sách user kèm trạng thái lời mời; Super Admin xem được dữ liệu đăng ký chi tiết của tenant qua API #47/#11 (quyết định "toàn quyền" §10.8 nhóm 10 — quy tắc cũ "không trả SĐT/Email/họ tên sale" **đã bỏ**), mọi lần xem/sửa/xóa ghi audit.
 - [ ] ★ Quản lý user + quên mật khẩu (§11.1/§11.2, API #16/#35/#36, §12.3): tạo user mới → user nhận email mời đặt mật khẩu (48 giờ), Admin không tự đặt mật khẩu thay; quên mật khẩu → link 1 lần, hết hạn 1 giờ, email không tồn tại vẫn trả thông báo chung; đặt lại xong thu hồi mọi session cũ; sai mật khẩu 5 lần → khoá tạm 15 phút, Admin mở khoá sớm được; Admin đặt lại mật khẩu cho user thì user bắt buộc đổi ở lần đăng nhập tới (`mustChangePassword`); tự khoá mình / khoá Admin cuối cùng / khoá Super Admin cuối cùng đều bị chặn `422`; mọi thao tác ghi audit; không có cột `passwordHash` trong DB.
 - [ ] Tạo sự kiện mới → subdomain `<eventSlug>.<SAAS_ROOT_DOMAIN>` mở được form ngay không cần cấu hình DNS thêm; 2 tenant tạo sự kiện trùng tên vẫn có slug/subdomain khác nhau.
 - [ ] Tạm khoá tenant (SUSPENDED) → form + Admin của tenant đó khoá, dữ liệu giữ nguyên, Super Admin vẫn xem được tổng quan.
@@ -1569,13 +1700,14 @@ Chạy toàn bộ trên bản build ứng viên. Ghi PASS/FAIL từng mục; cò
 **UX cho người mua SaaS (§18)** *(áp dụng cho mọi màn hình người mua, kể cả single-tenant; các mục ★ trong nhóm này có cùng mức chặn nghiệm thu như các nhóm trên)*
 
 - [ ] ★ Wizard chỉ hiện 1 nút “Chạy thử 1 lượt” ở bước 5 (không hiện 4 test rời cho người mua); bấm 1 lần hệ thống tự chạy đủ 4 kiểm tra nội bộ §10.3, và khi custom domain hoặc xác thực domain email chưa xong, dự phòng về link/email mặc định kích hoạt đồng thời thông báo bằng ngôn ngữ người dùng hiện ra (§18.7, §18.11) — sự kiện không bị khoá vì domain/email riêng chưa xong. Các bước copy-paste cho custom domain (2 dòng) và xác thực domain email (3 dòng) không bao giờ hiện trường kỹ thuật (loại bản ghi, tên máy chủ đích, cổng, khoá kết nối, mã trạng thái nội bộ) như ô người mua phải nhập (§18.2, §18.6).
-- [ ] Người mua mới đăng ký bằng email vào được ngay và thấy sự kiện mẫu chạy thử được trong ≤ 5 phút mà không bị hỏi domain, dịch vụ gửi email hay khoá kết nối (§18.4, §18.13).
+- [ ] Người mua mới (nhận email mời từ Super Admin) đặt mật khẩu và vào được ngay, thấy sự kiện mẫu chạy thử được trong ≤ 5 phút mà không bị hỏi domain, dịch vụ gửi email hay khoá kết nối (§18.4, §18.13). Phase 1 không có tự đăng ký tài khoản trên web (§17.11).
 - [ ] Quét toàn bộ giao diện người mua: không xuất hiện từ cấm ở §18.2; trạng thái domain/email chỉ hiện theo bảng dịch §18.7.
 - [ ] Lễ tân mở trang quét là quét được ngay sau đăng nhập; kết quả quét chỉ là 3 trạng thái màu + chữ lớn §18.9, không hiện mã kết quả nội bộ cho lễ tân.
 - [ ] Dashboard hiện 3 số lớn + nút “Xuất Excel” 1 chạm ở màn hình đầu (§18.10); cấu hình rủi ro cao có xem trước + hoàn tác trong phiên (§18.12).
 - [ ] ★ Hướng dẫn và thông báo khi tạo sự kiện (§18.15): Wizard luôn hiện thanh tiến trình "Bước x/5"; mỗi bước có đúng 1 dòng hướng dẫn bằng câu thường; mỗi trường có gợi ý + ví dụ, trường sai báo lỗi ngay dưới ô; bản nháp tự lưu kèm dòng "Đã lưu nháp lúc HH:mm" và banner tiếp tục bản nháp dở; bước 5 có màn "Kiểm tra lại tất cả" với nút Sửa về đúng bước; lỗi chạy thử báo đúng 1 câu hậu quả + việc cần làm + nút đi thẳng tới chỗ sửa; sau khi mở đăng ký chỉ hiện link + QR + 2 việc tiếp theo; 1 ngày trước sự kiện Dashboard hiện banner kiểm tra vận hành. Không có tour hướng dẫn che màn hình, không toast thừa.
 - [ ] ★ Người không chuyên tự làm được, không cần ai hướng dẫn (§18.16): câu hướng dẫn, câu báo lỗi và câu thông báo thành công dùng đúng chữ trong bảng §18.16; mỗi bước có nút "Điền ví dụ sẵn" (có hỏi lại trước khi ghi đè dữ liệu đã nhập); Admin có trang "Hướng dẫn nhanh" đúng 6 việc, mỗi việc 1 dòng + nút mở thẳng màn hình; kiểm thử nghiệm thu: 1 người chưa từng dùng hệ thống tạo được sự kiện mẫu và mở đăng ký trong 15 phút, không hỏi ai, không mở tài liệu ngoài — hỏi/kẹt ở bước nào thì bước đó FAIL.
 - [ ] ★ Luồng và thông báo lỗi chạy thử (§18.8): 4 bước chỉ có 4 trạng thái Đang chạy/Đạt/Chưa đạt/Chưa chạy, chỉ đúng bước lỗi mới "Chưa đạt"; panel lỗi đúng 3 phần theo thứ tự (1 câu chuyện gì xảy ra + 1 câu bạn cần làm gì + 1 nút tới đúng chỗ sửa, nhãn nút nêu rõ đích đến); lỗi của hệ thống thì hệ thống tự thử lại 1 lần, vẫn lỗi thì báo "lỗi của bản chạy thử" + nút "Chạy thử lại"; 8 tình huống trong bảng §18.8 dùng đúng chữ trong bảng; kiểm thử: gây ra từng lỗi trong bảng, người không chuyên đọc xong tự sửa được tới bước mở đăng ký mà không hỏi ai — không sửa được thì FAIL.
+- [ ] ★ Menu gọn, tối giản (§18.17 + §10.9): mỗi bảng điều khiển tối đa 5 mục menu chính, tối đa 2 tầng, nhãn tối đa 3 từ; tìm kiếm toàn hệ thống (Ctrl+K) trả kết quả trong 1 giây; thanh bên thu gọn được (220px/64px), mobile thanh dưới 4 mục + "Thêm"; huy hiệu số chờ duyệt/cảnh báo trên mục menu; mọi chức năng trong bảng đối chiếu §10.9 đều tới được trong tối đa 2 lần bấm — chức năng nào không tìm được thì FAIL; kiểm thử 30 giây: người chưa từng dùng hệ thống tìm được 5 việc (tạo sự kiện mới, duyệt 1 đăng ký chờ duyệt, mở trang quét QR, đổi mật khẩu của mình, Super Admin tìm 1 sự kiện của tenant khác để xem), mỗi việc ≤ 30 giây, không hỏi ai — quá 30 giây thì FAIL.
 
 ## 16. Quyết định đã chốt (xem bảng khoá F.3)
 
@@ -1738,7 +1870,8 @@ Thao tác gỡ domain (API #18 DELETE): xác nhận 2 bước; nếu domain đan
 - Sửa thông tin tenant (API #21 PATCH): Super Admin sửa được tên, người liên hệ, SĐT, email liên hệ, địa chỉ, ghi chú, ngày hết hạn gói. **Không** sửa được `slug` sau khi tenant đã có sự kiện OPEN (§9.1); trước khi có sự kiện OPEN thì sửa được slug, nhưng slug mới phải duy nhất toàn hệ thống và subdomain của sự kiện chưa OPEN đổi theo. Mọi lần sửa ghi audit `tenant.update` kèm trường đổi + giá trị trước/sau.
 - Tạm khoá (`status = SUSPENDED`): Super Admin bắt buộc nhập **lý do tạm khoá** (lưu vào `tenants.suspendedReason`, chỉ Super Admin thấy). Form đăng ký của mọi sự kiện thuộc tenant trả trang "Tạm dừng" (không lộ lý do), Admin/BTC/Lễ tân của tenant không đăng nhập được, session hiện hữu bị thu hồi **ngay trong cùng thao tác** (thu hồi qua Supabase Auth Admin API — không chỉ chặn lần đăng nhập sau; session cũ gọi API phải nhận `403 TENANT_SUSPENDED` ngay). Dữ liệu giữ nguyên, Super Admin vẫn xem được tổng quan. Mở lại khôi phục nguyên trạng (session cũ không tự sống lại — user phải đăng nhập lại). Ghi audit `tenant.suspend` / `tenant.activate` kèm lý do.
 - Đổi gói: sửa `plan` / `planLimits` / `planExpiresAt` / `allowCustomDomains` / `maxCustomDomainsPerEvent` — hiệu lực ngay; nếu hạn mức mới thấp hơn mức đang dùng, không xoá dữ liệu thừa, chỉ chặn tạo thêm (§17.9). Đổi gói ghi lịch sử (xem ở chi tiết tenant, §10.6). Ghi audit `tenant.plan.change`.
-- Giới hạn dữ liệu: Super Admin chỉ thấy số liệu tổng hợp (API #22, §10.6). Muốn xem/sửa dữ liệu nghiệp vụ của một tenant, Super Admin phải được tenant cấp một tài khoản trong tenant đó và đăng nhập bằng tài khoản đó — hệ thống không có chế độ "đăng nhập thay" (impersonation) ở Phase 1.
+- Giới hạn dữ liệu (sửa theo quyết định "Super Admin toàn quyền" 2026-11-16 — quy tắc cũ "Super Admin chỉ thấy số liệu tổng hợp" **đã bỏ**): Super Admin xem/sửa/xóa sự kiện và đăng ký của mọi tenant **trực tiếp từ console** (§10.8 nhóm 10, API #47), không cần tài khoản trong tenant đó, không cần break-glass cho việc này. Break-glass (§10.8 nhóm 9) là ngoại lệ **duy nhất** được phép thao tác thay tenant cho những việc console chưa có sẵn (ví dụ gửi email với tư cách tenant) — bắt buộc nhập lý do, tối đa 30 phút, gắn cờ audit, tự gửi email báo Admin tenant. Hệ thống **không** có chế độ đăng nhập thay (impersonation) tự do ngoài break-glass ở Phase 1.
+- **Pháp lý khi Super Admin xem dữ liệu khách của tenant (Luật Bảo vệ DLCN 91/2025):** Super Admin xem SĐT/Email của người đăng ký thuộc tenant khác là xử lý dữ liệu cá nhân thay tenant đó. Bắt buộc phải có **2 lớp ghi nhận** trước khi mở tính năng này cho tenant: (1) hợp đồng/thỏa thuận với tenant (tenant trong PI Group: ghi vào hồ sơ đăng ký gói + `tenants.notes`; tenant là doanh nghiệp ngoài: điều khoản xử lý dữ liệu trong hợp đồng, nêu rõ chủ nền tảng được truy cập dữ liệu đăng ký để vận hành/hỗ trợ và mọi lần truy cập đều ghi audit); (2) văn bản đồng ý trên form đăng ký (§25.9) nêu rõ dữ liệu được xử lý bởi ban tổ chức sự kiện và bởi đơn vị vận hành nền tảng. Pháp chế duyệt 2 lớp này trước khi mở sự kiện đầu tiên (F.7); AI/dev không tự soạn văn bản pháp lý cuối cùng.
 
 ### 17.9. Gói & hạn mức (kiểm tra ở server, không thu tiền trong hệ thống)
 
@@ -1788,7 +1921,7 @@ Rủi ro phải hiển thị thành văn bản trong Admin (tab Domain) và tài
 3. **Người liên hệ ≠ Admin đầu tiên về dữ liệu:** đổi Admin đầu tiên (đổi email đăng nhập) không đổi `contactEmail`, và ngược lại. Hai kênh liên hệ này phục vụ 2 việc khác nhau: `contactEmail` nhận thông báo vận hành (domain, hết hạn gói, tạm khoá), `adminEmail` chỉ để đăng nhập.
 4. **Hết hạn gói không xoá/khoá dữ liệu:** quá `planExpiresAt` thì tenant vẫn `ACTIVE`, form vẫn chạy, chỉ hiện cảnh báo; chỉ Super Admin tạm khoá mới dừng được tenant (§17.8). Không được code tự động khoá tenant khi hết hạn ở Phase 1.
 5. **Lịch sử gói không được mất:** mỗi lần đổi `plan`/`planLimits`/`planExpiresAt` đều ghi `audit_logs` (`tenant.plan.change`) và hiện ở chi tiết tenant (§10.6) — không ghi đè lặng lẽ.
-6. **Super Admin xem được toàn bộ thông tin đăng ký gói** (đây là dữ liệu vận hành, không phải dữ liệu sale) — nhưng **không** xem được SĐT/Email/họ tên của từng sale đăng ký tham dự trong tenant đó (§12.6, API #22). Ranh giới này không được lẫn: thông tin tenant thì xem được, thông tin khách của tenant thì không.
+6. **Super Admin xem được toàn bộ thông tin đăng ký gói** (đây là dữ liệu vận hành) **và toàn bộ dữ liệu sự kiện/đăng ký của tenant** (§10.8 nhóm 10, quyết định 2026-11-16) — ranh giới cũ "thông tin tenant thì xem được, thông tin khách của tenant thì không" **đã bỏ**. Mọi lần Super Admin xem/sửa/xóa dữ liệu khách đều ghi audit; việc xử lý dữ liệu khách thay tenant phải được ghi trong hợp đồng/thỏa thuận với tenant và trong văn bản đồng ý trên form (§25.9, §17.8) theo Luật Bảo vệ DLCN 91/2025.
 
 ---
 
@@ -1851,7 +1984,7 @@ Hệ quả triển khai: luồng đăng ký tài khoản người mua, luồng t
 
 ### 18.4. Quy tắc 3 — Vào dùng được trong 5 phút, sự kiện mẫu có sẵn
 
-- Đăng ký tài khoản người mua chỉ bằng email (và đặt mật khẩu). Không nhập thẻ, không chờ duyệt thủ công, không cần IT tạo tài khoản giúp mới vào được hệ thống. Việc thu tiền nằm ngoài hệ thống (§2.2) và không được đưa vào luồng bắt đầu sử dụng.
+- **Phase 1 không có tự đăng ký tài khoản:** tài khoản người mua (Admin đầu tiên của tenant) do **Super Admin tạo tay + gửi email mời đặt mật khẩu** (§17.8, §17.11 — 48 giờ) sau thỏa thuận ngoài hệ thống; không có form tự đăng ký tài khoản người mua trên web, không có trang `/signup`. Người mua nhận email mời → đặt mật khẩu → đăng nhập lần đầu là vào được ngay, không chờ duyệt thủ công, không cần IT tạo tài khoản giúp mới vào được hệ thống. **Tự đăng ký bằng email + dùng thử là Phase 2** (khi có trang bán SaaS + billing) — bản cũ ghi "Đăng ký tài khoản người mua chỉ bằng email" là sai ở Phase 1, đã sửa theo §17.11. Việc thu tiền nằm ngoài hệ thống (§2.2) và không được đưa vào luồng bắt đầu sử dụng.
 - Ngay sau lần đăng nhập đầu tiên, hệ thống đã có sẵn 1 **sự kiện mẫu** đầy đủ: form đăng ký chạy được, thiệp xem được, QR quét thử được, màn hình chào mở được. Sự kiện mẫu ghi rõ là mẫu, không tính vào hạn mức gói (§17.9) và không lẫn vào số liệu thật.
 - Người mua đổi tên, ngày, địa điểm và logo của bản sao sự kiện mẫu là có sự kiện thật đầu tiên. Mục tiêu đo được: từ lúc đăng ký tới lúc mở được form mẫu không quá 5 phút (§15 — UX).
 - Không hiện màn hình trống buộc người mua “hãy cấu hình trước”. Mọi màn hình lần đầu đều có sẵn nội dung mặc định đang dùng được.
@@ -1989,6 +2122,18 @@ Quy tắc chung cho mọi trạng thái: mỗi trạng thái chỉ trả lời 3
 - **Câu thông báo thành công — dùng đúng chữ sau:** lưu nháp: "Đã lưu nháp lúc HH:mm"; xong 1 bước: "Xong bước 1 — đã có tên, ngày giờ, địa điểm."; mở đăng ký xong: "Sự kiện đã mở đăng ký — gửi link này cho sale nhé."; sao chép link: "Đã sao chép link đăng ký."
 - **Trang "Hướng dẫn nhanh" trong Admin (1 trang, không phải tài liệu ngoài):** menu Admin có mục "Hướng dẫn nhanh" mở 1 trang duy nhất gồm 6 việc theo thứ tự, mỗi việc 1 dòng + nút mở thẳng màn hình đó: (1) Tạo sự kiện mới [Mở Wizard] (2) Xem sự kiện đã mở [Mở danh sách sự kiện] (3) Duyệt đăng ký chờ duyệt [Mở danh sách chờ duyệt] (4) Gửi link cho sale [Mở sự kiện → Sao chép link] (5) Ngày sự kiện: quét QR và xem màn chào [Mở trang lễ tân] (6) Sau sự kiện: xem 3 số và xuất Excel [Mở Dashboard]. Không có mục 7, không link ra tài liệu dài.
 - **Nguyên tắc "không cần ai hướng dẫn" là tiêu chí nghiệm thu, không phải khẩu hiệu (§15 ★):** khi nghiệm thu, 1 người chưa từng dùng hệ thống (không phải dev, không đọc spec) làm đúng 1 việc: tạo sự kiện mẫu và mở đăng ký, trong 15 phút, không hỏi ai, không mở tài liệu ngoài. Người test hỏi câu nào, hoặc làm sai/kẹt ở bước nào, thì bước đó FAIL — sửa hướng dẫn trên màn hình, không được giải thích miệng rồi cho qua.
+
+### 18.17. Quy tắc 16 — Menu gọn, tối giản: gọn nhẹ mà vẫn đủ chức năng, không loại bỏ chức năng nào
+
+> Gọn nhẹ nghĩa là **ít mục menu, ít lần bấm, ít chữ trên màn hình** — không phải ít chức năng. Mọi chức năng trong spec đều phải tới được trong tối đa 2 lần bấm (menu chính → menu con/trang, hoặc tìm kiếm → thẳng trang). Chức năng nào sau khi gọn menu mà không tìm được trong bảng đối chiếu §10.9 thì coi như đã bị loại bỏ — FAIL nghiệm thu.
+
+- **Tối đa 5 mục menu chính mỗi bảng điều khiển** (quy tắc 5±2). Mục nào vượt quá thì gom vào menu con hoặc vào trong trang chi tiết, không được thêm mục chính thứ 6. Nhãn menu tối đa 3 từ, không dùng từ kỹ thuật (§18.2). Menu tối đa 2 tầng (chính → con), không có tầng thứ 3.
+- **Menu gom theo "việc cần làm", không theo "đối tượng kỹ thuật":** mọi thứ của 1 sự kiện (cấu hình, đăng ký, lễ tân, báo cáo) nằm trong 1 mục "Sự kiện" và 4 tab trong trang chi tiết sự kiện (Tổng quan / Đăng ký / Lễ tân & LCD / Cài đặt) — không tách thành nhiều mục ngang hàng.
+- **Tìm kiếm toàn hệ thống (ô tìm kiếm + phím tắt Ctrl+K) ở đầu mọi trang:** gõ tên sự kiện, tên khách, mã vé, tên tenant, tên user → tới thẳng trang đó. Đây là cách gọn menu mà không mất chức năng nào; tìm kiếm phải trả kết quả trong 1 giây và hiện tối đa 8 kết quả, mỗi kết quả 1 dòng (tên + loại + đường dẫn).
+- **Thanh bên thu gọn được:** mặc định rộng 220px hiện đủ chữ; bấm 1 nút thu lại chỉ còn icon (64px); màn hình nhỏ tự thu gọn; mobile dùng thanh dưới 4 mục + nút "Thêm" mở toàn bộ menu dạng danh sách. Header mọi trang có: ô tìm kiếm, nút "?" mở trang "Hướng dẫn nhanh" (§18.16), chuông thông báo (cảnh báo vận hành), menu avatar (trang cá nhân, đổi mật khẩu, phiên đăng nhập, đăng xuất).
+- **Số đếm thay trang riêng:** số chờ duyệt, số cảnh báo hiện thành huy hiệu đỏ ngay trên mục menu (ví dụ "Sự kiện ③") — bấm vào là tới danh sách đã lọc sẵn, không cần thêm mục menu "Chờ duyệt" hay "Cảnh báo".
+- **Hành động nhanh trên Dashboard:** màn hình Tổng quan có tối đa 3 nút nhanh (Tenant: Tạo sự kiện, Quét QR, Xuất Excel; Super Admin: Tạo tenant, Xem cảnh báo, Mở giám sát) — việc hay làm nhất luôn ở ngay màn hình đầu, không cần vào menu.
+- **Giữ nguyên, không đụng tới:** trang lễ tân (quét → 3 trạng thái màu + chữ lớn, chỉ thêm 2 nút nhỏ cuối trang: "Nhập mã vé tay", "Danh sách dự phòng"); màn hình LCD (không menu); form đăng ký công khai (1 trang 1 việc).
 
 > Khi wireframe mâu thuẫn với mục này thì mục này thắng. §19 gồm 3 hệ thống dùng chung một nguyên tắc: **nội dung do người mua quyết định, hình thức do hệ thống dựng từ cấu hình — không có sự kiện nào cần code riêng, mẫu riêng ngoài thư viện, hay file thiệp làm tay.**
 >
@@ -2308,6 +2453,7 @@ Một lần submit (công khai, tại quầy không dùng quyền vượt, hoặ
 - Đăng ký chuyển sang `CANCELLED` / `REJECTED` / `EXPIRED` giải phóng cả phần giữ ở mọi lớp ngay trong transaction đổi trạng thái.
 - Hạn mức gói SaaS (§17.9) vẫn áp dụng phía trên 4 lớp này như trước (dùng `capacity` hiệu dụng nhỏ hơn khi tính lớp 1).
 - Quyền vượt duy nhất: lễ tân đăng ký tại quầy (§25.6) và Admin check-in hộ — phải tick xác nhận vượt + ghi lý do, ghi audit. Form công khai không có đường vượt.
+- Danh sách Sàn quản lý qua API #37 (tạo/sửa/tắt Sàn theo sự kiện; Sàn tắt thì form công khai không hiện Sàn đó nữa, đăng ký cũ giữ nguyên Sàn).
 
 ### 25.6. Đăng ký tại quầy và người đi cùng
 
@@ -2351,7 +2497,7 @@ Khách đăng ký tham quan nhà mẫu phải tới tay sale phụ trách trong 
 Thiết kế bắt buộc trên form (công khai và tại quầy):
 
 - Các ô đồng ý là **checkbox riêng cho từng mục đích**, mặc định **không ô nào được tích**. Tối thiểu 3 mục đích tách riêng:
-  1. `EVENT_PROCESSING` (bắt buộc để nộp form): xử lý họ tên, SĐT, email, ảnh để tổ chức sự kiện này — tạo vé, gửi thiệp và nhắc lịch qua email, check-in.
+  1. `EVENT_PROCESSING` (bắt buộc để nộp form): xử lý họ tên, SĐT, email, ảnh để tổ chức sự kiện này — tạo vé, gửi thiệp và nhắc lịch qua email, check-in. Văn bản mục đích này **phải nêu rõ** dữ liệu được xử lý bởi ban tổ chức sự kiện **và bởi đơn vị vận hành nền tảng** (Super Admin của chủ nền tảng có thể truy cập dữ liệu đăng ký để vận hành/hỗ trợ, mọi lần truy cập đều ghi nhật ký — §17.8, Luật Bảo vệ DLCN 91/2025); pháp chế duyệt câu chữ cuối cùng trước khi mở sự kiện đầu tiên (F.7).
   2. `LCD_DISPLAY` (tuỳ chọn): hiện **ảnh đại diện và họ tên trên màn hình chào (LCD)** tại quầy khi check-in. Không đồng ý mục này vẫn đăng ký và check-in bình thường; màn chào dùng avatar initials thay ảnh thật (§10.2).
   3. `MARKETING` (tuỳ chọn): nhận thông tin sự kiện / ưu đãi / quảng cáo về dự án qua các kênh mà văn bản đã duyệt liệt kê. Không đồng ý không ảnh hưởng đăng ký.
 - Văn bản từng mục đích lấy từ `events.consentConfig` (phiên bản văn bản `textVersion` do pháp chế cấp); đổi văn bản = tăng `textVersion`, đăng ký cũ giữ nguyên bản ghi theo phiên bản đã hiện cho họ.
