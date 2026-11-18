@@ -417,10 +417,10 @@ describe("GÓI U2 — Thiệp mời luxury 9 mẫu + Email chi tiết trực qua
     expect(lockJson.error?.code).toBe("TEMPLATE_LOCKED");
   });
 
-  it("U2.2: INVITATION email has structured 'Thông tin sự kiện' table, map link, hotline, QR instruction + 3 mandatory §19.1 parts", async () => {
+  it("U2.2: INVITATION email has structured event details and one attached PNG without inline duplication", async () => {
     const dummyPng = Buffer.from("89504e470d0a1a0a", "hex");
 
-    // 1. Direct composeInvitationEmail even with short admin customBodyHtml retains structured table + inline + CTA
+    // 1. Direct composeInvitationEmail with short admin customBodyHtml retains structured table + CTA
     const composed = composeInvitationEmail(
       {
         fullName: "Nguyễn Thị Hoàng Mai",
@@ -451,16 +451,28 @@ describe("GÓI U2 — Thiệp mời luxury 9 mẫu + Email chi tiết trực qua
     expect(composed.html).toContain("mã QR");
     expect(composed.html).toContain("Xem thiệp mời");
     expect(composed.html).toContain("Rất hân hạnh được đón tiếp Quý khách!");
-    expect(composed.html).toContain('src="cid:invitation-preview"');
+    expect(composed.html).not.toContain("cid:invitation-preview");
 
-    // 3 mandatory parts §19.1
-    expect(composed.attachments).toHaveLength(2);
+    // The card is attached once as a PNG file.
+    expect(composed.attachments).toHaveLength(1);
     expect(composed.attachments.find((a) => a.disposition === "attachment")?.filename).toBe(
       `Thiep-moi-${ticketCode}.png`
     );
-    expect(composed.attachments.find((a) => a.disposition === "inline")?.cid).toBe(
-      "invitation-preview"
+
+    const legacyCustomBody = composeInvitationEmail(
+      {
+        fullName: "Nguyễn Thị Hoàng Mai",
+        eventName: "Lễ Mở Bán Picity",
+        eventDateTime: "09:00, 25/11/2026",
+        eventLocation: "White Palace",
+        ticketCode,
+      },
+      dummyPng,
+      undefined,
+      '<p>Lời nhắn cũ</p><img src="cid:invitation-preview" alt="Thiệp mời">'
     );
+    expect(legacyCustomBody.html).not.toContain("cid:invitation-preview");
+    expect(legacyCustomBody.attachments).toHaveLength(1);
 
     // 2. End-to-end sendRegistrationEmail picks up footerContact hotline and avoids raw /maps/embed URL as external map link
     expect(
@@ -483,12 +495,13 @@ describe("GÓI U2 — Thiệp mời luxury 9 mẫu + Email chi tiết trực qua
     expect(sentInvitation!.html).not.toContain("/maps/embed");
     expect(sentInvitation!.html).toContain("https://www.google.com/maps/search/?api=1&amp;query=");
     expect(sentInvitation!.html).toContain(ticketCode);
-    expect(sentInvitation!.html).toContain('src="cid:invitation-preview"');
+    expect(sentInvitation!.html).not.toContain("cid:invitation-preview");
     expect(
       sentInvitation!.attachments?.some((a) => a.filename === `Thiep-moi-${ticketCode}.png`)
     ).toBe(true);
+    expect(sentInvitation!.attachments).toHaveLength(1);
 
-    // 3. Wizard Step 3 testSendEmail also sends structured event table + PNG card attachment + inline image
+    // 3. Wizard Step 3 testSendEmail uses the same attachment-only card layout
     clearMockInbox();
     const testEmailRes = await testSendEmail(tenantId, "test-u2@example.com", null, {
       eventId,
@@ -504,9 +517,10 @@ describe("GÓI U2 — Thiệp mời luxury 9 mẫu + Email chi tiết trực qua
     expect(sentTestEmail!.html).toContain("Thông tin sự kiện");
     expect(sentTestEmail!.html).toContain("1900 6868 (Hotline BTC)");
     expect(sentTestEmail!.html).toContain("U2T-TEST01");
-    expect(sentTestEmail!.html).toContain('src="cid:invitation-preview"');
+    expect(sentTestEmail!.html).not.toContain("cid:invitation-preview");
     expect(
       sentTestEmail!.attachments?.some((a) => a.filename === "Thiep-moi-U2T-TEST01.png")
     ).toBe(true);
+    expect(sentTestEmail!.attachments).toHaveLength(1);
   });
 });

@@ -225,7 +225,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
   // 1. MIME Structure & 3 Mandatory Email Parts (§8.4, §19.1)
   // =========================================================================
   describe("MIME Structure & Mandatory 3 Parts (§19.1)", () => {
-    it("composes INVITATION email with text, attached PNG, and inline CID preview", () => {
+    it("composes INVITATION email with text and one attached PNG", () => {
       const dummyCardBuffer = Buffer.from("FAKE_PNG_BINARY_BUFFER_1080x1350");
       const vars = {
         fullName: "Nguyễn Văn An",
@@ -238,19 +238,17 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
 
       const result = composeInvitationEmail(vars, dummyCardBuffer);
 
-      // 1. Text body contains event info, ticket code, and inline preview CID reference
+      // 1. Text body contains event info and ticket code without an inline card preview
       expect(result.subject).toContain("Thiệp mời: Sự Kiện Mở T4");
       expect(result.subject).toContain("PCT-TEST-001");
       expect(result.html).toContain("Nguyễn Văn An");
       expect(result.html).toContain("PCT-TEST-001");
-      expect(result.html).toContain('src="cid:invitation-preview"');
+      expect(result.html).not.toContain("cid:invitation-preview");
       expect(result.text).toContain("PCT-TEST-001");
       expect(result.text).toContain("Thiep-moi-PCT-TEST-001.png");
 
-      // 2. Attachments contain BOTH:
-      // (a) File attachment Thiep-moi-<ticketCode>.png (§8.2, §19.1)
-      // (b) Inline CID preview attachment
-      expect(result.attachments).toHaveLength(2);
+      // 2. The rendered card is included once as a regular PNG attachment.
+      expect(result.attachments).toHaveLength(1);
 
       const fileAttachment = result.attachments.find(
         (a) => a.disposition === "attachment"
@@ -259,13 +257,6 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
       expect(fileAttachment?.filename).toBe("Thiep-moi-PCT-TEST-001.png");
       expect(fileAttachment?.contentType).toBe("image/png");
       expect(fileAttachment?.content.toString()).toBe("FAKE_PNG_BINARY_BUFFER_1080x1350");
-
-      const inlineAttachment = result.attachments.find(
-        (a) => a.cid === "invitation-preview"
-      );
-      expect(inlineAttachment).toBeDefined();
-      expect(inlineAttachment?.disposition).toBe("inline");
-      expect(inlineAttachment?.contentType).toBe("image/png");
     });
 
     it("fails with status FAILED in email_logs when mandatory attachment is missing (§19.1)", async () => {
@@ -309,19 +300,25 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
     });
 
     it("composes REMINDER and REJECTION emails cleanly", () => {
-      const reminder = composeReminderEmail({
-        fullName: "Lê Văn Bình",
-        eventName: "Sự Kiện Mở T4",
-        eventDateTime: "10:00 20/11/2026",
-        eventLocation: "Picity Sky Park",
-        ticketCode: "PCT-REMIND",
-        timeSlotLabel: "09:00 - 10:30",
-        plannedGuestCount: 2,
-      });
+      const reminder = composeReminderEmail(
+        {
+          fullName: "Lê Văn Bình",
+          eventName: "Sự Kiện Mở T4",
+          eventDateTime: "10:00 20/11/2026",
+          eventLocation: "Picity Sky Park",
+          ticketCode: "PCT-REMIND",
+          timeSlotLabel: "09:00 - 10:30",
+          plannedGuestCount: 2,
+        },
+        Buffer.from("fake-reminder-png")
+      );
 
       expect(reminder.subject).toContain("Nhắc lịch: Sự Kiện Mở T4");
       expect(reminder.html).toContain("09:00 - 10:30");
       expect(reminder.html).toContain("Số người đi cùng dự kiến:</strong> 2");
+      expect(reminder.html).not.toContain("cid:invitation-preview");
+      expect(reminder.attachments).toHaveLength(1);
+      expect(reminder.attachments[0].disposition).toBe("attachment");
 
       const rejection = composeRejectionEmail({
         fullName: "Hoàng Văn Từ Chối",
@@ -425,7 +422,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
       const email = inbox.find((m) => m.to === "queue@picity.vn");
       expect(email).toBeDefined();
       expect(email?.subject).toContain("Thiệp mời: Sự Kiện Mở T4");
-      expect(email?.attachments).toHaveLength(2);
+      expect(email?.attachments).toHaveLength(1);
 
       // Check email_logs transitioned QUEUED -> SENT (same record updated)
       const logs = await db
@@ -697,7 +694,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
   // 7. Brevo Provider Adapter (§19.1, API v3)
   // =========================================================================
   describe("Brevo Transactional Email Adapter", () => {
-    it("formats PNG attachment without inline duplicate and rewrites CID only when HTTPS URL provided", async () => {
+    it("sends one PNG attachment without an inline preview", async () => {
       const fetchMock = vi.fn().mockResolvedValue({
         ok: true,
         status: 201,
@@ -727,7 +724,6 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
             html: composed.html,
             text: composed.text,
             attachments: composed.attachments,
-            inlineImageUrl: "https://example.vercel.app/api/public/tickets/PCT-BRV01/image",
           },
           "xkeysib-test-only",
           "gmail.com"
@@ -745,10 +741,8 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
         const body = JSON.parse(init.body);
         expect(body.attachment).toHaveLength(1);
         expect(body.attachment[0].name).toBe("Thiep-moi-PCT-BRV01.png");
-        expect(body.htmlContent).toContain(
-          'src="https://example.vercel.app/api/public/tickets/PCT-BRV01/image"'
-        );
         expect(body.htmlContent).not.toContain("cid:invitation-preview");
+        expect(body.htmlContent).not.toContain("<img");
       } finally {
         vi.unstubAllGlobals();
       }

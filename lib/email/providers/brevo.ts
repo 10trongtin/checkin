@@ -1,25 +1,7 @@
 import { SendEmailOptions, SendEmailResult } from "../types";
 
-function isPublicHttpsUrl(url?: string): boolean {
-  if (!url) return false;
-  try {
-    const parsed = new URL(url);
-    return (
-      parsed.protocol === "https:" &&
-      parsed.hostname !== "localhost" &&
-      parsed.hostname !== "127.0.0.1" &&
-      parsed.hostname !== "0.0.0.0"
-    );
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Sends transactional email via Brevo API v3 (/v3/smtp/email).
- * Note: Brevo REST API v3 does not natively bind attachment `cid:` references;
- * when a public HTTPS image URL is available, `cid:invitation-preview` is
- * rewritten to that URL for inline rendering alongside the real PNG attachment.
  */
 export async function sendViaBrevo(
   options: SendEmailOptions,
@@ -47,13 +29,6 @@ export async function sendViaBrevo(
       content: att.content.toString("base64"),
     }));
 
-    const htmlContent = isPublicHttpsUrl(options.inlineImageUrl)
-      ? options.html.replace(
-          /src=["']cid:invitation-preview["']/gi,
-          `src="${options.inlineImageUrl}"`
-        )
-      : options.html;
-
     const payload: Record<string, unknown> = {
       sender: {
         name: options.fromName.replace(/[<>"]/g, "").trim() || "Picity Events",
@@ -62,7 +37,7 @@ export async function sendViaBrevo(
       to: [{ email: options.to }],
       replyTo: { email: options.replyTo || options.fromEmail },
       subject: options.subject,
-      htmlContent,
+      htmlContent: options.html,
       textContent: options.text,
     };
 

@@ -618,9 +618,9 @@ export default function SuperTenantDetailPage() {
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-center">
           <Link
             href={`/super?tab=events&tenantId=${tenantId}`}
-            className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
+            className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
           >
-            <div className="text-[11px] font-semibold text-slate-500">Sự kiện (OPEN / Tổng)</div>
+            <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Sự kiện OPEN</div>
             <div className="text-2xl font-black text-blue-900 mt-1">
               {metrics.events.open} / {metrics.events.total}
             </div>
@@ -631,9 +631,9 @@ export default function SuperTenantDetailPage() {
 
           <Link
             href={`/super?tab=events&tenantId=${tenantId}&status=OPEN`}
-            className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
+            className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
           >
-            <div className="text-[11px] font-semibold text-slate-500">Đăng ký tháng này</div>
+            <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">ĐK tháng này</div>
             <div className="text-2xl font-black text-slate-900 mt-1">
               {metrics.registrations.thisMonth}
             </div>
@@ -642,9 +642,9 @@ export default function SuperTenantDetailPage() {
 
           <Link
             href={`/super?tab=events&tenantId=${tenantId}`}
-            className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-emerald-500 transition-colors block"
+            className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-emerald-500 transition-colors block"
           >
-            <div className="text-[11px] font-semibold text-slate-500">Đã đến / Tỉ lệ đến</div>
+            <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Đã đến</div>
             <div className="text-2xl font-black text-emerald-700 mt-1">
               {metrics.registrations.checkedIn}
             </div>
@@ -657,9 +657,9 @@ export default function SuperTenantDetailPage() {
 
           <Link
             href="/super?tab=ops"
-            className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
+            className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
           >
-            <div className="text-[11px] font-semibold text-slate-500">Email tháng này</div>
+            <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Email tháng</div>
             <div className="text-2xl font-black text-slate-900 mt-1">
               {metrics.emailThisMonth.sent}
             </div>
@@ -670,9 +670,9 @@ export default function SuperTenantDetailPage() {
 
           <a
             href="#tenant-users-block"
-            className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
+            className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-500 transition-colors block"
           >
-            <div className="text-[11px] font-semibold text-slate-500">Tài khoản nội bộ</div>
+            <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Tài khoản</div>
             <div className="text-2xl font-black text-slate-900 mt-1">
               {metrics.users.active} / {metrics.users.total}
             </div>
@@ -737,7 +737,14 @@ export default function SuperTenantDetailPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {users.map((u) => (
+              {users.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-6 px-5 text-center text-xs text-slate-500">
+                    Chưa có tài khoản nội bộ
+                  </td>
+                </tr>
+              ) : (
+                users.map((u) => (
                 <tr key={u.id} className="hover:bg-slate-50/50">
                   <td className="py-3 px-5">
                     <Link
@@ -801,7 +808,8 @@ export default function SuperTenantDetailPage() {
                     )}
                   </td>
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>

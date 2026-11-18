@@ -19,7 +19,6 @@ export interface SendEmailOptions {
   html: string;
   text?: string;
   attachments?: EmailAttachment[];
-  inlineImageUrl?: string;
 }
 
 export interface SendEmailResult {

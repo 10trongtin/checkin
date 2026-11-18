@@ -1007,13 +1007,13 @@ export function SuperConsole({
         </aside>
 
         {/* Main Workspace */}
-        <main className="flex-1 min-w-0 space-y-5">
+        <main className="flex-1 min-w-0 space-y-3">
           {/* Top Sticky Utility Header (§18.17: Ctrl+K Global Search, ?, Alerts Bell) */}
-          <header className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <header className="bg-white rounded-2xl border border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
             <div className="min-w-0">
               <nav
                 aria-label="Breadcrumb"
-                className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500 mb-0.5"
+                className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500"
               >
                 <button
                   type="button"
@@ -1027,9 +1027,19 @@ export function SuperConsole({
                 <span aria-hidden="true">/</span>
                 <span className="font-bold text-slate-800">{breadcrumb.current}</span>
               </nav>
-              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">
-                {breadcrumb.current}
-              </h1>
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+                  {activeTab === "tenants" ? "Khách thuê — Danh sách tổ chức" : breadcrumb.current}
+                </h1>
+                {activeTab === "tenants" && (
+                  <span
+                    title="Danh sách tổ chức, trạng thái gói, mức sử dụng hạn mức và thao tác tạo/khoá/đổi gói (§10.8 Nhóm 2)"
+                    className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-slate-100 text-[10px] font-bold text-slate-600 cursor-help shrink-0"
+                  >
+                    ?
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1196,14 +1206,16 @@ export function SuperConsole({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setCreateOpen(true)}
-                className="h-9 px-3.5 rounded-xl text-xs font-bold text-white shadow-sm hover:opacity-95 cursor-pointer"
-                style={{ backgroundColor: "#0A2969" }}
-              >
-                + Tạo khách thuê
-              </button>
+              {activeTab !== "tenants" && (
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(true)}
+                  className="h-9 px-3.5 rounded-xl text-xs font-bold text-white shadow-sm hover:opacity-95 cursor-pointer"
+                  style={{ backgroundColor: "#0A2969" }}
+                >
+                  + Tạo khách thuê
+                </button>
+              )}
             </div>
           </header>
 
@@ -1234,15 +1246,9 @@ export function SuperConsole({
 
           {/* TAB 2: TENANTS LIST (API #21) */}
           {activeTab === "tenants" && (
-            <div className="space-y-4">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">2. Quản lý khách thuê</h2>
-                <p className="text-xs text-slate-500">
-                  Danh sách tổ chức, trạng thái gói, mức sử dụng hạn mức và thao tác tạo/khoá/đổi gói (§10.8 Nhóm 2).
-                </p>
-              </div>
-              {/* Clickable 6-stat Tenant Strip (§10.6) */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="space-y-2.5">
+              {/* Clickable 7-stat Compact Tenant Strip (A8, A11 — §10.6) */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -1250,10 +1256,10 @@ export function SuperConsole({
                     setCreatedThisMonthOnly(false);
                     setExpiringSoonOnly(false);
                   }}
-                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-blue-400 cursor-pointer"
+                  className="text-left bg-white rounded-xl border border-slate-200 px-3 py-2 shadow-xs hover:border-blue-400 cursor-pointer"
                 >
-                  <span className="text-[11px] font-bold uppercase text-slate-500">Tổng tổ chức</span>
-                  <div className="text-2xl font-black text-slate-900 mt-1">{summary.totalTenants}</div>
+                  <span className="block text-[10px] font-bold uppercase text-slate-500 truncate">Tổng tổ chức</span>
+                  <div className="text-lg font-black text-slate-900 leading-tight mt-0.5">{summary.totalTenants}</div>
                 </button>
                 <button
                   type="button"
@@ -1262,10 +1268,10 @@ export function SuperConsole({
                     setCreatedThisMonthOnly(false);
                     setExpiringSoonOnly(false);
                   }}
-                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-emerald-400 cursor-pointer"
+                  className="text-left bg-white rounded-xl border border-slate-200 px-3 py-2 shadow-xs hover:border-emerald-400 cursor-pointer"
                 >
-                  <span className="text-[11px] font-bold uppercase text-slate-500">Đang hoạt động</span>
-                  <div className="text-2xl font-black text-emerald-700 mt-1">{summary.activeTenants}</div>
+                  <span className="block text-[10px] font-bold uppercase text-slate-500 truncate">Đang hoạt động</span>
+                  <div className="text-lg font-black text-emerald-700 leading-tight mt-0.5">{summary.activeTenants}</div>
                 </button>
                 <button
                   type="button"
@@ -1274,10 +1280,26 @@ export function SuperConsole({
                     setCreatedThisMonthOnly(false);
                     setExpiringSoonOnly(false);
                   }}
-                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-rose-400 cursor-pointer"
+                  className="text-left bg-white rounded-xl border border-slate-200 px-3 py-2 shadow-xs hover:border-rose-400 cursor-pointer"
                 >
-                  <span className="text-[11px] font-bold uppercase text-slate-500">Đang tạm khoá</span>
-                  <div className="text-2xl font-black text-rose-600 mt-1">{summary.suspendedTenants}</div>
+                  <span className="block text-[10px] font-bold uppercase text-slate-500 truncate">Đang tạm khoá</span>
+                  <div className="text-lg font-black text-rose-600 leading-tight mt-0.5">{summary.suspendedTenants}</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter("ALL");
+                    setCreatedThisMonthOnly(false);
+                    setExpiringSoonOnly(true);
+                    setPage(1);
+                  }}
+                  className={`text-left bg-white rounded-xl border px-3 py-2 shadow-xs hover:border-amber-400 cursor-pointer ${
+                    expiringSoonOnly ? "border-amber-400 bg-amber-50/40" : "border-slate-200"
+                  }`}
+                  title="Tổ chức có gói hết hạn ≤30 ngày hoặc đã quá hạn"
+                >
+                  <span className="block text-[10px] font-bold uppercase text-amber-700 truncate">Sắp hết hạn</span>
+                  <div className="text-lg font-black text-amber-700 leading-tight mt-0.5">{summary.expiringTenants}</div>
                 </button>
                 <button
                   type="button"
@@ -1286,29 +1308,29 @@ export function SuperConsole({
                     setCreatedThisMonthOnly(true);
                     setExpiringSoonOnly(false);
                   }}
-                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-blue-400 cursor-pointer"
+                  className="text-left bg-white rounded-xl border border-slate-200 px-3 py-2 shadow-xs hover:border-blue-400 cursor-pointer"
                 >
-                  <span className="text-[11px] font-bold uppercase text-slate-500">Mới tháng này</span>
-                  <div className="text-2xl font-black text-blue-900 mt-1">{summary.newTenantsThisMonth}</div>
+                  <span className="block text-[10px] font-bold uppercase text-slate-500 truncate">Mới tháng này</span>
+                  <div className="text-lg font-black text-blue-900 leading-tight mt-0.5">{summary.newTenantsThisMonth}</div>
                 </button>
                 <button
                   type="button"
                   onClick={() => openAlertUsersDrilldown("pending")}
-                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-amber-400 cursor-pointer"
+                  className="text-left bg-white rounded-xl border border-slate-200 px-3 py-2 shadow-xs hover:border-amber-400 cursor-pointer"
                 >
-                  <span className="text-[11px] font-bold uppercase text-slate-500">Chưa đặt MK</span>
-                  <div className="text-2xl font-black text-amber-600 mt-1">{summary.pendingInviteUsersCount}</div>
+                  <span className="block text-[10px] font-bold uppercase text-slate-500 truncate">Chưa đặt MK</span>
+                  <div className="text-lg font-black text-amber-600 leading-tight mt-0.5">{summary.pendingInviteUsersCount}</div>
                 </button>
                 <button
                   type="button"
                   onClick={() => openAlertUsersDrilldown("locked")}
-                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-orange-400 cursor-pointer"
+                  className="text-left bg-white rounded-xl border border-slate-200 px-3 py-2 shadow-xs hover:border-orange-400 cursor-pointer"
                 >
-                  <span className="text-[11px] font-bold uppercase text-slate-500">Khoá tạm (sai MK)</span>
-                  <div className="text-2xl font-black text-orange-600 mt-1">{summary.tempLockedUsersCount}</div>
+                  <span className="block text-[10px] font-bold uppercase text-slate-500 truncate">Khoá tạm (sai MK)</span>
+                  <div className="text-lg font-black text-orange-600 leading-tight mt-0.5">{summary.tempLockedUsersCount}</div>
                 </button>
               </div>
-          <div className="flex flex-col lg:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 bg-white px-3 py-2.5 rounded-2xl border border-slate-200 shadow-xs">
             <input
               type="search"
               value={search}
@@ -1316,8 +1338,8 @@ export function SuperConsole({
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Tìm tên tổ chức, slug, người liên hệ, SĐT, email…"
-              className="flex-1 h-10 px-3.5 rounded-xl border border-slate-300 text-xs"
+              placeholder="Tìm tên, slug, SĐT, email…"
+              className="flex-1 min-w-[200px] h-9 px-3 rounded-xl border border-slate-300 text-xs"
             />
             <select
               value={planFilter}
@@ -1325,7 +1347,7 @@ export function SuperConsole({
                 setPlanFilter(e.target.value as any);
                 setPage(1);
               }}
-              className="h-10 px-3 rounded-xl border border-slate-300 text-xs bg-white"
+              className="h-9 px-2.5 rounded-xl border border-slate-300 text-xs bg-white"
             >
               <option value="ALL">Tất cả gói</option>
               <option value="INTERNAL">INTERNAL</option>
@@ -1339,7 +1361,7 @@ export function SuperConsole({
                 setStatusFilter(e.target.value as any);
                 setPage(1);
               }}
-              className="h-10 px-3 rounded-xl border border-slate-300 text-xs bg-white"
+              className="h-9 px-2.5 rounded-xl border border-slate-300 text-xs bg-white"
             >
               <option value="ALL">Mọi trạng thái</option>
               <option value="ACTIVE">Đang hoạt động</option>
@@ -1348,12 +1370,12 @@ export function SuperConsole({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
-              className="h-10 px-3 rounded-xl border border-slate-300 text-xs bg-white"
+              className="h-9 px-2.5 rounded-xl border border-slate-300 text-xs bg-white"
             >
               <option value="createdAt">Sắp xếp: Mới tạo nhất</option>
-              <option value="monthlyRegistrations">Sắp xếp: Đăng ký tháng nhiều nhất</option>
+              <option value="monthlyRegistrations">Sắp xếp: ĐK tháng nhiều nhất</option>
             </select>
-            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 px-2 whitespace-nowrap shrink-0">
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 px-1.5 whitespace-nowrap shrink-0">
               <input
                 type="checkbox"
                 checked={expiringSoonOnly}
@@ -1366,10 +1388,18 @@ export function SuperConsole({
             </label>
             <a
               href="/api/super/tenants/export.xlsx"
-              className="h-10 px-3.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-800 inline-flex items-center hover:bg-slate-100 shrink-0"
+              className="h-9 px-3 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-800 inline-flex items-center hover:bg-slate-100 shrink-0 whitespace-nowrap"
             >
               Xuất Excel
             </a>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="h-9 px-3.5 rounded-xl text-xs font-bold text-white shadow-sm hover:opacity-95 cursor-pointer shrink-0 whitespace-nowrap"
+              style={{ backgroundColor: "#0A2969" }}
+            >
+              + Tạo khách thuê
+            </button>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
@@ -1382,14 +1412,28 @@ export function SuperConsole({
             ) : (
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
-                    <th className="py-3.5 px-4">Tổ chức / Người tạo</th>
-                    <th className="py-3.5 px-4">Người liên hệ</th>
-                    <th className="py-3.5 px-4">Gói / Hạn gói</th>
-                    <th className="py-3.5 px-4">Mức sử dụng</th>
-                    <th className="py-3.5 px-4">Đăng ký tháng này</th>
-                    <th className="py-3.5 px-4">Trạng thái</th>
-                    <th className="py-3.5 px-4 text-right">Thao tác</th>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[11px]">
+                    <th className="py-2.5 px-3 whitespace-nowrap" title="Tổ chức / Người tạo">
+                      TỔ CHỨC
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap" title="Người liên hệ">
+                      LIÊN HỆ
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap" title="Gói / Hạn gói">
+                      GÓI
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap" title="Mức sử dụng hạn mức">
+                      MỨC DÙNG
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap" title="Đăng ký tháng này / Tổng">
+                      ĐK THÁNG
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap" title="Trạng thái">
+                      TRẠNG THÁI
+                    </th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap" title="Thao tác">
+                      THAO TÁC
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1400,36 +1444,83 @@ export function SuperConsole({
                     const overUsers =
                       t.effectiveLimits.maxUsers !== null &&
                       t.stats.usersActive > t.effectiveLimits.maxUsers;
+                    const isExpiringOrExpired = t.expiryAlert.level !== "NONE";
+                    const hasAnyContact = Boolean(t.contactName || t.contactPhone || t.contactEmail);
 
                     return (
-                      <tr key={t.id} className="hover:bg-slate-50/50">
-                        <td className="py-3.5 px-4">
+                      <tr
+                        key={t.id}
+                        className={`hover:bg-slate-50/60 ${
+                          isExpiringOrExpired ? "border-l-4 border-l-amber-400 bg-amber-50/35" : ""
+                        }`}
+                      >
+                        <td className="py-2.5 px-3 align-top">
                           <Link
                             href={`/super/tenants/${t.id}`}
-                            className="font-bold text-blue-900 hover:underline block text-sm break-words max-w-[240px]"
+                            title={t.name}
+                            className="font-bold text-blue-900 hover:underline line-clamp-2 text-[13px] leading-snug max-w-[220px]"
                           >
                             {t.name}
                           </Link>
-                          <div className="text-[11px] text-slate-500">
+                          <div
+                            className="text-[11px] text-slate-500 truncate max-w-[220px] mt-0.5"
+                            title={`${t.slug} • ${formatVietnamTimestamp(t.createdAt)}`}
+                          >
                             <code>{t.slug}</code> • {formatVietnamTimestamp(t.createdAt)}
                           </div>
                           {t.createdByName && (
-                            <div className="text-[11px] text-slate-400">Tạo bởi: {t.createdByName}</div>
+                            <div
+                              className="text-[11px] text-slate-400 truncate max-w-[220px]"
+                              title={`Tạo bởi: ${t.createdByName}`}
+                            >
+                              Tạo bởi: {t.createdByName}
+                            </div>
                           )}
                         </td>
-                        <td className="py-3.5 px-4">
-                          <div className="font-semibold text-slate-800">{t.contactName || "—"}</div>
-                          <div className="text-slate-600">{t.contactPhone || "—"}</div>
-                          <div className="text-[11px] text-slate-400">{t.contactEmail || ""}</div>
+                        <td className="py-2.5 px-3 align-top max-w-[170px]">
+                          {!hasAnyContact ? (
+                            <span className="text-slate-400">—</span>
+                          ) : (
+                            <>
+                              {t.contactName && (
+                                <div className="font-semibold text-slate-800 truncate" title={t.contactName}>
+                                  {t.contactName}
+                                </div>
+                              )}
+                              {t.contactPhone && (
+                                <div className="text-slate-600 truncate" title={t.contactPhone}>
+                                  {t.contactPhone}
+                                </div>
+                              )}
+                              {t.contactEmail && (
+                                <div className="text-[11px] text-slate-400 truncate" title={t.contactEmail}>
+                                  {t.contactEmail}
+                                </div>
+                              )}
+                            </>
+                          )}
                         </td>
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                              PLAN_BADGES[t.plan] || ""
-                            }`}
-                          >
-                            {t.plan}
-                          </span>
+                        <td className="py-2.5 px-3 align-top">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                PLAN_BADGES[t.plan] || ""
+                              }`}
+                            >
+                              {t.plan}
+                            </span>
+                            {isExpiringOrExpired && (
+                              <span
+                                className={`inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                                  t.expiryAlert.level === "EXPIRED"
+                                    ? "bg-rose-100 text-rose-800 border-rose-200"
+                                    : "bg-amber-100 text-amber-800 border-amber-300"
+                                }`}
+                              >
+                                {t.expiryAlert.level === "EXPIRED" ? "Quá hạn" : "Sắp hết hạn"}
+                              </span>
+                            )}
+                          </div>
                           {t.planExpiresAt && (
                             <div
                               className={`text-[11px] mt-1 font-medium ${
@@ -1442,154 +1533,194 @@ export function SuperConsole({
                             >
                               HSD: {t.planExpiresAt.slice(0, 10)}
                               {t.expiryAlert.level === "EXPIRED"
-                                ? " (Đã quá hạn)"
+                                ? " (Quá hạn)"
                                 : t.expiryAlert.daysRemaining !== null && t.expiryAlert.daysRemaining <= 30
-                                  ? ` (Còn ${t.expiryAlert.daysRemaining}d)`
+                                  ? ` (${t.expiryAlert.daysRemaining}d)`
                                   : ""}
                             </div>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 space-y-0.5 text-[11px]">
-                          <div className={overEvents ? "text-rose-700 font-bold" : "text-slate-700"}>
-                            SK OPEN: {t.stats.openEvents}/{formatLimit(t.effectiveLimits.maxOpenEvents)} (Tổng{" "}
-                            {t.stats.eventsTotal})
+                        <td className="py-2.5 px-3 align-top space-y-0.5 text-[11px] whitespace-nowrap">
+                          <div
+                            className={overEvents ? "text-rose-700 font-bold" : "text-slate-700"}
+                            title={`SK OPEN: ${t.stats.openEvents}/${formatLimit(t.effectiveLimits.maxOpenEvents)} (Tổng ${t.stats.eventsTotal})`}
+                          >
+                            SK {t.stats.openEvents}/{formatLimit(t.effectiveLimits.maxOpenEvents)}
                           </div>
                           <div className={overUsers ? "text-rose-700 font-bold" : "text-slate-700"}>
-                            Users: {t.stats.usersActive}/{formatLimit(t.effectiveLimits.maxUsers)}
+                            User {t.stats.usersActive}/{formatLimit(t.effectiveLimits.maxUsers)}
                           </div>
                           <div className="text-slate-600">
-                            Domains: {t.stats.customDomainsCount}/
-                            {formatLimit(t.effectiveLimits.maxCustomDomainsPerEvent)}
+                            Domain {t.stats.customDomainsCount}/{formatLimit(t.effectiveLimits.maxCustomDomainsPerEvent)}
                           </div>
                         </td>
-                        <td className="py-3.5 px-4 font-bold text-slate-900">
-                          {t.stats.registrationsThisMonth}
-                          <div className="text-[11px] font-normal text-slate-500">
-                            Tổng: {t.stats.registrationsTotal}
+                        <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                          <div className="inline-flex items-baseline gap-1.5">
+                            <span className="font-bold text-sm text-slate-900">{t.stats.registrationsThisMonth}</span>
+                            <span className="text-[11px] font-normal text-slate-400">
+                              Tổng {t.stats.registrationsTotal}
+                            </span>
                           </div>
                         </td>
-                        <td className="py-3.5 px-4 space-y-1">
-                          <span
-                            className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                              t.status === "ACTIVE"
-                                ? "bg-emerald-100 text-emerald-800"
-                                : "bg-rose-100 text-rose-800"
-                            }`}
-                          >
-                            {t.status}
-                          </span>
-                          {t.stats.usersPendingInvite > 0 && (
-                            <div className="text-[11px] text-amber-700 font-semibold">
-                              {t.stats.usersPendingInvite} user chưa đặt MK
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 text-right space-x-1 whitespace-nowrap">
-                          <Link
-                            href={`/super/tenants/${t.id}`}
-                            className="inline-flex px-2.5 py-1 rounded-lg bg-blue-50 text-blue-900 font-semibold hover:bg-blue-100"
-                          >
-                            Chi tiết
-                          </Link>
-                          {t.stats.usersPendingInvite > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleResendTenantInvite(t.id)}
-                              className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 font-semibold hover:bg-amber-100 cursor-pointer"
+                        <td className="py-2.5 px-3 align-top">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                t.status === "ACTIVE"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-rose-100 text-rose-800"
+                              }`}
                             >
-                              Gửi lại mời
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFlagsTarget(t);
-                              setEditFlags({
-                                customDomainsEnabled: t.featureFlags?.customDomainsEnabled ?? true,
-                                embedFormEnabled: t.featureFlags?.embedFormEnabled ?? true,
-                                integrationsEnabled: t.featureFlags?.integrationsEnabled ?? true,
-                                walkInEnabled: t.featureFlags?.walkInEnabled ?? true,
-                                bulkRemindersEnabled: t.featureFlags?.bulkRemindersEnabled ?? true,
-                                customEmailServerEnabled:
-                                  t.featureFlags?.customEmailServerEnabled ?? true,
-                              });
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 cursor-pointer"
-                          >
-                            Flags
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPlanTarget(t);
-                              setEditPlan(t.plan);
-                              setLimitEvents(
-                                t.effectiveLimits.maxOpenEvents !== null
-                                  ? String(t.effectiveLimits.maxOpenEvents)
-                                  : ""
-                              );
-                              setLimitRegs(
-                                t.effectiveLimits.maxRegistrationsPerEvent !== null
-                                  ? String(t.effectiveLimits.maxRegistrationsPerEvent)
-                                  : ""
-                              );
-                              setLimitDomains(
-                                t.effectiveLimits.maxCustomDomainsPerEvent !== null
-                                  ? String(t.effectiveLimits.maxCustomDomainsPerEvent)
-                                  : ""
-                              );
-                              setLimitUsers(
-                                t.effectiveLimits.maxUsers !== null
-                                  ? String(t.effectiveLimits.maxUsers)
-                                  : ""
-                              );
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 cursor-pointer"
-                          >
-                            Đổi gói
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const baseMs = t.planExpiresAt
-                                ? Math.max(Date.now(), new Date(t.planExpiresAt).getTime())
-                                : Date.now();
-                              const nextIso = new Date(baseMs + 7 * 86400 * 1000).toISOString();
-                              const res = await fetch(`/api/super/tenants/${t.id}`, {
-                                method: "PATCH",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ planExpiresAt: nextIso }),
-                              });
-                              if (res.ok) {
-                                setFeedback({ type: "ok", message: `Đã gia hạn +7 ngày cho ${t.name}` });
-                                await loadTenants();
-                              }
-                            }}
-                            className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-semibold hover:bg-emerald-100 cursor-pointer"
-                            title="Gia hạn thêm 7 ngày"
-                          >
-                            +7d
-                          </button>
-                          {t.status === "ACTIVE" ? (
+                              {t.status}
+                            </span>
+                            {t.stats.usersPendingInvite > 0 && (
+                              <span
+                                className="inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap"
+                                title={`${t.stats.usersPendingInvite} user chưa đặt MK`}
+                              >
+                                Chưa đặt MK
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 align-top text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <Link
+                              href={`/super/tenants/${t.id}`}
+                              title="Chi tiết"
+                              aria-label="Chi tiết"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-blue-50 text-blue-900 hover:bg-blue-100"
+                            >
+                              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 12s3.75-7.5 9.75-7.5S21.75 12 21.75 12s-3.75 7.5-9.75 7.5S2.25 12 2.25 12z" />
+                                <circle cx="12" cy="12" r="3" />
+                              </svg>
+                            </Link>
+                            {t.stats.usersPendingInvite > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleResendTenantInvite(t.id)}
+                                title="Gửi lại mời"
+                                aria-label="Gửi lại mời"
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer"
+                              >
+                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0l-9.75 6.75L2.25 6.75" />
+                                </svg>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
-                                setSuspendTarget(t);
-                                setSuspendReason("");
+                                setFlagsTarget(t);
+                                setEditFlags({
+                                  customDomainsEnabled: t.featureFlags?.customDomainsEnabled ?? true,
+                                  embedFormEnabled: t.featureFlags?.embedFormEnabled ?? true,
+                                  integrationsEnabled: t.featureFlags?.integrationsEnabled ?? true,
+                                  walkInEnabled: t.featureFlags?.walkInEnabled ?? true,
+                                  bulkRemindersEnabled: t.featureFlags?.bulkRemindersEnabled ?? true,
+                                  customEmailServerEnabled:
+                                    t.featureFlags?.customEmailServerEnabled ?? true,
+                                });
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-semibold hover:bg-rose-100 cursor-pointer"
+                              title="Flags"
+                              aria-label="Flags"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
                             >
-                              Khoá
+                              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M3 3v18M3 5.25h13.5l-2.25 4.5 2.25 4.5H3" />
+                              </svg>
                             </button>
-                          ) : (
                             <button
                               type="button"
-                              onClick={() => confirmSuspendOrActivate(t.id, "ACTIVE")}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-semibold hover:bg-emerald-100 cursor-pointer"
+                              onClick={() => {
+                                setPlanTarget(t);
+                                setEditPlan(t.plan);
+                                setLimitEvents(
+                                  t.effectiveLimits.maxOpenEvents !== null
+                                    ? String(t.effectiveLimits.maxOpenEvents)
+                                    : ""
+                                );
+                                setLimitRegs(
+                                  t.effectiveLimits.maxRegistrationsPerEvent !== null
+                                    ? String(t.effectiveLimits.maxRegistrationsPerEvent)
+                                    : ""
+                                );
+                                setLimitDomains(
+                                  t.effectiveLimits.maxCustomDomainsPerEvent !== null
+                                    ? String(t.effectiveLimits.maxCustomDomainsPerEvent)
+                                    : ""
+                                );
+                                setLimitUsers(
+                                  t.effectiveLimits.maxUsers !== null
+                                    ? String(t.effectiveLimits.maxUsers)
+                                    : ""
+                                );
+                              }}
+                              title="Đổi gói"
+                              aria-label="Đổi gói"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
                             >
-                              Mở lại
+                              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M9.568 3H5.25A2.25 2.25 0 003 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 005.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 009.568 3z" />
+                                <circle cx="6.75" cy="6.75" r="1" fill="currentColor" />
+                              </svg>
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const baseMs = t.planExpiresAt
+                                  ? Math.max(Date.now(), new Date(t.planExpiresAt).getTime())
+                                  : Date.now();
+                                const nextIso = new Date(baseMs + 7 * 86400 * 1000).toISOString();
+                                const res = await fetch(`/api/super/tenants/${t.id}`, {
+                                  method: "PATCH",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ planExpiresAt: nextIso }),
+                                });
+                                if (res.ok) {
+                                  setFeedback({ type: "ok", message: `Đã gia hạn +7 ngày cho ${t.name}` });
+                                  await loadTenants();
+                                }
+                              }}
+                              title="Gia hạn thêm 7 ngày"
+                              aria-label="Gia hạn thêm 7 ngày"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                            >
+                              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 12.75v4.5m2.25-2.25h-4.5" />
+                              </svg>
+                            </button>
+                            {t.status === "ACTIVE" ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSuspendTarget(t);
+                                  setSuspendReason("");
+                                }}
+                                title="Khoá"
+                                aria-label="Khoá"
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
+                              >
+                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+                                </svg>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => confirmSuspendOrActivate(t.id, "ACTIVE")}
+                                title="Mở lại"
+                                aria-label="Mở lại"
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                              >
+                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 119 0v3.75M3.75 21.75h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H3.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+                                </svg>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );

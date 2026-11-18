@@ -46,12 +46,15 @@ export function renderTemplate(template: string, vars: TemplateVariables): strin
   return result;
 }
 
+function removeInlineInvitationPreview(html: string): string {
+  return html.replace(
+    /<img\b(?=[^>]*\bsrc\s*=\s*["']cid:invitation-preview["'])[^>]*\/?>/gi,
+    ""
+  );
+}
+
 /**
- * Builds HTML and attachments for INVITATION email (§8.4, §19.1, GÓI U2.2).
- * MANDATORY: 3 parts (§19.1):
- * 1. Text body (HTML + text) with structured "Thông tin sự kiện" table/box
- * 2. Real PNG attachment: Thiep-moi-<ticketCode>.png
- * 3. Inline preview image via CID: cid:invitation-preview
+ * Builds the invitation email body and its PNG attachment (§8.4, §19.1).
  */
 export function composeInvitationEmail(
   vars: TemplateVariables,
@@ -74,9 +77,11 @@ export function composeInvitationEmail(
   const defaultSubject = `Thiệp mời: {{eventName}} — Mã vé {{ticketCode}}`;
   const subject = renderTemplate(customSubject || defaultSubject, resolvedVars);
 
-  const trimmedCustomBody = typeof customBodyHtml === "string" ? customBodyHtml.trim() : "";
+  const trimmedCustomBody =
+    typeof customBodyHtml === "string"
+      ? removeInlineInvitationPreview(customBodyHtml.trim())
+      : "";
   const isFullCustomLayout =
-    trimmedCustomBody.includes("cid:invitation-preview") &&
     trimmedCustomBody.includes("Thông tin sự kiện") &&
     trimmedCustomBody.includes("<table");
 
@@ -159,11 +164,6 @@ export function composeInvitationEmail(
 
   ${eventInfoTableHtml}
 
-  <!-- Inline Preview Image (§19.1 item 3) -->
-  <div style="text-align: center; margin: 24px 0;">
-    <img src="cid:invitation-preview" alt="Thiệp mời điện tử" style="max-width: 100%; height: auto; border-radius: 8px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); border: 1px solid #cbd5e1;" />
-  </div>
-
   ${
     resolvedVars.ticketUrl
       ? `<div style="text-align: center; margin: 24px 0;">
@@ -200,23 +200,13 @@ ${vars.ticketUrl ? `\nLink xem thiệp trực tuyến: ${vars.ticketUrl}` : ""}
 File thiệp mời PNG đã được đính kèm trong thư: Thiep-moi-${ticketCode}.png.
 `.trim();
 
-  // 2 attachments: (1) inline CID preview, (2) actual attached PNG file
   const filename = `Thiep-moi-${ticketCode}.png`;
-  const attachments: EmailAttachment[] = [
-    {
-      filename,
-      content: pngCardBuffer,
-      contentType: "image/png",
-      disposition: "attachment",
-    },
-    {
-      filename,
-      content: pngCardBuffer,
-      contentType: "image/png",
-      cid: "invitation-preview",
-      disposition: "inline",
-    },
-  ];
+  const attachments: EmailAttachment[] = [{
+    filename,
+    content: pngCardBuffer,
+    contentType: "image/png",
+    disposition: "attachment",
+  }];
 
   return { subject, html, text, attachments };
 }
@@ -254,21 +244,16 @@ export function composeReminderEmail(
 
   <p>Quý khách vui lòng chuẩn bị sẵn mã QR trên thiệp mời để thủ tục check-in tại quầy được thuận tiện.</p>
 
-  ${
-    pngCardBuffer
-      ? `<div style="text-align: center; margin: 24px 0;">
-           <img src="cid:invitation-preview" alt="Thiệp mời" style="max-width: 100%; height: auto; border-radius: 8px; border: 1px solid #cbd5e1;" />
-         </div>`
-      : ""
-  }
-
   <div style="text-align: center; margin: 24px 0;">
     <a href="{{ticketUrl}}" target="_blank" style="display: inline-block; background-color: #0A2969; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">Xem lại thiệp mời & QR</a>
   </div>
 </div>
 `;
 
-  const html = renderTemplate(customBodyHtml || defaultBody, vars);
+  const html = renderTemplate(
+    removeInlineInvitationPreview(customBodyHtml || defaultBody),
+    vars
+  );
   const text = `
 Xin chào ${vars.fullName},
 Sự kiện ${vars.eventName} sắp diễn ra.
@@ -281,21 +266,12 @@ Link vé: ${vars.ticketUrl || ""}
 
   const attachments: EmailAttachment[] = [];
   if (pngCardBuffer) {
-    attachments.push(
-      {
-        filename: `Thiep-moi-${ticketCode}.png`,
-        content: pngCardBuffer,
-        contentType: "image/png",
-        disposition: "attachment",
-      },
-      {
-        filename: `Thiep-moi-${ticketCode}.png`,
-        content: pngCardBuffer,
-        contentType: "image/png",
-        cid: "invitation-preview",
-        disposition: "inline",
-      }
-    );
+    attachments.push({
+      filename: `Thiep-moi-${ticketCode}.png`,
+      content: pngCardBuffer,
+      contentType: "image/png",
+      disposition: "attachment",
+    });
   }
 
   return { subject, html, text, attachments };

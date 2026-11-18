@@ -733,14 +733,6 @@ export async function sendRegistrationEmail(params: {
     activeLogId = queuedRow.id;
   }
 
-  const isPublicHttps = (u?: string | null) =>
-    Boolean(u && u.startsWith("https://") && !u.includes("localhost") && !u.includes("127.0.0.1"));
-  const inlineImageUrl = isPublicHttps(reg.invitationImageUrl)
-    ? reg.invitationImageUrl!
-    : reg.ticketCode && isPublicHttps(effectiveDomain.baseUrl)
-      ? `${effectiveDomain.baseUrl.replace(/\/$/, "")}/api/public/tickets/${reg.ticketCode}/image`
-      : undefined;
-
   // 5. Send via provider
   const sendResult = await sendEmailWithProvider(
     {
@@ -752,7 +744,6 @@ export async function sendRegistrationEmail(params: {
       html: emailPayload.html,
       text: emailPayload.text,
       attachments: emailPayload.attachments,
-      inlineImageUrl,
     },
     emailSettings
   );

@@ -18,7 +18,6 @@ import {
   resolveImageAsDataUrl,
 } from "@/lib/ticket/render-service";
 import { signTicket } from "@/lib/ticket/crypto";
-import { uploadInvitationCard } from "@/lib/storage";
 import { EventInvitationConfig, normalizeCustomInvitationLayout } from "@/lib/templates";
 import {
   type DnsLookupAdapter,
@@ -792,18 +791,6 @@ export async function testSendEmail(
     );
     subject = composed.subject;
 
-    let inlineImageUrl: string | undefined;
-    if (process.env.NODE_ENV !== "test" && eventRow) {
-      const uploadedUrl = await uploadInvitationCard(pngBuffer, {
-        tenantId,
-        eventId: eventRow.id,
-        ticketCode: "TEST-PREVIEW",
-      }).catch(() => "");
-      if (uploadedUrl && uploadedUrl.startsWith("https://")) {
-        inlineImageUrl = uploadedUrl;
-      }
-    }
-
     const testBannerHtml = `<div style="max-width:600px;margin:0 auto 12px;padding:10px 14px;border-radius:6px;background-color:#eff6ff;border:1px solid #bfdbfe;font-family:Arial,sans-serif;font-size:12px;color:#1e3a8a;">
       <strong>[EMAIL KIỂM TRA CẤU HÌNH]</strong> Gửi từ <strong>${escapeHtml(resolved.fromName)}</strong> &lt;${escapeHtml(resolved.fromEmail)}&gt; • ${levelLabel}
     </div>`;
@@ -818,7 +805,6 @@ export async function testSendEmail(
         html: `${testBannerHtml}${composed.html}`,
         text: `[EMAIL KIỂM TRA CẤU HÌNH - ${resolved.fromName} <${resolved.fromEmail}>]\n\n${composed.text}`,
         attachments: composed.attachments,
-        inlineImageUrl,
       },
       resolved
     );

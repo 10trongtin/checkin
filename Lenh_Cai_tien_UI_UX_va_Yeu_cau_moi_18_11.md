@@ -86,12 +86,12 @@ Lệnh gửi: **"Làm GÓI U1 theo file Lenh_Cai_tien_UI_UX_va_Yeu_cau_moi_18_11
 
 ### U2.2. Email thiệp mời — chi tiết hơn, trực quan hơn (§8.4, §19.1)
 - Thân email thiệp mời (`INVITATION`) phải có **khối "Thông tin sự kiện" trình bày trực quan (bảng/khung rõ ràng, không phải đoạn chữ dài):** tên sự kiện, ngày giờ, địa điểm (+ link bản đồ khi có), SĐT hotline liên hệ của BTC, mã vé dạng chữ, hướng dẫn đưa QR khi check-in. Các trường số liệu về sự kiện (ngày giờ, địa điểm, mã vé, hotline) phải hiện dạng bảng/khung trực quan để khách đọc lướt là thấy, không giấu trong đoạn văn.
-- Giữ nguyên 3 thành phần bắt buộc §19.1: (1) phần chữ trong thân, (2) file thiệp PNG đính kèm thật (`Thiep-moi-<ticketCode>.png`), (3) ảnh thiệp xem trước inline. Không đổi cơ chế đính kèm/inline, không đổi quy tắc "thiếu attachment = gửi lỗi".
+- Theo quyết định mới nhất của người phụ trách ngày 2026-11-18: email chỉ gồm phần chữ trong thân và một file thiệp PNG đính kèm thật (`Thiep-moi-<ticketCode>.png`); không nhúng ảnh thiệp inline hoặc đính kèm trùng. Giữ nguyên quy tắc "thiếu attachment = gửi lỗi".
 - Mẫu email mặc định cập nhật theo khối thông tin trên; Admin vẫn sửa được tiêu đề + thân mẫu ở Tích hợp Email (§10.5), không sửa được danh sách biến.
 
 ### Kiểm tra U2 (chạy đủ trước khi báo F.4)
 - Typecheck + tests + build PASS.
-- Test tay trên staging: thư viện mẫu ở Wizard bước 3 hiện đủ 9 mẫu, chọn mẫu nào thì xem trước thiệp đổi theo mẫu đó; render thử 1 thiệp bằng mỗi mẫu premium mới — thiệp đọc được, tên khách nổi bật, QR quét được, không vi phạm chuẩn luxury (không màu chói, không nhồi chữ); gửi email test — thân email có khối "Thông tin sự kiện" dạng bảng/khung (ngày giờ, địa điểm + link bản đồ, mã vé, hotline), file PNG đính kèm thật + ảnh inline đều có.
+- Test tay trên staging: thư viện mẫu ở Wizard bước 3 hiện đủ 9 mẫu, chọn mẫu nào thì xem trước thiệp đổi theo mẫu đó; render thử 1 thiệp bằng mỗi mẫu premium mới — thiệp đọc được, tên khách nổi bật, QR quét được, không vi phạm chuẩn luxury (không màu chói, không nhồi chữ); gửi email test — thân email có khối "Thông tin sự kiện" dạng bảng/khung (ngày giờ, địa điểm + link bản đồ, mã vé, hotline), đúng một file PNG đính kèm và không có ảnh thiệp inline.
 - §15: 2 mục mới ở nhóm "Thiệp & Email" (chuẩn thẩm mỹ thiệp luxury + 5 mẫu premium; email chi tiết + trực quan) đều PASS.
 
 ---
