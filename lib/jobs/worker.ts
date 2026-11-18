@@ -7,6 +7,7 @@ import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
 import { dispatchDataPush } from "@/lib/integrations/push";
+import { processSystemBillingJob } from "@/lib/billing/system-email";
 import { enqueueJob } from "./queue";
 
 export interface JobProcessResult {
@@ -109,6 +110,40 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
       }
 
       case "SEND_EMAIL": {
+        if ((job.payload as Record<string, any>)?.scope === "SYSTEM") {
+          const sysRes = await processSystemBillingJob(job.payload as Record<string, any>);
+          if (sysRes.status === "FAILED") {
+            const errMsg = sysRes.error || "Failed to send system email";
+            const isFinal = currentAttempts >= maxAttempts;
+            await db
+              .update(schema.jobs)
+              .set({
+                status: isFinal ? "FAILED" : "QUEUED",
+                attempts: currentAttempts,
+                lastError: errMsg,
+                updatedAt: new Date().toISOString(),
+              })
+              .where(eq(schema.jobs.id, job.id));
+
+            return {
+              status: isFinal ? "FAILED" : "RETRYING",
+              error: errMsg,
+            };
+          }
+
+          await db
+            .update(schema.jobs)
+            .set({
+              status: "SUCCEEDED",
+              attempts: currentAttempts,
+              lastError: null,
+              updatedAt: new Date().toISOString(),
+            })
+            .where(eq(schema.jobs.id, job.id));
+
+          return { status: "SUCCEEDED" };
+        }
+
         const {
           registrationId,
           type,

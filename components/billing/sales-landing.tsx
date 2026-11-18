@@ -548,7 +548,7 @@ export function SalesLanding({
                   </div>
 
                   <Link
-                    href="/trial"
+                    href={`/checkout?plan=${plan.popular ? "pro" : "basic"}&cycle=${cycle}`}
                     className={`w-full py-2.5 rounded-xl text-center text-xs font-bold transition-opacity hover:opacity-95 ${
                       plan.popular ? "text-white" : "border text-slate-900 hover:bg-slate-50"
                     }`}

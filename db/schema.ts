@@ -5,6 +5,7 @@ import {
   uuid,
   boolean,
   integer,
+  bigint,
   jsonb,
   pgEnum,
   uniqueIndex,
@@ -1257,5 +1258,218 @@ export const trialSignups = pgTable(
     index("trial_signups_ip_hash_idx").on(table.ipHash),
     index("trial_signups_status_idx").on(table.status),
     index("trial_signups_tenant_id_idx").on(table.tenantId),
+  ]
+);
+
+// 39. promo_codes (Phase 2 Batch 2 §2.5, §7.5, §9.1 — Mã khuyến mãi do Super Admin quản lý)
+export const promoCodes = pgTable(
+  "promo_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    code: text("code").notNull().unique(),
+    discountType: text("discountType").notNull(), // "PERCENT" | "FIXED_VND"
+    discountValue: integer("discountValue").notNull(),
+    appliesToPlan: text("appliesToPlan").notNull().default("ALL"), // "STANDARD" | "PREMIUM" | "EVENT" | "ALL"
+    appliesToCycle: text("appliesToCycle").notNull().default("ALL"), // "MONTHLY" | "YEARLY" | "ALL"
+    validFrom: timestamp("validFrom", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    validTo: timestamp("validTo", { withTimezone: true, mode: "string" }),
+    maxUses: integer("maxUses"),
+    maxUsesPerTenant: integer("maxUsesPerTenant").notNull().default(1),
+    isActive: boolean("isActive").notNull().default(true),
+    createdBy: uuid("createdBy").references(() => users.id, { onDelete: "set null" }),
+    note: text("note"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("promo_codes_is_active_idx").on(table.isActive),
+    index("promo_codes_created_by_idx").on(table.createdBy),
+  ]
+);
+
+// 40. order_counters (Phase 2 Batch 2 §6.1, §9.1 — Bộ đếm có khoá cho mã hiển thị PICITY-YYYYMMDD-NNNN)
+export const orderCounters = pgTable("order_counters", {
+  date: text("date").primaryKey(), // "YYYY-MM-DD" (Asia/Ho_Chi_Minh)
+  nextSeq: integer("nextSeq").notNull().default(1),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+});
+
+// 41. orders (Phase 2 Batch 2 §2.5, §2.6, §5.5, §6.1, §6.2, §9.1 — Đơn nâng cấp gói hoặc gói lẻ 1 sự kiện)
+export const orders = pgTable(
+  "orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    createdBy: uuid("createdBy").references(() => users.id, { onDelete: "set null" }),
+    kind: text("kind").notNull().default("SUBSCRIPTION"), // "SUBSCRIPTION" | "EVENT"
+    eventId: uuid("eventId").references(() => events.id, { onDelete: "set null" }),
+    tier: text("tier"), // "SINGLE" | null (chỉ dùng cho đơn EVENT)
+    validUntil: timestamp("validUntil", { withTimezone: true, mode: "string" }),
+    payosOrderCode: bigint("payosOrderCode", { mode: "number" }).notNull().unique(),
+    orderDisplayCode: text("orderDisplayCode").notNull().unique(),
+    plan: tenantPlanEnum("plan"), // nullable cho đơn EVENT
+    cycle: text("cycle"), // "MONTHLY" | "YEARLY" | null
+    originalAmountVnd: integer("originalAmountVnd").notNull(),
+    discountAmountVnd: integer("discountAmountVnd").notNull().default(0),
+    upgradeCreditVnd: integer("upgradeCreditVnd").notNull().default(0),
+    amountVnd: integer("amountVnd").notNull(),
+    paidAmount: integer("paidAmount").notNull().default(0),
+    promoCodeId: uuid("promoCodeId").references(() => promoCodes.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("PENDING"), // "PENDING" | "PARTIALLY_PAID" | "PAID" | "PAID_MANUAL" | "EXPIRED" | "CANCELLED"
+    expiredAt: timestamp("expiredAt", { withTimezone: true, mode: "string" }).notNull(),
+    paidAt: timestamp("paidAt", { withTimezone: true, mode: "string" }),
+    payosPaymentLinkId: text("payosPaymentLinkId"),
+    payosCheckoutUrl: text("payosCheckoutUrl"),
+    payosQrCode: text("payosQrCode"),
+    utmSource: text("utmSource"),
+    utmMedium: text("utmMedium"),
+    utmCampaign: text("utmCampaign"),
+    conversionSent: boolean("conversionSent").notNull().default(false),
+    metadata: jsonb("metadata").notNull().default({}),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("orders_tenant_id_idx").on(table.tenantId),
+    index("orders_status_idx").on(table.status),
+    index("orders_event_id_idx").on(table.eventId),
+    index("orders_promo_code_id_idx").on(table.promoCodeId),
+    index("orders_created_by_idx").on(table.createdBy),
+    index("orders_expired_at_idx").on(table.expiredAt),
+  ]
+);
+
+// 42. payments (Phase 2 Batch 2 §6.3, §6.4, §9.1 — Ghi nhận giao dịch thanh toán theo đơn)
+export const payments = pgTable(
+  "payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("orderId")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    amountVnd: integer("amountVnd").notNull(),
+    bankRef: text("bankRef"), // nullable cho đơn 0đ PROMO_FREE
+    paidAt: timestamp("paidAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    kind: text("kind").notNull(), // "FULL" | "PARTIAL" | "OVERPAID" | "MANUAL" | "PROMO_FREE"
+    note: text("note"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("payments_order_id_idx").on(table.orderId),
+    // Partial unique index payments_order_bank_ref_kind_key is defined in migration 0022
+  ]
+);
+
+// 43. payment_webhook_events (Phase 2 Batch 2 §6.4, §9.1 — Chống trùng payosRef + audit webhook)
+export const paymentWebhookEvents = pgTable(
+  "payment_webhook_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    payosRef: text("payosRef").notNull().unique(),
+    eventType: text("eventType").notNull(),
+    payload: jsonb("payload").notNull().default({}),
+    receivedAt: timestamp("receivedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    processedAt: timestamp("processedAt", { withTimezone: true, mode: "string" }),
+    orderId: uuid("orderId").references(() => orders.id, { onDelete: "set null" }),
+    ignoredReason: text("ignoredReason"), // "ORDER_ALREADY_PAID" | "ORDER_EXPIRED" | "ORDER_CANCELLED" | "UNKNOWN_ORDER" | null
+  },
+  (table) => [
+    index("payment_webhook_events_order_id_idx").on(table.orderId),
+    index("payment_webhook_events_received_at_idx").on(table.receivedAt),
+  ]
+);
+
+// 44. promo_redemptions (Phase 2 Batch 2 §2.5, §9.1 — Lịch sử dùng mã khi đơn PAID)
+export const promoRedemptions = pgTable(
+  "promo_redemptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    promoCodeId: uuid("promoCodeId")
+      .notNull()
+      .references(() => promoCodes.id, { onDelete: "restrict" }),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    orderId: uuid("orderId")
+      .notNull()
+      .unique()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    discountAmountVnd: integer("discountAmountVnd").notNull(),
+    redeemedAt: timestamp("redeemedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("promo_redemptions_promo_code_id_idx").on(table.promoCodeId),
+    index("promo_redemptions_tenant_id_idx").on(table.tenantId),
+  ]
+);
+
+// 45. subscriptions (Phase 2 Batch 2 §3.1, §6.4, §9.1 — Lịch sử kỳ gói đã thanh toán)
+export const subscriptions = pgTable(
+  "subscriptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    plan: tenantPlanEnum("plan").notNull(),
+    cycle: text("cycle").notNull(), // "MONTHLY" | "YEARLY"
+    startedAt: timestamp("startedAt", { withTimezone: true, mode: "string" }).notNull(),
+    expiresAt: timestamp("expiresAt", { withTimezone: true, mode: "string" }).notNull(),
+    orderId: uuid("orderId")
+      .notNull()
+      .unique()
+      .references(() => orders.id, { onDelete: "restrict" }),
+    status: text("status").notNull().default("ACTIVE"), // "ACTIVE" | "ENDED"
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("subscriptions_tenant_id_idx").on(table.tenantId),
+    index("subscriptions_status_idx").on(table.status),
+  ]
+);
+
+// 46. unmatched_payments (Phase 2 Batch 2 §6.3, §7.3, §9.1 — Tiền nhận trễ/giữ/thừa chưa khớp)
+export const unmatchedPayments = pgTable(
+  "unmatched_payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    amountVnd: integer("amountVnd").notNull(),
+    bankRef: text("bankRef"),
+    receivedAt: timestamp("receivedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    status: text("status").notNull().default("UNRESOLVED"), // "UNRESOLVED" | "RESOLVED_APPLIED" | "RESOLVED_REFUNDED"
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "set null" }),
+    orderId: uuid("orderId").references(() => orders.id, { onDelete: "set null" }),
+    resolvedBy: uuid("resolvedBy").references(() => users.id, { onDelete: "set null" }),
+    resolvedAt: timestamp("resolvedAt", { withTimezone: true, mode: "string" }),
+    note: text("note"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("unmatched_payments_status_idx").on(table.status),
+    index("unmatched_payments_tenant_id_idx").on(table.tenantId),
+    index("unmatched_payments_order_id_idx").on(table.orderId),
+    index("unmatched_payments_resolved_by_idx").on(table.resolvedBy),
+  ]
+);
+
+// 47. system_email_logs (Phase 2 Batch 2 §9.1, §11 — Nhật ký email hệ thống scope SYSTEM, tách khỏi email_logs sự kiện)
+export const systemEmailLogs = pgTable(
+  "system_email_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scope: text("scope").notNull().default("SYSTEM"),
+    template: text("template").notNull(),
+    toEmail: text("toEmail").notNull(),
+    status: text("status").notNull(), // "SENT" | "FAILED"
+    sentAt: timestamp("sentAt", { withTimezone: true, mode: "string" }),
+    error: text("error"),
+    idempotencyKey: text("idempotencyKey").notNull().unique(),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("system_email_logs_status_idx").on(table.status),
+    index("system_email_logs_template_idx").on(table.template),
   ]
 );
