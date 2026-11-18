@@ -1500,6 +1500,8 @@ export function SuperConsole({
                                 integrationsEnabled: t.featureFlags?.integrationsEnabled ?? true,
                                 walkInEnabled: t.featureFlags?.walkInEnabled ?? true,
                                 bulkRemindersEnabled: t.featureFlags?.bulkRemindersEnabled ?? true,
+                                customEmailServerEnabled:
+                                  t.featureFlags?.customEmailServerEnabled ?? true,
                               });
                             }}
                             className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 cursor-pointer"
@@ -3082,6 +3084,10 @@ export function SuperConsole({
                   { key: "integrationsEnabled", label: "Cho phép Webhook / Tích hợp CRM" },
                   { key: "walkInEnabled", label: "Cho phép Walk-in tại quầy lễ tân" },
                   { key: "bulkRemindersEnabled", label: "Cho phép Job nhắc lịch tự động" },
+                  {
+                    key: "customEmailServerEnabled",
+                    label: "Cho phép tự cấu hình máy chủ Email riêng (ESP/SMTP)",
+                  },
                 ] as const
               ).map((item) => (
                 <label key={item.key} className="flex items-center gap-2 font-medium text-slate-800 cursor-pointer">

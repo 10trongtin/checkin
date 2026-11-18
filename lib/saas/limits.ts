@@ -15,6 +15,7 @@ export interface TenantFeatureFlags {
   integrationsEnabled: boolean;
   walkInEnabled: boolean;
   bulkRemindersEnabled: boolean;
+  customEmailServerEnabled: boolean;
 }
 
 export const DEFAULT_FEATURE_FLAGS: TenantFeatureFlags = {
@@ -23,6 +24,7 @@ export const DEFAULT_FEATURE_FLAGS: TenantFeatureFlags = {
   integrationsEnabled: true,
   walkInEnabled: true,
   bulkRemindersEnabled: true,
+  customEmailServerEnabled: true,
 };
 
 export function resolveFeatureFlags(raw: unknown): TenantFeatureFlags {
@@ -46,6 +48,10 @@ export function resolveFeatureFlags(raw: unknown): TenantFeatureFlags {
       obj.bulkRemindersEnabled !== undefined
         ? Boolean(obj.bulkRemindersEnabled)
         : DEFAULT_FEATURE_FLAGS.bulkRemindersEnabled,
+    customEmailServerEnabled:
+      obj.customEmailServerEnabled !== undefined
+        ? Boolean(obj.customEmailServerEnabled)
+        : DEFAULT_FEATURE_FLAGS.customEmailServerEnabled,
   };
 }
 

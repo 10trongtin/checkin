@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   CustomInvitationLayout,
   EventInvitationConfig,
@@ -829,7 +830,17 @@ function doPost(e) {
               Xem trước Email gửi khách &amp; Kiểm tra gửi thử <span className="text-rose-600">*</span>
             </div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Khách sẽ nhận email kèm thiệp mời PNG có mã QR trong nội dung thư.
+              Khách sẽ nhận email kèm thiệp mời PNG có mã QR trong nội dung thư.{" "}
+              <span className="text-slate-600">
+                Email dùng cấu hình chung của tổ chức (
+                <Link
+                  href="/admin/settings/email"
+                  className="font-semibold text-blue-900 hover:underline"
+                >
+                  Tích hợp Email
+                </Link>
+                ).
+              </span>
             </p>
           </div>
           {emailCheckStatus === "TESTED" ? (

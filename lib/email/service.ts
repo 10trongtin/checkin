@@ -30,6 +30,7 @@ import {
   getEffectiveEventDomainInfo,
   verifyEmailSenderDomainDns,
 } from "@/lib/saas/domains";
+import { resolveFeatureFlags } from "@/lib/saas/limits";
 
 const SENDER_DNS_CACHE_TTL_MS = 5 * 60 * 1000;
 const senderDnsVerificationCache = new Map<
@@ -55,10 +56,29 @@ export function doesEmailDomainMatchCustomHost(
   return h === s || h.endsWith(`.${s}`);
 }
 
+export function hasCustomEmailCredentials(
+  row:
+    | {
+        providerType?: string | null;
+        smtpHost?: string | null;
+        apiKeyEncrypted?: string | null;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!row) return false;
+  const provider = String(row.providerType || "SMTP").toUpperCase();
+  if (provider === "MOCK") return true;
+  if (provider === "SMTP") {
+    return Boolean(row.smtpHost && row.smtpHost.trim().length > 0);
+  }
+  return Boolean(row.apiKeyEncrypted && row.apiKeyEncrypted.length > 0);
+}
+
 /**
  * Resolves active email settings following priority:
  * 1. Event Custom Domain (scope = DOMAIN, if verified) -> Level 2
- * 2. Tenant Settings (scope = TENANT)
+ * 2. Tenant Settings (scope = TENANT, if customEmailServerEnabled & has credentials; otherwise inherits SYSTEM transport)
  * 3. System Settings (scope = SYSTEM) -> Level 1 fallback
  * 4. Environment Fallback
  */
@@ -96,6 +116,44 @@ export async function resolveEmailSettings(
   if (process.env.NODE_ENV === "test" && !tenantId) {
     return defaultFallback;
   }
+
+  let customEmailServerEnabled = true;
+  if (tenantId) {
+    const [tenantRow] = await db
+      .select({ featureFlags: schema.tenants.featureFlags })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1);
+    if (tenantRow) {
+      customEmailServerEnabled = resolveFeatureFlags(
+        tenantRow.featureFlags
+      ).customEmailServerEnabled;
+    }
+  }
+
+  const getSystemRow = async () => {
+    const rows = await db
+      .select()
+      .from(schema.emailSettings)
+      .where(eq(schema.emailSettings.scope, "SYSTEM"))
+      .limit(1);
+    return rows[0] || null;
+  };
+
+  const getTenantRow = async () => {
+    if (!tenantId) return null;
+    const rows = await db
+      .select()
+      .from(schema.emailSettings)
+      .where(
+        and(
+          eq(schema.emailSettings.tenantId, tenantId),
+          eq(schema.emailSettings.scope, "TENANT")
+        )
+      )
+      .limit(1);
+    return rows[0] || null;
+  };
 
   // 1. Check DOMAIN scope if eventDomainId provided (§10.6, §17.9, §18.7)
   // Only use Level 2 when event_domains is ACTIVE and sender domain passes SPF/DKIM/DMARC.
@@ -151,18 +209,29 @@ export async function resolveEmailSettings(
           }
 
           if (dnsVerified) {
+            let transportSource: typeof s | null = hasCustomEmailCredentials(s) ? s : null;
+            if (!transportSource && customEmailServerEnabled) {
+              const tRow = await getTenantRow();
+              if (hasCustomEmailCredentials(tRow)) transportSource = tRow;
+            }
+            if (!transportSource) {
+              const sysRow = await getSystemRow();
+              if (hasCustomEmailCredentials(sysRow)) transportSource = sysRow;
+            }
+            const t = transportSource || s;
+
             return {
               id: s.id,
               tenantId: s.tenantId,
-              providerType: (s.providerType as EmailProviderType) || "SMTP",
+              providerType: (t.providerType as EmailProviderType) || "SMTP",
               fromName: s.fromName,
               fromEmail: s.fromEmail,
               replyTo: s.replyTo,
-              smtpHost: s.smtpHost,
-              smtpPort: s.smtpPort,
-              smtpUser: s.smtpUser,
-              smtpPass: s.smtpPassEncrypted ? decryptSecret(s.smtpPassEncrypted) : null,
-              apiKey: s.apiKeyEncrypted ? decryptSecret(s.apiKeyEncrypted) : null,
+              smtpHost: t.smtpHost,
+              smtpPort: t.smtpPort,
+              smtpUser: t.smtpUser,
+              smtpPass: t.smtpPassEncrypted ? decryptSecret(t.smtpPassEncrypted) : null,
+              apiKey: t.apiKeyEncrypted ? decryptSecret(t.apiKeyEncrypted) : null,
               level: "LEVEL_2",
               fromDomain,
               invitationSubject: s.invitationSubject,
@@ -179,20 +248,12 @@ export async function resolveEmailSettings(
   }
 
   // 2. Check TENANT scope
-  if (tenantId) {
-    const tenantSettings = await db
-      .select()
-      .from(schema.emailSettings)
-      .where(
-        and(
-          eq(schema.emailSettings.tenantId, tenantId),
-          eq(schema.emailSettings.scope, "TENANT")
-        )
-      )
-      .limit(1);
+  const tenantSettings = await getTenantRow();
+  if (tenantSettings) {
+    const s = tenantSettings;
+    const canUseTenantServer = customEmailServerEnabled && hasCustomEmailCredentials(s);
 
-    if (tenantSettings.length > 0) {
-      const s = tenantSettings[0];
+    if (canUseTenantServer) {
       const fromDomain = s.fromEmail.split("@")[1] || "picity.vn";
       return {
         id: s.id,
@@ -216,21 +277,50 @@ export async function resolveEmailSettings(
         thankYouBodyHtml: s.thankYouBodyHtml,
       };
     }
-  }
 
-  // 3. Check SYSTEM scope
-  const systemSettings = await db
-    .select()
-    .from(schema.emailSettings)
-    .where(eq(schema.emailSettings.scope, "SYSTEM"))
-    .limit(1);
+    // Tenant hasn't configured its own ESP credentials OR customEmailServerEnabled=false -> fall back to SYSTEM transport
+    const sys = await getSystemRow();
+    const useSystemTransport =
+      !customEmailServerEnabled || (sys !== null && hasCustomEmailCredentials(sys));
 
-  if (systemSettings.length > 0) {
-    const s = systemSettings[0];
+    if (useSystemTransport) {
+      const transport = sys || defaultFallback;
+      const effectiveFromEmail = sys?.fromEmail || defaultFallback.fromEmail;
+      return {
+        id: s.id,
+        tenantId: s.tenantId,
+        providerType: (transport.providerType as EmailProviderType) || "SMTP",
+        fromName: s.fromName || transport.fromName,
+        fromEmail: effectiveFromEmail,
+        replyTo: s.replyTo || transport.replyTo || null,
+        smtpHost: transport.smtpHost ?? null,
+        smtpPort: transport.smtpPort ?? null,
+        smtpUser: transport.smtpUser ?? null,
+        smtpPass: sys
+          ? sys.smtpPassEncrypted
+            ? decryptSecret(sys.smtpPassEncrypted)
+            : null
+          : defaultFallback.smtpPass ?? null,
+        apiKey: sys
+          ? sys.apiKeyEncrypted
+            ? decryptSecret(sys.apiKeyEncrypted)
+            : null
+          : defaultFallback.apiKey ?? null,
+        level: "LEVEL_1",
+        fromDomain: effectiveFromEmail.split("@")[1] || "picity.vn",
+        invitationSubject: s.invitationSubject,
+        invitationBodyHtml: s.invitationBodyHtml,
+        reminderSubject: s.reminderSubject,
+        reminderBodyHtml: s.reminderBodyHtml,
+        thankYouSubject: s.thankYouSubject,
+        thankYouBodyHtml: s.thankYouBodyHtml,
+      };
+    }
+
     const fromDomain = s.fromEmail.split("@")[1] || "picity.vn";
     return {
       id: s.id,
-      tenantId: null,
+      tenantId: s.tenantId,
       providerType: (s.providerType as EmailProviderType) || "SMTP",
       fromName: s.fromName,
       fromEmail: s.fromEmail,
@@ -248,6 +338,33 @@ export async function resolveEmailSettings(
       reminderBodyHtml: s.reminderBodyHtml,
       thankYouSubject: s.thankYouSubject,
       thankYouBodyHtml: s.thankYouBodyHtml,
+    };
+  }
+
+  // 3. Check SYSTEM scope
+  const sys = await getSystemRow();
+  if (sys) {
+    const fromDomain = sys.fromEmail.split("@")[1] || "picity.vn";
+    return {
+      id: sys.id,
+      tenantId: null,
+      providerType: (sys.providerType as EmailProviderType) || "SMTP",
+      fromName: sys.fromName,
+      fromEmail: sys.fromEmail,
+      replyTo: sys.replyTo,
+      smtpHost: sys.smtpHost,
+      smtpPort: sys.smtpPort,
+      smtpUser: sys.smtpUser,
+      smtpPass: sys.smtpPassEncrypted ? decryptSecret(sys.smtpPassEncrypted) : null,
+      apiKey: sys.apiKeyEncrypted ? decryptSecret(sys.apiKeyEncrypted) : null,
+      level: "LEVEL_1",
+      fromDomain,
+      invitationSubject: sys.invitationSubject,
+      invitationBodyHtml: sys.invitationBodyHtml,
+      reminderSubject: sys.reminderSubject,
+      reminderBodyHtml: sys.reminderBodyHtml,
+      thankYouSubject: sys.thankYouSubject,
+      thankYouBodyHtml: sys.thankYouBodyHtml,
     };
   }
 

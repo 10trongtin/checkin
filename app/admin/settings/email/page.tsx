@@ -57,7 +57,7 @@ export default function AdminEmailSettingsPage() {
       const s = data.settings;
       setSettings(s);
       setFromName(s.fromName || "");
-      setFromEmail(s.fromEmail || "");
+      setFromEmail(s.effectiveFromEmail || s.fromEmail || "");
       setReplyTo(s.replyTo || "");
       setProviderType(s.providerType || "SMTP");
       setSmtpHost(s.smtpHost || "");
@@ -205,7 +205,10 @@ export default function AdminEmailSettingsPage() {
         reminderBodyHtml,
       };
 
-      if (showAdvanced) {
+      if (settings?.customEmailServerEnabled && showAdvanced) {
+        if (fromEmail.trim()) {
+          payload.fromEmail = fromEmail.trim().toLowerCase();
+        }
         payload.providerType = providerType;
         payload.smtpHost = smtpHost.trim() || null;
         payload.smtpPort = Number(smtpPort) || null;
@@ -275,7 +278,7 @@ export default function AdminEmailSettingsPage() {
       <div className="pb-6 border-b border-slate-200">
         <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Tích hợp Email</h1>
         <p className="text-xs text-slate-500 mt-1">
-          Quản lý người gửi, cấp độ gửi và mẫu thư mời điện tử cho toàn bộ hệ thống
+          Áp dụng chung cho mọi sự kiện thuộc tổ chức của bạn (mặc định dùng hạ tầng hệ thống; trừ sự kiện có tên miền riêng Mức 2)
         </p>
       </div>
 
@@ -311,7 +314,9 @@ export default function AdminEmailSettingsPage() {
             <span className="text-xs font-bold text-slate-900">
               {settings?.level === 2
                 ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
-                : "Mức 1 — Gửi từ hạ tầng mặc định của hệ thống"}
+                : settings?.systemFallbackActive
+                ? "Mức 1 — Đang dùng hạ tầng gửi Email mặc định của hệ thống"
+                : "Mức 1 — Đang dùng máy chủ Email riêng của tổ chức"}
             </span>
             <span
               className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold ${
@@ -320,13 +325,25 @@ export default function AdminEmailSettingsPage() {
                   : "bg-blue-100 text-blue-800"
               }`}
             >
-              {settings?.level === 2 ? "Tên miền riêng sẵn sàng" : "Mặc định sẵn sàng"}
+              {settings?.level === 2
+                ? "Tên miền riêng sẵn sàng"
+                : settings?.systemFallbackActive
+                ? "Mặc định hệ thống"
+                : `ESP riêng (${settings?.providerType || "SMTP"})`}
             </span>
           </div>
           <p className="text-xs text-slate-700 mt-1 leading-relaxed">
             {settings?.level === 2
-              ? "Email gửi từ tên miền riêng của bạn cho sự kiện đã hoàn tất xác thực tên miền gửi email. Nếu có trục trặc kết nối, hệ thống tự động quay về Mức 1 để khách luôn nhận được vé."
-              : "Email gửi từ hạ tầng tối ưu của hệ thống Picity. Các thiết lập chống thư rác đã được cấu hình sẵn sàng, đảm bảo tỷ lệ vào hộp thư chính cao nhất."}
+              ? "Email gửi từ tên miền riêng cho sự kiện đã hoàn tất xác thực tên miền gửi email. Nếu có trục trặc kết nối, hệ thống tự động quay về cấu hình Mức 1 để khách luôn nhận được vé."
+              : settings?.systemFallbackActive
+              ? "Tổ chức đang sử dụng hạ tầng gửi email mặc định của hệ thống Picity (địa chỉ gửi: " +
+                (settings?.effectiveFromEmail || fromEmail || "no-reply@picity.vn") +
+                "). Các sự kiện thuộc tổ chức đều dùng chung cấu hình này."
+              : "Tổ chức đang gửi email qua máy chủ riêng đã cấu hình (" +
+                (settings?.providerType || "ESP") +
+                " · " +
+                (settings?.effectiveFromEmail || fromEmail) +
+                ") áp dụng chung cho mọi sự kiện của tổ chức."}
           </p>
         </div>
       </div>
@@ -577,21 +594,31 @@ export default function AdminEmailSettingsPage() {
               </span>
             </div>
 
-            {/* 2. Địa chỉ gửi (fromEmail) - Chỉ đọc ở Mức 1 */}
+            {/* 2. Địa chỉ gửi (fromEmail) - Chỉ đọc ở Mức 1 mặc định; mở sửa khi dùng ESP riêng */}
             <div>
               <label htmlFor="email-from-address" className="block text-xs font-bold text-slate-700 mb-1">
-                Địa chỉ gửi (chỉ đọc ở Mức 1)
+                Địa chỉ gửi{" "}
+                {settings?.customEmailServerEnabled && showAdvanced
+                  ? "(theo ESP riêng)"
+                  : "(chỉ đọc ở Mức 1)"}
               </label>
               <input
                 id="email-from-address"
                 type="email"
-                readOnly
-                disabled
+                readOnly={!(settings?.customEmailServerEnabled && showAdvanced)}
+                disabled={!(settings?.customEmailServerEnabled && showAdvanced)}
                 value={fromEmail}
-                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-slate-100 font-mono text-slate-600 cursor-not-allowed"
+                onChange={(e) => setFromEmail(e.target.value)}
+                className={`w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono ${
+                  settings?.customEmailServerEnabled && showAdvanced
+                    ? "bg-white text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
+                    : "bg-slate-100 text-slate-600 cursor-not-allowed"
+                }`}
               />
               <span className="block text-[10px] text-slate-400 mt-1">
-                Do hệ thống cấp để đảm bảo chống spam
+                {settings?.customEmailServerEnabled && showAdvanced
+                  ? "Nhập địa chỉ đã xác thực trên nhà cung cấp email riêng bên dưới"
+                  : "Mặc định do hệ thống cấp để tránh rơi vào thư rác"}
               </span>
             </div>
 
@@ -669,12 +696,20 @@ export default function AdminEmailSettingsPage() {
         </div>
 
         {/* SECTION: THIẾT LẬP NÂNG CAO (THU GỌN MẶC ĐỊNH §10.5) */}
+        {!settings?.customEmailServerEnabled ? (
+          <div className="bg-slate-50 rounded-2xl border border-slate-200 p-5 text-xs text-slate-600 space-y-1">
+            <div className="font-bold text-slate-900">Máy chủ gửi Email riêng (SMTP / ESP) đang tắt</div>
+            <p className="text-[11px] leading-relaxed">
+              Tổ chức đang sử dụng hạ tầng gửi Email mặc định của hệ thống. Nếu cần tự kết nối tài khoản Brevo / SMTP / Resend riêng, vui lòng liên hệ Quản trị hệ thống nền tảng để bật quyền.
+            </p>
+          </div>
+        ) : (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Chỉ dành cho người phụ trách kỹ thuật</h2>
               <p className="text-[11px] text-slate-500">
-                Cấu hình máy chủ gửi thư riêng khi cần thay đổi kết nối mặc định
+                Cấu hình máy chủ gửi thư riêng của tổ chức khi cần thay đổi kết nối mặc định của hệ thống
               </p>
             </div>
             <button
@@ -780,6 +815,7 @@ export default function AdminEmailSettingsPage() {
             </div>
           )}
         </div>
+        )}
 
         <div className="flex justify-end">
           <button

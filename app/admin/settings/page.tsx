@@ -4,8 +4,8 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 
 /**
- * Trang trung tâm Cài đặt (§10.9, §18.17) — gom Thương hiệu, Tích hợp Email,
- * Nhật ký hoạt động, Hướng dẫn nhanh và cấu hình Tên miền / Nhúng của sự kiện.
+ * Trang trung tâm Cài đặt (§10.9, §18.17) — tách rõ cài đặt chung của tổ chức
+ * (Thương hiệu, Tích hợp Email, Nhật ký, Hướng dẫn) và cấu hình gắn với từng sự kiện.
  */
 export default function AdminSettingsHubPage() {
   const [latestEventId, setLatestEventId] = useState<string | null>(null);
@@ -25,22 +25,22 @@ export default function AdminSettingsHubPage() {
     };
   }, []);
 
-  const cards = [
+  const orgCards = [
     {
       title: "Thương hiệu",
-      desc: "Logo, màu chủ đạo và chữ ký nhận diện mặc định trên landing và thiệp mời.",
+      desc: "Logo, màu chủ đạo và chữ ký nhận diện mặc định trên landing và thiệp mời của tổ chức.",
       href: "/admin/settings/brand",
       cta: "Cấu hình thương hiệu",
     },
     {
       title: "Tích hợp Email",
-      desc: "Địa chỉ gửi thư, nhà cung cấp email của tổ chức và gửi email kiểm tra.",
+      desc: "Địa chỉ gửi thư, máy chủ email dùng chung cho mọi sự kiện của tổ chức (mặc định dùng hệ thống; tùy chọn cấu hình riêng) và mẫu thư.",
       href: "/admin/settings/email",
       cta: "Cấu hình Email",
     },
     {
       title: "Nhật ký hoạt động",
-      desc: "Theo dõi các thay đổi quan trọng, thao tác duyệt vé và xuất dữ liệu.",
+      desc: "Theo dõi các thay đổi quan trọng, thao tác duyệt vé và xuất dữ liệu của tổ chức.",
       href: "/admin/audit-logs",
       cta: "Xem nhật ký",
     },
@@ -50,9 +50,12 @@ export default function AdminSettingsHubPage() {
       href: "/admin/guide",
       cta: "Mở hướng dẫn",
     },
+  ];
+
+  const eventCards = [
     {
       title: "Tên miền riêng",
-      desc: "Gắn link sự kiện bằng tên miền riêng của sàn hoặc chủ đầu tư.",
+      desc: "Gắn link và địa chỉ email riêng (Mức 2) cho từng sự kiện cụ thể.",
       href: latestEventId
         ? `/admin/events/${latestEventId}/domains`
         : "/admin/events",
@@ -60,7 +63,7 @@ export default function AdminSettingsHubPage() {
     },
     {
       title: "Nhúng vào website",
-      desc: "Lấy mã nhúng form đăng ký sự kiện an toàn vào trang web bên ngoài.",
+      desc: "Lấy mã nhúng form đăng ký của từng sự kiện an toàn vào trang web bên ngoài.",
       href: latestEventId
         ? `/admin/events/${latestEventId}/embed`
         : "/admin/events",
@@ -69,31 +72,69 @@ export default function AdminSettingsHubPage() {
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Cài đặt hệ thống</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Cài đặt tổ chức &amp; Sự kiện</h1>
         <p className="text-xs text-slate-600 mt-1">
-          Thương hiệu mặc định, tích hợp email, nhật ký hoạt động và hướng dẫn nhanh.
+          Phân rõ cấu hình áp dụng chung cho mọi sự kiện của tổ chức và cấu hình riêng của từng sự kiện.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {cards.map((c) => (
-          <Link
-            key={c.title}
-            href={c.href}
-            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-blue-900 transition-colors flex flex-col justify-between gap-4"
-          >
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">{c.title}</h2>
-              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                {c.desc}
-              </p>
-            </div>
-            <span className="text-xs font-bold text-blue-900">{c.cta} →</span>
-          </Link>
-        ))}
-      </div>
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Cài đặt chung cho cả tổ chức
+          </h2>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Áp dụng mặc định cho tất cả sự kiện thuộc tổ chức của bạn.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {orgCards.map((c) => (
+            <Link
+              key={c.title}
+              href={c.href}
+              className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-blue-900 transition-colors flex flex-col justify-between gap-4"
+            >
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">{c.title}</h3>
+                <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                  {c.desc}
+                </p>
+              </div>
+              <span className="text-xs font-bold text-blue-900">{c.cta} →</span>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Cấu hình gắn với từng sự kiện
+          </h2>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Thiết lập riêng theo từng sự kiện (mở nhanh sự kiện gần nhất hoặc chọn sự kiện cần cấu hình).
+          </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {eventCards.map((c) => (
+            <Link
+              key={c.title}
+              href={c.href}
+              className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-blue-900 transition-colors flex flex-col justify-between gap-4"
+            >
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">{c.title}</h3>
+                <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                  {c.desc}
+                </p>
+              </div>
+              <span className="text-xs font-bold text-blue-900">{c.cta} →</span>
+            </Link>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

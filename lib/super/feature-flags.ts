@@ -40,6 +40,11 @@ export const FEATURE_FLAG_DEFINITIONS: Array<{
     label: "Nhắc lịch tự động (Reminder)",
     description: "Cho phép chạy job gửi email nhắc lịch tự động trước sự kiện.",
   },
+  {
+    key: "customEmailServerEnabled",
+    label: "Máy chủ Email riêng (ESP/SMTP)",
+    description: "Cho phép tổ chức tự cấu hình SMTP/Brevo/Resend riêng; tắt thì dùng hạ tầng email mặc định của hệ thống.",
+  },
 ];
 
 const VALID_FLAG_KEYS = new Set<string>(FEATURE_FLAG_DEFINITIONS.map((f) => f.key));

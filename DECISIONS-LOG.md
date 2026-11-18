@@ -328,3 +328,14 @@ Tổng kết cấu trúc `app/api/**/route.ts` sau FIX-05: **117 route** (= **72
 |---|---|---|
 | **BT-77 (`dfbb7a97-1c34-4bac-ab0d-1ce7defb0d1c`)** | Bảng `tenant_announcements` có cả 2 cột văn bản `content` và `body`, trong đó `components/super/comms-breakglass-sections.tsx` render `{a.content}`. Ở S4 mới cập nhật `title` và `body`, còn cột `content` vẫn giữ `"Gia hạn gói nhé"`. Đã chạy `UPDATE` đồng bộ cả `content` lẫn `body` trên Dev DB (`mcokmxfcpbfdlqapwsov`) thành `"Quý tổ chức vui lòng kiểm tra ngày hết hạn gói dịch vụ và liên hệ bộ phận hỗ trợ khi cần gia hạn."`, giữ nguyên `"isActive" = false`, đọc lại xác nhận đủ các cột (`title`, `content`, `body`, `isActive = false`) và bổ sung fallback `{a.content || a.body}` trên UI. | §10.8, `db/schema.ts`, `lib/super/support.ts` |
 
+---
+
+## 21. Chuẩn hoá phạm vi Tích hợp Email, Fallback `TENANT → SYSTEM` & Feature Flag `customEmailServerEnabled`
+
+| Hạng mục | Quy tắc & Thay đổi đã áp dụng | Tham chiếu |
+|---|---|---|
+| **Phân biệt cấp Tổ chức vs Sự kiện ở `/admin/settings` & `/admin/settings/email`** | Làm rõ câu chữ và phân nhóm trên UI: `/admin/settings` đổi sang `"Cài đặt tổ chức & Sự kiện"` (tách nhóm *Cài đặt chung cho cả tổ chức* và *Cấu hình gắn với từng sự kiện*); `/admin/settings/email` ghi rõ áp dụng chung cho mọi sự kiện thuộc tổ chức (trừ sự kiện có tên miền riêng Mức 2); Bước 3 Wizard thêm chú thích + link trỏ về `/admin/settings/email`. Không tách ESP riêng cho từng sự kiện (giữ đúng `§10.5`, không sửa DB schema). | §10.3, §10.5, §10.9 |
+| **Feature Flag `customEmailServerEnabled` trong `/super`** | Bổ sung cờ thứ 6 `customEmailServerEnabled` vào `TenantFeatureFlags` (`tenants.featureFlags` + bảng `feature_flags`, không cần migration) để Super Admin bật/tắt quyền tự cấu hình máy chủ Email riêng (SMTP/Brevo/Resend/SendGrid/SES) cho từng tổ chức (mặc định `true` để tương thích luồng `Pi Group` và bộ test hiện tại). Khi tắt (`false`): UI `/admin/settings/email` ẩn mục kỹ thuật, `PATCH /api/admin/settings/email` trả `403 FEATURE_DISABLED` nếu cố chỉnh ESP hoặc `fromEmail` Mức 1 (vẫn cho đổi `fromName`/`replyTo`/mẫu thư), và `resolveEmailSettings()` ép dùng kết nối + `fromEmail` của tầng `SYSTEM`. | §10.5, §10.6, §10.8 |
+| **Fallback `TENANT → SYSTEM` khi `TENANT` chưa nhập credential** | Bổ sung `hasCustomEmailCredentials()` trong `lib/email/service.ts`: nếu dòng `TENANT` vừa auto-create chưa có `smtpHost`/`apiKey` riêng, `resolveEmailSettings()` tự mượn transport & `fromEmail` từ dòng `SYSTEM` (nếu `SYSTEM` đã cấu hình credential thật), đồng thời giữ `fromName`, `replyTo` và mẫu email của tổ chức. | §10.5, §17.6 |
+
+

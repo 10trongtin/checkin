@@ -6,6 +6,7 @@ import { logAudit } from "@/lib/audit/log";
 import {
   clearSenderDnsVerificationCache,
   doesEmailDomainMatchCustomHost,
+  hasCustomEmailCredentials,
   resolveEmailSettings,
   sendEmailWithProvider,
 } from "@/lib/email/service";
@@ -13,6 +14,7 @@ import {
   type DnsLookupAdapter,
   verifyEmailSenderDomainDns,
 } from "@/lib/saas/domains";
+import { getTenantPlanLimits } from "@/lib/saas/limits";
 
 export interface DomainEmailDnsRecord {
   key: "SPF" | "DKIM" | "DMARC";
@@ -66,6 +68,10 @@ export interface AdminEmailSettingsView {
   reminderBodyHtml: string;
   thankYouSubject: string | null;
   thankYouBodyHtml: string | null;
+  customEmailServerEnabled: boolean;
+  hasTenantCredentials: boolean;
+  systemFallbackActive: boolean;
+  effectiveFromEmail: string;
   domainEmailConfigs: DomainEmailConfigView[];
 }
 
@@ -284,6 +290,15 @@ export async function getTenantEmailSettings(
       ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
       : "Mức 1 — Gửi từ địa chỉ mặc định của hệ thống";
 
+  const { featureFlags } = await getTenantPlanLimits(tenantId);
+  const hasTenantCredentials = hasCustomEmailCredentials(record);
+  const resolvedPreview = await resolveEmailSettings(tenantId, null, {
+    dnsAdapter: options?.dnsAdapter,
+  }).catch(() => null);
+  const systemFallbackActive =
+    !featureFlags.customEmailServerEnabled || !hasTenantCredentials;
+  const effectiveFromEmail = resolvedPreview?.fromEmail || record.fromEmail;
+
   return {
     id: record.id,
     scope: record.scope,
@@ -304,6 +319,10 @@ export async function getTenantEmailSettings(
     reminderBodyHtml: record.reminderBodyHtml,
     thankYouSubject: record.thankYouSubject,
     thankYouBodyHtml: record.thankYouBodyHtml,
+    customEmailServerEnabled: featureFlags.customEmailServerEnabled,
+    hasTenantCredentials,
+    systemFallbackActive,
+    effectiveFromEmail,
     domainEmailConfigs,
   };
 }
@@ -317,6 +336,24 @@ export async function updateTenantEmailSettings(
   input: UpdateEmailSettingsInput
 ): Promise<AdminEmailSettingsView> {
   const current = await getTenantEmailSettings(tenantId);
+
+  const touchesCustomMailServer =
+    input.providerType !== undefined ||
+    input.smtpHost !== undefined ||
+    input.smtpPort !== undefined ||
+    input.smtpUser !== undefined ||
+    (input.smtpPass !== undefined && input.smtpPass !== "") ||
+    (input.apiKey !== undefined && input.apiKey !== "") ||
+    (!input.eventDomainId && !input.removeDomainEmailId && input.fromEmail !== undefined);
+
+  if (touchesCustomMailServer && !current.customEmailServerEnabled) {
+    const error: any = new Error(
+      "Tổ chức chưa được cấp quyền tự cấu hình máy chủ Email riêng (vui lòng liên hệ Super Admin để bật)."
+    );
+    error.statusCode = 403;
+    error.code = "FEATURE_DISABLED";
+    throw error;
+  }
 
   if (input.removeDomainEmailId) {
     await db
