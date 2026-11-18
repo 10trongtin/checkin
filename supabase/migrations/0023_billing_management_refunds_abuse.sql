@@ -165,12 +165,12 @@ WHERE t.plan = 'STANDARD'
 ON CONFLICT DO NOTHING;
 
 INSERT INTO public.audit_logs ("tenantId", action, "entityType", "entityId", detail)
-SELECT g."tenantId", 'billing.grant.backfill', 'tenant_feature_grant', g.id::text, jsonb_build_object('feature', g.feature, 'reason', g.reason)
+SELECT g."tenantId", 'billing.grant.backfill', 'tenant_feature_grant', g.id, jsonb_build_object('feature', g.feature, 'reason', g.reason)
 FROM public.tenant_feature_grants g
 WHERE g."grantedBy" = 'SYSTEM_BACKFILL'
   AND g."revokedAt" IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM public.audit_logs a
     WHERE a.action = 'billing.grant.backfill'
-      AND a."entityId" = g.id::text
+      AND a."entityId" = g.id
   );
