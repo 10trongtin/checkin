@@ -775,6 +775,22 @@ export async function registerAttendee(
 
   // Validate and sanitize enabled customFields from formConfig (#18)
   const rawFormConfig = ((initialEvent as any).formConfig || {}) as Record<string, any>;
+  if (
+    !options?.isWalkIn &&
+    rawFormConfig?.avatarEnabled !== false &&
+    rawFormConfig?.requireAvatar === true &&
+    !input.avatarUrl
+  ) {
+    return {
+      success: false,
+      statusCode: 422,
+      code: "MISSING_AVATAR",
+      message: "Vui lòng tải lên ảnh đại diện của bạn",
+      fields: {
+        avatar: "Vui lòng tải lên ảnh đại diện của bạn",
+      },
+    };
+  }
   const cfResult = validateAndSanitizeCustomFields(
     rawFormConfig,
     input.customFields,

@@ -169,6 +169,10 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   const [plannedGuestCount, setPlannedGuestCount] = useState(0);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
 
+  // Avatar configuration (§6.3, §10.4): visible by default, optional by default unless requireAvatar === true
+  const showAvatarField = eventData.formConfig?.avatarEnabled !== false;
+  const requireAvatar = Boolean(eventData.formConfig?.requireAvatar);
+
   // Avatar always visible on main form (§6.3)
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
@@ -598,6 +602,10 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       clientErrors.plannedGuestCount = `Không đủ chỗ: chỉ còn ${effectiveSeatsLeft} chỗ, bạn đang chọn tổng ${partySize} người (bao gồm người đi cùng).`;
     }
 
+    if (showAvatarField && requireAvatar && !avatarFile) {
+      clientErrors.avatar = "Vui lòng tải lên ảnh đại diện của bạn";
+    }
+
     for (const cf of customFieldsConfig) {
       const cfVal = (customFieldValues[cf.key] || "").trim();
       if (cf.required && !cfVal) {
@@ -839,6 +847,9 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     }
     if (displayAttendeeTypes.length > 0 && !attendeeTypeId) {
       return "Còn thiếu: Loại người tham dự";
+    }
+    if (showAvatarField && requireAvatar && !avatarFile) {
+      return "Còn thiếu: Ảnh đại diện của bạn";
     }
     for (const cf of customFieldsConfig) {
       if (cf.required && !(customFieldValues[cf.key] || "").trim()) {
@@ -1399,10 +1410,15 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
           )}
 
           {/* 7. Ảnh đại diện của bạn — luôn hiện sẵn trên form (§6.3, U1.2) */}
+          {showAvatarField && (
           <div id="reg-avatar-dropzone" data-testid="avatar-upload-section" className="space-y-2">
             <label className="block text-sm font-semibold text-slate-800">
               Ảnh đại diện của bạn{" "}
-              <span className="text-xs font-normal text-slate-500">(không bắt buộc)</span>
+              {requireAvatar ? (
+                <span className="text-rose-500">*</span>
+              ) : (
+                <span className="text-xs font-normal text-slate-500">(không bắt buộc)</span>
+              )}
             </label>
 
             <input
@@ -1514,6 +1530,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
 
             {errors.avatar && <FieldErrorBanner message={errors.avatar} />}
           </div>
+          )}
 
           {/* 8. Mục thu gọn "Thêm thông tin" — CHỈ hiện khi bật người đi cùng hoặc có trường tuỳ biến (§6.1, U1.2) */}
           {hasOptionalDetails && (

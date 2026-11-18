@@ -5,6 +5,7 @@ import * as schema from "@/db/schema";
 import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
 import { dispatchDataPush } from "@/lib/integrations/push";
 import { logAudit } from "@/lib/audit/log";
+import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
 
 /**
  * API #30: POST /api/admin/events/[id]/integration/test (§9.3, §25.8)
@@ -19,6 +20,20 @@ export async function POST(
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN"]);
     await requireEventAccess(ctx, id, ["ADMIN"]);
+
+    const dataPushEnabled = await isSystemDataPushEnabled();
+    if (!dataPushEnabled) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: {
+            code: "DATA_PUSH_DISABLED_BY_SUPER_ADMIN",
+            message: "Tính năng đẩy dữ liệu đang tắt bởi Super Admin",
+          },
+        },
+        { status: 422 }
+      );
+    }
 
     const [integration] = await db
       .select()

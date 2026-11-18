@@ -19,6 +19,7 @@ import * as XLSX from "xlsx";
 import { randomBytes, randomUUID } from "crypto";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
 import { maskPhone } from "@/lib/checkin/service";
+import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
 
 export interface CreateEventInput {
   name: string;
@@ -314,6 +315,7 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     .limit(1);
 
   const effectiveUrls = await getEffectiveEventDomainInfo(event.id, event.slug);
+  const dataPushEnabled = await isSystemDataPushEnabled();
 
   // Assigned staff / receptionists for Step 4 & Step 5 readiness check (§10.3, §18.15)
   const assignedStaffRows = await db
@@ -362,12 +364,14 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     integration: integrationRow
       ? {
           enabled: integrationRow.enabled,
+          dataPushEnabled,
           destinationUrl: integrationRow.destinationUrl,
           events: (integrationRow.events as string[]) || [],
           hasSigningSecret: Boolean(integrationRow.signingSecretEncrypted),
         }
       : {
           enabled: false,
+          dataPushEnabled,
           destinationUrl: "",
           events: ["REGISTRATION_CREATED", "REGISTRATION_APPROVED", "CHECKED_IN"],
           hasSigningSecret: false,
@@ -1717,8 +1721,11 @@ export async function getAdminEventStats(
     .orderBy(desc(schema.integrationDeliveries.createdAt))
     .limit(15);
 
+  const dataPushEnabled = await isSystemDataPushEnabled();
+
   const integrationDeliveries = {
     enabled: Boolean(integrationRow?.enabled),
+    dataPushEnabled,
     destinationUrl: integrationRow?.destinationUrl || "",
     total: Number(deliveryAgg?.total) || 0,
     sent: Number(deliveryAgg?.sent) || 0,

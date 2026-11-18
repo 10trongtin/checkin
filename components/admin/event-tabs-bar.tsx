@@ -125,6 +125,12 @@ export function EventTabsBar({ eventId }: { eventId: string }) {
                 Wizard 5 bước
               </Link>
               <Link
+                href={`/admin/events/${eventId}/wizard?step=2#wizard-step2-customfields`}
+                className="px-2.5 py-1 rounded-lg font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Trường đăng ký
+              </Link>
+              <Link
                 href={`/admin/events/${eventId}/domains`}
                 className={`px-2.5 py-1 rounded-lg font-semibold ${
                   pathname.includes("/domains")

@@ -3,6 +3,7 @@ import { eq, and } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { decryptSecret } from "@/lib/crypto/encryption";
+import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
 
 export interface DataPushPayload {
   eventKind: "REGISTRATION_CREATED" | "REGISTRATION_APPROVED" | "CHECKED_IN" | "TEST";
@@ -39,8 +40,39 @@ export async function dispatchDataPush(params: {
   registrationId?: string | null;
   eventKind: "REGISTRATION_CREATED" | "REGISTRATION_APPROVED" | "CHECKED_IN" | "TEST";
   dedupeKey: string;
-}): Promise<{ success: boolean; deliveryId: string; error?: string }> {
+}): Promise<{
+  success: boolean;
+  deliveryId: string;
+  error?: string;
+  disabledBySuperAdmin?: boolean;
+}> {
   const { eventId, tenantId, registrationId, eventKind, dedupeKey } = params;
+
+  // 0. Check Super Admin master switch (§25.8)
+  const dataPushEnabled = await isSystemDataPushEnabled();
+  if (!dataPushEnabled) {
+    const disabledMsg = "Tính năng đẩy dữ liệu đang tắt bởi Super Admin";
+    await db
+      .update(schema.integrationDeliveries)
+      .set({
+        status: "FAILED",
+        lastError: disabledMsg,
+        updatedAt: new Date().toISOString(),
+      })
+      .where(
+        and(
+          eq(schema.integrationDeliveries.dedupeKey, dedupeKey),
+          eq(schema.integrationDeliveries.status, "QUEUED")
+        )
+      );
+
+    return {
+      success: false,
+      deliveryId: "",
+      error: disabledMsg,
+      disabledBySuperAdmin: true,
+    };
+  }
 
   // 1. Check if integration is configured for this event (§25.8)
   const integrations = await db

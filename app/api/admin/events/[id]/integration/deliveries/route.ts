@@ -3,6 +3,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
+import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
 
 /**
  * API #30: GET /api/admin/events/[id]/integration/deliveries (§9.3, §25.8)
@@ -70,7 +71,10 @@ export async function GET(
       .orderBy(desc(schema.integrationDeliveries.createdAt))
       .limit(limitParam);
 
+    const dataPushEnabled = await isSystemDataPushEnabled();
+
     return NextResponse.json({
+      dataPushEnabled,
       summary: {
         total: Number(agg?.total) || 0,
         sent: Number(agg?.sent) || 0,

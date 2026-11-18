@@ -24,6 +24,7 @@ export interface SystemOperationalDefaults {
   defaultLcdWelcomeSeconds: number;
   defaultTicketExpiresHoursAfterEnd: number;
   maintenanceMode: boolean;
+  dataPushEnabled: boolean;
 }
 
 export interface SystemBrandingDefaults {
@@ -66,6 +67,7 @@ const DEFAULT_OPERATIONAL_DEFAULTS: SystemOperationalDefaults = {
   defaultLcdWelcomeSeconds: 10,
   defaultTicketExpiresHoursAfterEnd: 12,
   maintenanceMode: false,
+  dataPushEnabled: true,
 };
 
 const DEFAULT_SYSTEM_BRANDING: SystemBrandingDefaults = {
@@ -202,6 +204,10 @@ function normalizeStoredState(row: {
       maintenanceMode: Boolean(
         ops.maintenanceMode ?? DEFAULT_OPERATIONAL_DEFAULTS.maintenanceMode
       ),
+      dataPushEnabled:
+        ops.dataPushEnabled !== undefined
+          ? Boolean(ops.dataPushEnabled)
+          : DEFAULT_OPERATIONAL_DEFAULTS.dataPushEnabled,
     },
     systemEmailTemplates:
       row.systemEmailTemplates && typeof row.systemEmailTemplates === "object"
@@ -300,6 +306,11 @@ export async function isWildcardSubdomainReady(): Promise<boolean> {
   return settings.saas.wildcardSubdomainConfigured === true;
 }
 
+export async function isSystemDataPushEnabled(): Promise<boolean> {
+  const settings = await getSystemSettings();
+  return settings.operational.dataPushEnabled !== false;
+}
+
 export interface UpdateSystemSettingsInput {
   saas?: {
     allowNewTenantCustomDomains?: boolean;
@@ -390,6 +401,10 @@ export async function updateSystemSettings(
       input.operational?.maintenanceMode !== undefined
         ? Boolean(input.operational.maintenanceMode)
         : before.operational.maintenanceMode,
+    dataPushEnabled:
+      input.operational?.dataPushEnabled !== undefined
+        ? Boolean(input.operational.dataPushEnabled)
+        : before.operational.dataPushEnabled,
   };
 
   const nextTemplates =
@@ -466,6 +481,27 @@ export async function updateSystemSettings(
   };
 
   invalidateHostCache();
+
+  if (nextOperational.dataPushEnabled === false) {
+    const nowIso = new Date().toISOString();
+    await db
+      .update(schema.jobs)
+      .set({
+        status: "FAILED",
+        lastError: "Đã huỷ do Super Admin tắt công tắc tổng đẩy dữ liệu (dataPushEnabled = false)",
+        updatedAt: nowIso,
+      })
+      .where(and(eq(schema.jobs.type, "PUSH_REGISTRATION"), eq(schema.jobs.status, "QUEUED")));
+
+    await db
+      .update(schema.integrationDeliveries)
+      .set({
+        status: "FAILED",
+        lastError: "Đã huỷ do Super Admin tắt công tắc tổng đẩy dữ liệu",
+        updatedAt: nowIso,
+      })
+      .where(eq(schema.integrationDeliveries.status, "QUEUED"));
+  }
 
   await logAudit({
     tenantId: null,

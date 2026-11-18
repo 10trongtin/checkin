@@ -1993,6 +1993,31 @@ export function SuperConsole({
                 Bật chế độ bảo trì (form công khai báo bảo trì, Admin vẫn vào được)
               </label>
             </div>
+            <div className="pt-3 border-t border-slate-100">
+              <label className="flex items-start gap-2.5 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="super-data-push-enabled-toggle"
+                  checked={sysSettings.operational?.dataPushEnabled !== false}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      operational: {
+                        ...sysSettings.operational,
+                        dataPushEnabled: e.target.checked,
+                      },
+                    })
+                  }
+                  className="mt-0.5"
+                />
+                <div>
+                  <span className="font-bold text-slate-900">Đẩy dữ liệu ra ngoài</span>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Tắt thì dừng toàn bộ việc đẩy dữ liệu đăng ký/check-in ra hệ thống ngoài trên toàn hệ thống.
+                  </p>
+                </div>
+              </label>
+            </div>
           </div>
 
           {/* Group 5: Default System Branding */}

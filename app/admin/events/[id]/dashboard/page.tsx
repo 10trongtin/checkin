@@ -69,6 +69,7 @@ interface DashboardStats {
   }>;
   integrationDeliveries?: {
     enabled: boolean;
+    dataPushEnabled?: boolean;
     destinationUrl: string;
     total: number;
     sent: number;
@@ -950,9 +951,15 @@ export default function EventDashboardPage() {
               Trạng thái đẩy dữ liệu Webhook / Google Sheets (integration_deliveries)
             </h3>
             <p className="text-[11px] text-slate-500">
-              {stats.integrationDeliveries?.enabled
-                ? `Đang bật đẩy ra: ${stats.integrationDeliveries.destinationUrl || "—"}`
-                : "Tích hợp Webhook đang tắt (có thể bật trong Bước 3 của Wizard)."}
+              {stats.integrationDeliveries?.dataPushEnabled === false ? (
+                <span className="font-bold text-amber-800">
+                  Tính năng đẩy dữ liệu đang tắt bởi Super Admin
+                </span>
+              ) : stats.integrationDeliveries?.enabled ? (
+                `Đang bật đẩy ra: ${stats.integrationDeliveries.destinationUrl || "—"}`
+              ) : (
+                "Tích hợp Webhook đang tắt (có thể bật trong Bước 3 của Wizard)."
+              )}
             </p>
           </div>
           {stats.integrationDeliveries && (
@@ -1021,7 +1028,9 @@ export default function EventDashboardPage() {
                         (dlv.sentAt ? `Gửi lúc ${formatVietnamTimestamp(dlv.sentAt)}` : "Đang chờ")}
                     </td>
                     <td className="py-2 px-3 text-right">
-                      {userRole === "ADMIN" && dlv.status === "FAILED" && (
+                      {userRole === "ADMIN" &&
+                        dlv.status === "FAILED" &&
+                        stats.integrationDeliveries?.dataPushEnabled !== false && (
                         <button
                           type="button"
                           disabled={retryingDeliveryId === dlv.id}

@@ -150,7 +150,10 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   const [timeSlots, setTimeSlots] = useState<WizardTimeSlot[]>([]);
   const [formConfig, setFormConfig] = useState<WizardFormConfig>({
     requireSaleCode: false,
+    saleCodeEnabled: false,
     requireAgency: true,
+    requireAvatar: false,
+    avatarEnabled: true,
     showRemainingCapacity: true,
     submitLabel: "",
     customFields: [],
@@ -172,6 +175,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   const [activeRegistrationCount, setActiveRegistrationCount] = useState(0);
   const [reminder24h, setReminder24h] = useState(true);
   const [reminder3h, setReminder3h] = useState(false);
+  const [dataPushEnabled, setDataPushEnabled] = useState(true);
   const [integrationEnabled, setIntegrationEnabled] = useState(false);
   const [destinationUrl, setDestinationUrl] = useState("");
 
@@ -348,7 +352,11 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     const fc = typeof ev.formConfig === "object" && ev.formConfig ? (ev.formConfig as any) : {};
     setFormConfig({
       requireSaleCode: Boolean(fc.requireSaleCode),
+      saleCodeEnabled:
+        fc.saleCodeEnabled !== undefined ? Boolean(fc.saleCodeEnabled) : Boolean(fc.requireSaleCode),
       requireAgency: fc.requireAgency !== undefined ? Boolean(fc.requireAgency) : true,
+      requireAvatar: Boolean(fc.requireAvatar),
+      avatarEnabled: fc.avatarEnabled !== undefined ? Boolean(fc.avatarEnabled) : true,
       showRemainingCapacity:
         fc.showRemainingCapacity !== undefined ? Boolean(fc.showRemainingCapacity) : true,
       submitLabel: typeof fc.submitLabel === "string" ? fc.submitLabel : "",
@@ -387,8 +395,11 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     }
 
     if (data.integration) {
+      setDataPushEnabled(data.integration.dataPushEnabled !== false);
       setIntegrationEnabled(Boolean(data.integration.enabled));
       setDestinationUrl(data.integration.destinationUrl || "");
+    } else {
+      setDataPushEnabled(true);
     }
 
     if (data.effectiveUrls?.landingUrl) {
@@ -933,23 +944,25 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
         throw new Error(evData.error?.message || "Chưa lưu được mẫu thiệp và nhắc lịch");
       }
 
-      if (integrationEnabled && !destinationUrl.trim()) {
-        throw new Error("Vui lòng nhập địa chỉ nhận dữ liệu khi đang bật đẩy dữ liệu ngoài");
-      }
+      if (dataPushEnabled) {
+        if (integrationEnabled && !destinationUrl.trim()) {
+          throw new Error("Vui lòng nhập địa chỉ nhận dữ liệu khi đang bật đẩy dữ liệu ngoài");
+        }
 
-      if (integrationEnabled || destinationUrl.trim()) {
-        const intRes = await fetch(`/api/admin/events/${eventId}/integration`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            enabled: integrationEnabled,
-            destinationUrl: destinationUrl.trim(),
-            events: ["REGISTRATION_CREATED", "REGISTRATION_APPROVED", "CHECKED_IN"],
-          }),
-        });
-        const intData = await intRes.json();
-        if (!intRes.ok) {
-          throw new Error(intData.error?.message || "Chưa lưu được cấu hình đẩy dữ liệu ngoài");
+        if (integrationEnabled || destinationUrl.trim()) {
+          const intRes = await fetch(`/api/admin/events/${eventId}/integration`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              enabled: integrationEnabled,
+              destinationUrl: destinationUrl.trim(),
+              events: ["REGISTRATION_CREATED", "REGISTRATION_APPROVED", "CHECKED_IN"],
+            }),
+          });
+          const intData = await intRes.json();
+          if (!intRes.ok) {
+            throw new Error(intData.error?.message || "Chưa lưu được cấu hình đẩy dữ liệu ngoài");
+          }
         }
       }
 
@@ -1168,6 +1181,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
       (registrationMode !== "INVITE_ONLY" || inviteCount > 0 || confirmImportLater) &&
       !(formConfig.customFields || []).some(
         (f) =>
+          f.enabled !== false &&
           f.type === "select" &&
           (!Array.isArray(f.options) || f.options.filter((o) => o.trim()).length === 0)
       ),
@@ -1175,7 +1189,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
       Boolean(eventId) &&
       (templateMode === "CUSTOM_IMAGE" || Boolean(selectedTemplateId || selectedTemplateKey)) &&
       (emailCheckStatus === "TESTED" || emailCheckStatus === "SKIPPED") &&
-      (!integrationEnabled || /^https:\/\//i.test(destinationUrl.trim())),
+      (!dataPushEnabled || !integrationEnabled || /^https:\/\//i.test(destinationUrl.trim())),
     4:
       Boolean(eventId) &&
       welcomeDuration >= 5 &&
@@ -2114,6 +2128,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           setReminder24h={setReminder24h}
           reminder3h={reminder3h}
           setReminder3h={setReminder3h}
+          dataPushEnabled={dataPushEnabled}
           integrationEnabled={integrationEnabled}
           setIntegrationEnabled={setIntegrationEnabled}
           destinationUrl={destinationUrl}
@@ -2495,9 +2510,12 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           "Họ tên",
           "Số điện thoại",
           "Email",
-          ...(formConfig.requireAgency ? ["Sàn phân phối"] : []),
+          "Sàn phân phối",
+          "Ảnh đại diện khách mời",
           ...(formConfig.requireSaleCode ? ["Mã Sale"] : []),
-          ...(formConfig.customFields || []).map((f) => f.label),
+          ...(formConfig.customFields || [])
+            .filter((f) => f.enabled !== false)
+            .map((f) => f.label),
         ];
 
         const presetLabel =
@@ -2538,6 +2556,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           missing3.push("Chưa gửi thử email hoặc xác nhận bỏ qua kiểm tra Email");
         }
         if (
+          dataPushEnabled &&
           integrationEnabled &&
           (!destinationUrl.trim() || !/^https:\/\//i.test(destinationUrl.trim()))
         ) {

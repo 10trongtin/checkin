@@ -5,6 +5,7 @@ import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { encryptString } from "@/lib/crypto/encryption";
 import { dispatchDataPush } from "@/lib/integrations/push";
+import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
 
 /**
  * API #30: GET & PATCH & TEST /api/admin/events/[id]/integration (§9.3, §25.8)
@@ -19,24 +20,30 @@ export async function GET(
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
     await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
 
-    const integrationList = await db
-      .select()
-      .from(schema.eventIntegrations)
-      .where(
-        and(
-          eq(schema.eventIntegrations.eventId, id),
-          eq(schema.eventIntegrations.tenantId, ctx.tenantId)
+    const [integrationList, dataPushEnabled] = await Promise.all([
+      db
+        .select()
+        .from(schema.eventIntegrations)
+        .where(
+          and(
+            eq(schema.eventIntegrations.eventId, id),
+            eq(schema.eventIntegrations.tenantId, ctx.tenantId)
+          )
         )
-      )
-      .limit(1);
+        .limit(1),
+      isSystemDataPushEnabled(),
+    ]);
 
     const integration = integrationList[0] || null;
 
     return NextResponse.json({
+      dataPushEnabled,
       integration: integration
         ? {
             id: integration.id,
             enabled: integration.enabled,
+            effectiveEnabled: Boolean(integration.enabled && dataPushEnabled),
+            dataPushEnabled,
             destinationUrl: integration.destinationUrl,
             events: integration.events,
             hasSigningSecret: Boolean(integration.signingSecretEncrypted),
@@ -45,6 +52,8 @@ export async function GET(
         : {
             id: null,
             enabled: false,
+            effectiveEnabled: false,
+            dataPushEnabled,
             destinationUrl: "",
             events: ["REGISTRATION_CREATED", "REGISTRATION_APPROVED", "CHECKED_IN"],
             hasSigningSecret: false,
@@ -79,6 +88,19 @@ export async function PATCH(
     const destinationUrl = body.destinationUrl ? String(body.destinationUrl).trim() : "";
     const enabled = Boolean(body.enabled);
     const events = Array.isArray(body.events) ? body.events : [];
+
+    const dataPushEnabled = await isSystemDataPushEnabled();
+    if (!dataPushEnabled && enabled) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "DATA_PUSH_DISABLED_BY_SUPER_ADMIN",
+            message: "Tính năng đẩy dữ liệu đang tắt bởi Super Admin",
+          },
+        },
+        { status: 422 }
+      );
+    }
 
     if (enabled && (!destinationUrl || !destinationUrl.startsWith("https://"))) {
       return NextResponse.json(
@@ -160,6 +182,20 @@ export async function POST(
     const ctx = await getAdminContext(request);
     requireRole(ctx, ["ADMIN"]);
     await requireEventAccess(ctx, id, ["ADMIN"]);
+
+    const dataPushEnabled = await isSystemDataPushEnabled();
+    if (!dataPushEnabled) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: {
+            code: "DATA_PUSH_DISABLED_BY_SUPER_ADMIN",
+            message: "Tính năng đẩy dữ liệu đang tắt bởi Super Admin",
+          },
+        },
+        { status: 422 }
+      );
+    }
 
     const dedupeKey = `test-${id}-${Date.now()}`;
     const result = await dispatchDataPush({

@@ -234,6 +234,21 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
         });
 
         if (!result.success) {
+          if (result.disabledBySuperAdmin) {
+            const disabledMsg =
+              result.error || "Tính năng đẩy dữ liệu đang tắt bởi Super Admin";
+            await db
+              .update(schema.jobs)
+              .set({
+                status: "FAILED",
+                attempts: currentAttempts,
+                lastError: disabledMsg,
+                updatedAt: new Date().toISOString(),
+              })
+              .where(eq(schema.jobs.id, job.id));
+
+            return { status: "FAILED", error: disabledMsg };
+          }
           throw new Error(result.error || "Data push delivery failed");
         }
 

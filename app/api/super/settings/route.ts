@@ -22,6 +22,7 @@ export async function GET(request: NextRequest) {
     ]);
 
     return NextResponse.json({
+      dataPushEnabled: settings.operational.dataPushEnabled !== false,
       settings: {
         ...settings,
         email,
@@ -60,12 +61,20 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    const operationalPatch =
+      body?.dataPushEnabled !== undefined
+        ? {
+            ...(body?.operational || {}),
+            dataPushEnabled: Boolean(body.dataPushEnabled),
+          }
+        : body?.operational;
+
     const updated = await updateSystemSettings(
       ctx.userId,
       {
         saas: body?.saas,
         security: body?.security,
-        operational: body?.operational,
+        operational: operationalPatch,
         systemEmailTemplates: body?.systemEmailTemplates,
         systemBranding: body?.systemBranding,
       },
@@ -80,6 +89,7 @@ export async function PATCH(request: NextRequest) {
     const email = await getSystemEmailSettingsView();
 
     return NextResponse.json({
+      dataPushEnabled: updated.operational.dataPushEnabled !== false,
       settings: {
         ...updated,
         email,

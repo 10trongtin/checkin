@@ -46,6 +46,7 @@ interface WizardStep3TemplatesProps {
   setReminder24h: (val: boolean) => void;
   reminder3h: boolean;
   setReminder3h: (val: boolean) => void;
+  dataPushEnabled?: boolean;
   integrationEnabled: boolean;
   setIntegrationEnabled: (val: boolean) => void;
   destinationUrl: string;
@@ -221,6 +222,7 @@ export function WizardStep3Templates({
   setReminder24h,
   reminder3h,
   setReminder3h,
+  dataPushEnabled = true,
   integrationEnabled,
   setIntegrationEnabled,
   destinationUrl,
@@ -329,6 +331,13 @@ function doPost(e) {
 }`;
 
   async function handleTestIntegration() {
+    if (dataPushEnabled === false) {
+      setTestIntegrationStatus({
+        ok: false,
+        message: "Tính năng đẩy dữ liệu đang tắt bởi Super Admin",
+      });
+      return;
+    }
     if (!destinationUrl.trim()) {
       setTestIntegrationStatus({
         ok: false,
@@ -532,10 +541,12 @@ function doPost(e) {
     }
   }
 
+  const effectiveDataPushEnabled = dataPushEnabled !== false;
   const destinationUrlError =
-    integrationEnabled && !destinationUrl.trim()
+    effectiveDataPushEnabled && integrationEnabled && !destinationUrl.trim()
       ? "Vui lòng nhập địa chỉ nhận dữ liệu khi đang bật đẩy dữ liệu ngoài"
-      : integrationEnabled &&
+      : effectiveDataPushEnabled &&
+        integrationEnabled &&
         destinationUrl.trim() &&
         !/^https:\/\//i.test(destinationUrl.trim())
       ? "Địa chỉ nhận dữ liệu cần bắt đầu bằng https://"
@@ -773,11 +784,33 @@ function doPost(e) {
 
       {/* Integration / Webhook Push (§25.8) */}
       <div className="border border-slate-200 rounded-xl p-4 space-y-3">
-        <label className="flex items-center gap-2.5 text-xs font-bold text-slate-900 cursor-pointer">
+        {!effectiveDataPushEnabled && (
+          <div
+            data-testid="super-admin-data-push-disabled-banner"
+            role="alert"
+            className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 space-y-1"
+          >
+            <div className="font-bold">Tính năng đẩy dữ liệu đang tắt bởi Super Admin</div>
+            <p className="text-[11px] text-amber-900">
+              Toàn bộ việc đẩy dữ liệu ra hệ thống ngoài đang tạm dừng ở cấp nền tảng. Cấu hình riêng của sự kiện vẫn được giữ nguyên và sẽ tự động hoạt động lại khi Super Admin bật công tắc tổng.
+            </p>
+          </div>
+        )}
+
+        <label
+          className={`flex items-center gap-2.5 text-xs font-bold text-slate-900 ${
+            effectiveDataPushEnabled ? "cursor-pointer" : "opacity-60 cursor-not-allowed"
+          }`}
+        >
           <input
             type="checkbox"
+            data-testid="step3-integration-enabled-checkbox"
             checked={integrationEnabled}
-            onChange={(e) => setIntegrationEnabled(e.target.checked)}
+            disabled={!effectiveDataPushEnabled}
+            onChange={(e) => {
+              if (!effectiveDataPushEnabled) return;
+              setIntegrationEnabled(e.target.checked);
+            }}
           />
           <span>Đẩy dữ liệu khách đăng ký / check-in ra hệ thống ngoài</span>
         </label>
@@ -791,18 +824,19 @@ function doPost(e) {
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="url"
+                  disabled={!effectiveDataPushEnabled}
                   value={destinationUrl}
                   onChange={(e) => setDestinationUrl(e.target.value)}
                   placeholder="VD: https://script.google.com/macros/s/.../exec"
-                  className={`flex-1 px-3.5 py-2 text-xs rounded-xl border ${
+                  className={`flex-1 px-3.5 py-2 text-xs rounded-xl border disabled:bg-slate-100 disabled:text-slate-500 ${
                     destinationUrlError ? "border-rose-500 ring-1 ring-rose-500" : "border-slate-200"
                   }`}
                 />
                 <button
                   type="button"
-                  disabled={testingIntegration}
+                  disabled={testingIntegration || !effectiveDataPushEnabled}
                   onClick={handleTestIntegration}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50 shrink-0"
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
                   style={{ backgroundColor: "#0A2969" }}
                 >
                   {testingIntegration ? "Đang gửi thử..." : "📤 Gửi thử (Test)"}

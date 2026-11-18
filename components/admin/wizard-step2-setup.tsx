@@ -39,12 +39,16 @@ export interface CustomFormField {
   label: string;
   type: "text" | "number" | "select";
   required: boolean;
+  enabled?: boolean;
   options?: string[];
 }
 
 export interface WizardFormConfig {
   requireSaleCode: boolean;
+  saleCodeEnabled?: boolean;
   requireAgency: boolean;
+  requireAvatar?: boolean;
+  avatarEnabled?: boolean;
   showRemainingCapacity?: boolean;
   submitLabel?: string;
   customFields: CustomFormField[];
@@ -170,6 +174,7 @@ export function WizardStep2Setup({
   const [newFieldType, setNewFieldType] = useState<"text" | "number" | "select">("text");
   const [newFieldOptions, setNewFieldOptions] = useState("");
   const [newFieldRequired, setNewFieldRequired] = useState(false);
+  const [previewFieldKey, setPreviewFieldKey] = useState<string | null>(null);
 
   // Invites Excel import (#27)
   const [invitesList, setInvitesList] = useState<InviteEntrySummary[]>([]);
@@ -423,6 +428,7 @@ export function WizardStep2Setup({
         label: newFieldLabel.trim(),
         type: newFieldType,
         required: newFieldRequired,
+        enabled: true,
         ...(newFieldType === "select"
           ? {
               options: newFieldOptions
@@ -440,10 +446,324 @@ export function WizardStep2Setup({
   }
 
   function handleRemoveCustomField(idx: number) {
+    const removed = (formConfig.customFields || [])[idx];
+    if (removed && previewFieldKey === `custom:${removed.key}`) {
+      setPreviewFieldKey(null);
+    }
     setFormConfig({
       ...formConfig,
       customFields: (formConfig.customFields || []).filter((_, i) => i !== idx),
     });
+  }
+
+  function handlePatchCustomField(idx: number, patch: Partial<CustomFormField>) {
+    setFormConfig({
+      ...formConfig,
+      customFields: (formConfig.customFields || []).map((cf, i) =>
+        i === idx ? { ...cf, ...patch } : cf
+      ),
+    });
+  }
+
+  function renderGuestFieldPreview(fieldKey: string, cf?: CustomFormField) {
+    const activeAgencyNames = agencies.filter((a) => a.isActive).map((a) => a.name);
+    const activeSlotLabels = timeSlots.filter((s) => s.isActive).map((s) => s.label);
+
+    return (
+      <div
+        data-testid={`guest-field-preview-${fieldKey}`}
+        className="mt-2 rounded-xl border border-blue-200 bg-white p-3.5 shadow-xs space-y-2"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-wide text-blue-900">
+            Xem trước trên form khách
+          </span>
+          <button
+            type="button"
+            onClick={() => setPreviewFieldKey(null)}
+            className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+          >
+            Đóng preview ✕
+          </button>
+        </div>
+
+        {fieldKey === "fullName" && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-800 mb-1">
+              Họ và tên <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type="text"
+              readOnly
+              value=""
+              placeholder="Nguyễn Văn A"
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-700"
+            />
+          </div>
+        )}
+
+        {fieldKey === "phone" && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-800 mb-1">
+              Số điện thoại <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type="tel"
+              readOnly
+              value=""
+              placeholder="0901234567"
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-700"
+            />
+          </div>
+        )}
+
+        {fieldKey === "email" && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-800 mb-1">
+              Email nhận thiệp mời <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type="email"
+              readOnly
+              value=""
+              placeholder="ten@example.com…"
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-700"
+            />
+          </div>
+        )}
+
+        {fieldKey === "agency" && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-800 mb-1">
+              Sàn / Đại lý phân phối <span className="text-rose-500">*</span>
+            </label>
+            <select
+              disabled
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-700"
+            >
+              <option>
+                — Chọn sàn — ({activeAgencyNames.slice(0, 3).join(", ") || "Chưa có Sàn"})
+              </option>
+            </select>
+          </div>
+        )}
+
+        {fieldKey === "avatar" && (
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-800">
+              Ảnh đại diện của bạn{" "}
+              {formConfig.requireAvatar ? (
+                <span className="text-rose-500">*</span>
+              ) : (
+                <span className="text-[11px] font-normal text-slate-500">(không bắt buộc)</span>
+              )}
+            </label>
+            {formConfig.avatarEnabled === false ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-[11px] text-slate-500">
+                Đang tắt — mục tải ảnh đại diện sẽ ẩn khỏi biểu mẫu công khai.
+              </div>
+            ) : (
+              <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-3 text-center space-y-1">
+                <div className="text-xs font-semibold text-slate-800">
+                  Tải ảnh đại diện lên — kéo thả ảnh vào đây hoặc bấm để chọn
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Ảnh vuông, rõ mặt. JPG/PNG, tối đa 5MB.
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {fieldKey === "saleCode" && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-800 mb-1">
+              Mã nhân viên Sale{" "}
+              {formConfig.requireSaleCode ? (
+                <span className="text-rose-500">*</span>
+              ) : (
+                <span className="text-[11px] font-normal text-slate-500">(tuỳ chọn)</span>
+              )}
+            </label>
+            <input
+              type="text"
+              readOnly
+              value=""
+              placeholder="VD: SALE001"
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-700"
+            />
+          </div>
+        )}
+
+        {fieldKey === "timeSlot" && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-800 mb-1">
+              Khung giờ tham dự <span className="text-rose-500">*</span>
+            </label>
+            <select
+              disabled
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-700"
+            >
+              <option>
+                {activeSlotLabels.length > 0
+                  ? `${activeSlotLabels[0]} (Còn chỗ)`
+                  : "Ca sáng 09:00 (Còn chỗ)"}
+              </option>
+            </select>
+          </div>
+        )}
+
+        {fieldKey === "companions" && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-800 mb-1">
+              Số người đi cùng dự kiến (0–10)
+            </label>
+            <div className="flex items-center gap-2 text-xs text-slate-700">
+              <span className="w-8 h-8 rounded-lg border border-slate-300 bg-slate-50 inline-flex items-center justify-center font-bold">
+                -
+              </span>
+              <span className="w-8 text-center font-bold">0</span>
+              <span className="w-8 h-8 rounded-lg border border-slate-300 bg-slate-50 inline-flex items-center justify-center font-bold">
+                +
+              </span>
+              <span className="text-[11px] text-slate-500">(Hiển thị trong mục Thêm thông tin)</span>
+            </div>
+          </div>
+        )}
+
+        {cf && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-800 mb-1">
+              {cf.label} {cf.required && <span className="text-rose-500">*</span>}
+            </label>
+            {cf.type === "select" ? (
+              <select
+                disabled
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-700"
+              >
+                <option>
+                  -- Chọn {cf.label} -- ({(cf.options || []).join(", ") || "Chưa có lựa chọn"})
+                </option>
+              </select>
+            ) : (
+              <input
+                type={cf.type === "number" ? "number" : "text"}
+                readOnly
+                value=""
+                placeholder={`Nhập ${cf.label}…`}
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-700"
+              />
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderFieldConfigRow(opts: {
+    rowKey: string;
+    id?: string;
+    label: string;
+    description: string;
+    badge?: string;
+    enabled: boolean;
+    enabledDisabled?: boolean;
+    onToggleEnabled?: (next: boolean) => void;
+    required: boolean;
+    requiredDisabled?: boolean;
+    onToggleRequired?: (next: boolean) => void;
+    customField?: CustomFormField;
+    onRemove?: () => void;
+    highlighted?: boolean;
+  }) {
+    const isPreviewOpen = previewFieldKey === opts.rowKey;
+    return (
+      <div
+        key={opts.rowKey}
+        id={opts.id}
+        data-testid={`step2-field-row-${opts.rowKey}`}
+        className={`rounded-xl border p-3 text-xs transition-colors ${
+          opts.highlighted
+            ? "bg-amber-50 border-2 border-amber-400"
+            : "bg-slate-50/70 border-slate-200"
+        }`}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-slate-900">{opts.label}</span>
+              {opts.badge && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
+                  {opts.badge}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500 leading-relaxed">{opts.description}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <label
+              className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
+                opts.enabledDisabled
+                  ? "text-slate-500 cursor-not-allowed"
+                  : "text-slate-700 cursor-pointer"
+              }`}
+            >
+              <input
+                type="checkbox"
+                aria-label={`Bật/Tắt ${opts.label}`}
+                checked={opts.enabled}
+                disabled={opts.enabledDisabled}
+                onChange={(e) => opts.onToggleEnabled?.(e.target.checked)}
+              />
+              <span>Bật/Tắt</span>
+            </label>
+
+            <label
+              className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
+                opts.requiredDisabled
+                  ? "text-slate-500 cursor-not-allowed"
+                  : "text-slate-700 cursor-pointer"
+              }`}
+            >
+              <input
+                type="checkbox"
+                aria-label={`Bắt buộc ${opts.label}`}
+                checked={opts.required}
+                disabled={opts.requiredDisabled}
+                onChange={(e) => opts.onToggleRequired?.(e.target.checked)}
+              />
+              <span>Bắt buộc</span>
+            </label>
+
+            <button
+              type="button"
+              data-testid={`preview-guest-field-btn-${opts.rowKey}`}
+              onClick={() => setPreviewFieldKey(isPreviewOpen ? null : opts.rowKey)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                isPreviewOpen
+                  ? "bg-blue-900 text-white border-blue-900"
+                  : "bg-white text-blue-900 border-blue-200 hover:bg-blue-50"
+              }`}
+            >
+              {isPreviewOpen ? "Ẩn xem trước" : "Xem trên form khách"}
+            </button>
+
+            {opts.onRemove && (
+              <button
+                type="button"
+                onClick={opts.onRemove}
+                className="text-rose-600 text-[11px] font-bold hover:underline cursor-pointer"
+              >
+                Xoá
+              </button>
+            )}
+          </div>
+        </div>
+
+        {isPreviewOpen && renderGuestFieldPreview(opts.rowKey, opts.customField)}
+      </div>
+    );
   }
 
   async function handleUploadInvites(e: React.ChangeEvent<HTMLInputElement>) {
@@ -481,7 +801,11 @@ export function WizardStep2Setup({
   const activeSlotsCount = timeSlots.filter((s) => s.isActive).length;
   const activeAgenciesCount = agencies.filter((a) => a.isActive).length;
   const emptySelectField = (formConfig.customFields || []).find(
-    (cf) => cf.required && cf.type === "select" && (!cf.options || cf.options.length === 0)
+    (cf) =>
+      cf.enabled !== false &&
+      cf.required &&
+      cf.type === "select" &&
+      (!cf.options || cf.options.length === 0)
   );
   const step2Blocker =
     activeAgenciesCount === 0
@@ -507,11 +831,14 @@ export function WizardStep2Setup({
     setCompanionsEnabled(false);
     setFormConfig({
       ...formConfig,
-      requireAgency: false,
+      requireAgency: true,
       requireSaleCode: false,
+      saleCodeEnabled: false,
+      avatarEnabled: true,
+      requireAvatar: false,
       customFields: [],
     });
-    setSectionNotice("Đã điền ví dụ sẵn: chỉ bắt buộc Họ tên và Số điện thoại.");
+    setSectionNotice("Đã điền ví dụ sẵn: giữ 4 trường bắt buộc (khoá) và tắt các trường bổ sung.");
   }
 
   return (
@@ -986,23 +1313,186 @@ export function WizardStep2Setup({
         </div>
       </div>
 
-      {/* 6. Custom Registration Fields (§10.4) */}
+      {/* 6. Custom Registration Fields (§10.3 Bước 2, §10.4) */}
       <div
         id="wizard-step2-customfields"
-        className={`border rounded-xl p-4 space-y-3 ${
+        className={`border rounded-xl p-4 space-y-4 ${
           focusTarget?.section === "customFields"
             ? "border-amber-400 ring-2 ring-amber-200"
             : "border-slate-200"
         }`}
       >
         <div>
-          <h3 className="text-xs font-bold text-slate-900">
-            Trường biểu mẫu đăng ký
-          </h3>
-          <p className="text-[11px] text-slate-500">
-            Họ tên, Số điện thoại, Email, Ảnh đại diện và 3 mục đồng ý riêng biệt (không tick sẵn) là cố định theo quy định:
+          <h3 className="text-xs font-bold text-slate-900">Trường biểu mẫu đăng ký</h3>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Thiết lập từng trường hiển thị trên biểu mẫu công khai. Bấm &ldquo;Xem trên form khách&rdquo; ở mỗi dòng để xem trực tiếp khách hàng sẽ thấy ô gì.
           </p>
-          <ul className="mt-1.5 space-y-1 text-[11px] text-slate-600 list-disc pl-5">
+        </div>
+
+        {/* Nhóm 1: Trường bắt buộc (khoá, không tắt được) */}
+        <div data-testid="step2-required-fields-group" className="space-y-2">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+            Trường bắt buộc (khoá, không tắt được)
+          </div>
+          <div className="space-y-2">
+            {renderFieldConfigRow({
+              rowKey: "fullName",
+              label: "Họ tên",
+              badge: "Khoá",
+              description:
+                "Khách nhập họ và tên đầy đủ (2–100 ký tự) để in lên thiệp mời và hiển thị trên màn chào.",
+              enabled: true,
+              enabledDisabled: true,
+              required: true,
+              requiredDisabled: true,
+            })}
+            {renderFieldConfigRow({
+              rowKey: "phone",
+              label: "Số điện thoại",
+              badge: "Khoá",
+              description:
+                "Khách nhập số điện thoại 10 số (bắt đầu bằng 0) để đối chiếu vé mời và danh sách tham dự.",
+              enabled: true,
+              enabledDisabled: true,
+              required: true,
+              requiredDisabled: true,
+            })}
+            {renderFieldConfigRow({
+              rowKey: "email",
+              label: "Email",
+              badge: "Khoá",
+              description:
+                "Khách nhập địa chỉ email để hệ thống tự động gửi file thiệp mời PNG kèm mã QR.",
+              enabled: true,
+              enabledDisabled: true,
+              required: true,
+              requiredDisabled: true,
+            })}
+            {renderFieldConfigRow({
+              rowKey: "agency",
+              label: "Sàn",
+              badge: "Khoá",
+              description:
+                "Khách chọn Sàn / đơn vị phân phối của mình từ danh sách các Sàn đang hoạt động.",
+              enabled: true,
+              enabledDisabled: true,
+              required: true,
+              requiredDisabled: true,
+            })}
+          </div>
+        </div>
+
+        {/* Nhóm 2: Trường tuỳ chọn */}
+        <div data-testid="step2-optional-fields-group" className="space-y-2 pt-2 border-t border-slate-100">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+            Trường tuỳ chọn
+          </div>
+          <div className="space-y-2">
+            {/* Điều khiển mục ảnh đại diện của bạn ở form khách (§6.3) */}
+            {renderFieldConfigRow({
+              rowKey: "avatar",
+              label: "Ảnh đại diện khách mời",
+              description:
+                "Điều khiển mục 'Ảnh đại diện của bạn' ở form khách: Bắt buộc = khách phải tải ảnh mới đăng ký được; Không bắt buộc = khách có thể tải ảnh hoặc bỏ qua.",
+              enabled: formConfig.avatarEnabled !== false,
+              onToggleEnabled: (next) =>
+                setFormConfig({
+                  ...formConfig,
+                  avatarEnabled: next,
+                  ...(next ? {} : { requireAvatar: false }),
+                }),
+              required: Boolean(formConfig.requireAvatar),
+              onToggleRequired: (next) =>
+                setFormConfig({
+                  ...formConfig,
+                  avatarEnabled: next ? true : formConfig.avatarEnabled ?? true,
+                  requireAvatar: next,
+                }),
+            })}
+
+            {renderFieldConfigRow({
+              rowKey: "saleCode",
+              label: "Mã nhân viên Sale",
+              description:
+                "Sale nhập mã này khi đăng ký — dùng để biết khách của sale nào.",
+              enabled: Boolean(formConfig.saleCodeEnabled ?? formConfig.requireSaleCode),
+              onToggleEnabled: (next) =>
+                setFormConfig({
+                  ...formConfig,
+                  saleCodeEnabled: next,
+                  ...(next ? {} : { requireSaleCode: false }),
+                }),
+              required: Boolean(formConfig.requireSaleCode),
+              onToggleRequired: (next) =>
+                setFormConfig({
+                  ...formConfig,
+                  saleCodeEnabled: next ? true : (formConfig.saleCodeEnabled ?? false),
+                  requireSaleCode: next,
+                }),
+            })}
+
+            {renderFieldConfigRow({
+              rowKey: "timeSlot",
+              label: "Khung giờ tham quan",
+              badge: slotsEnabled ? "Bắt buộc khi bật" : "Đang tắt",
+              description:
+                "Khi bật, form công khai hiện danh sách khung giờ còn chỗ trống để khách chọn 1 khung giờ.",
+              enabled: slotsEnabled,
+              onToggleEnabled: (next) => setSlotsEnabled(next),
+              required: slotsEnabled,
+              requiredDisabled: true,
+            })}
+
+            {renderFieldConfigRow({
+              rowKey: "companions",
+              label: "Số người đi cùng",
+              badge: "Tuỳ chọn 0–10",
+              description:
+                "Khi bật, mục 'Thêm thông tin' trên form công khai cho khách chọn số người đi cùng dự kiến (0–10 người).",
+              enabled: companionsEnabled,
+              onToggleEnabled: (next) => setCompanionsEnabled(next),
+              required: false,
+              requiredDisabled: true,
+            })}
+
+            {(formConfig.customFields || []).map((cf, idx) => {
+              const isFocused =
+                focusTarget?.section === "customFields" && focusTarget?.fieldKey === cf.key;
+              const typeDesc =
+                cf.type === "select"
+                  ? `Khách chọn 1 mục trong danh sách "${cf.label}": ${(cf.options || []).join(", ") || "chưa có lựa chọn"}.`
+                  : cf.type === "number"
+                  ? `Khách nhập giá trị số vào ô "${cf.label}" trong mục Thêm thông tin trên form công khai.`
+                  : `Khách nhập văn bản ngắn vào ô "${cf.label}" trong mục Thêm thông tin trên form công khai.`;
+              return renderFieldConfigRow({
+                rowKey: `custom:${cf.key}`,
+                id: `wizard-step2-field-${cf.key}`,
+                label: cf.label,
+                badge:
+                  cf.type === "select"
+                    ? "Danh sách chọn"
+                    : cf.type === "number"
+                    ? "Số"
+                    : "Văn bản",
+                description: typeDesc,
+                enabled: cf.enabled !== false,
+                onToggleEnabled: (next) => handlePatchCustomField(idx, { enabled: next }),
+                required: Boolean(cf.required),
+                onToggleRequired: (next) => handlePatchCustomField(idx, { required: next }),
+                customField: cf,
+                highlighted: isFocused,
+                onRemove: () => handleRemoveCustomField(idx),
+              });
+            })}
+          </div>
+        </div>
+
+        {/* 3 Mục đồng ý cố định & tuỳ chọn hiển thị phụ */}
+        <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-2">
+          <div className="text-[11px] font-semibold text-slate-700">
+            3 mục đồng ý riêng biệt (không tick sẵn) cố định theo quy định:
+          </div>
+          <ul className="space-y-1 text-[11px] text-slate-600 list-disc pl-5">
             <li>
               <strong>Xử lý dữ liệu cá nhân để tham dự sự kiện</strong> (Bắt buộc) — kèm liên kết Chính sách quyền riêng tư
             </li>
@@ -1013,42 +1503,17 @@ export function WizardStep2Setup({
               <strong>Nhận thông tin về các sự kiện và ưu đãi liên quan từ ban tổ chức</strong> (Tuỳ chọn)
             </li>
           </ul>
-        </div>
-
-        <div className="flex flex-wrap gap-4 text-xs">
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={Boolean(formConfig.requireAgency)}
-              onChange={(e) => setFormConfig({ ...formConfig, requireAgency: e.target.checked })}
-            />
-            <span>Bắt buộc chọn Sàn</span>
-          </label>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={formConfig.showRemainingCapacity !== false}
-              onChange={(e) =>
-                setFormConfig({ ...formConfig, showRemainingCapacity: e.target.checked })
-              }
-            />
-            <span>Hiển thị số chỗ còn lại</span>
-          </label>
-          <div className="space-y-1">
-            <div className="flex items-center">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(formConfig.requireSaleCode)}
-                  onChange={(e) => setFormConfig({ ...formConfig, requireSaleCode: e.target.checked })}
-                />
-                <span>Yêu cầu Mã nhân viên Sale</span>
-              </label>
-              <FieldHelpButton text="Bật nếu bạn muốn thống kê khách đăng ký theo từng nhân viên kinh doanh." />
-            </div>
-            <p className="text-[11px] text-slate-500 pl-6">
-              Sale nhập mã này khi đăng ký — dùng để biết khách của sale nào.
-            </p>
+          <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-4 text-xs">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={formConfig.showRemainingCapacity !== false}
+                onChange={(e) =>
+                  setFormConfig({ ...formConfig, showRemainingCapacity: e.target.checked })
+                }
+              />
+              <span>Hiển thị số chỗ còn lại trên form công khai</span>
+            </label>
           </div>
         </div>
 
@@ -1069,85 +1534,52 @@ export function WizardStep2Setup({
           </p>
         </div>
 
-        {(formConfig.customFields || []).length > 0 && (
-          <div className="space-y-1.5">
-            {formConfig.customFields.map((cf, idx) => {
-              const isFocused =
-                focusTarget?.section === "customFields" && focusTarget?.fieldKey === cf.key;
-              return (
-                <div
-                  key={`${cf.key}-${idx}`}
-                  id={`wizard-step2-field-${cf.key}`}
-                  className={`flex items-center justify-between p-2 rounded-lg text-xs ${
-                    isFocused
-                      ? "bg-amber-50 border-2 border-amber-400"
-                      : "bg-slate-50 border border-slate-100"
-                  }`}
-                >
-                  <div>
-                    <strong>{cf.label}</strong>{" "}
-                    <span className="text-[11px] text-slate-400">
-                      ({cf.type}
-                      {cf.required ? " • Bắt buộc" : ""}
-                      {cf.options?.length ? ` • [${cf.options.join(", ")}]` : ""})
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveCustomField(idx)}
-                    className="text-rose-600 text-[11px] font-bold hover:underline cursor-pointer"
-                  >
-                    Xoá
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
-          <input
-            type="text"
-            value={newFieldLabel}
-            onChange={(e) => setNewFieldLabel(e.target.value)}
-            placeholder="Nhãn trường (VD: Công ty / Ghi chú)"
-            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200"
-          />
-          <select
-            value={newFieldType}
-            onChange={(e) => setNewFieldType(e.target.value as any)}
-            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 bg-white"
-          >
-            <option value="text">Văn bản ngắn</option>
-            <option value="number">Số</option>
-            <option value="select">Danh sách chọn</option>
-          </select>
-          <input
-            type="text"
-            value={newFieldOptions}
-            onChange={(e) => setNewFieldOptions(e.target.value)}
-            disabled={newFieldType !== "select"}
-            placeholder={
-              newFieldType === "select" ? "Các lựa chọn (cách nhau dấu phẩy)" : "Chỉ dùng cho danh sách"
-            }
-            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 disabled:bg-slate-50"
-          />
-          <div className="flex items-center gap-2">
-            <label className="flex items-center gap-1 text-[11px] whitespace-nowrap">
-              <input
-                type="checkbox"
-                checked={newFieldRequired}
-                onChange={(e) => setNewFieldRequired(e.target.checked)}
-              />
-              <span>Bắt buộc</span>
-            </label>
-            <button
-              type="button"
-              onClick={handleAddCustomField}
-              className="flex-1 px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 text-white cursor-pointer"
+        <div className="pt-2 border-t border-slate-100 space-y-2">
+          <div className="text-[11px] font-bold text-slate-700">+ Thêm trường tuỳ chỉnh mới</div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <input
+              type="text"
+              value={newFieldLabel}
+              onChange={(e) => setNewFieldLabel(e.target.value)}
+              placeholder="Nhãn trường (VD: Công ty / Ghi chú)"
+              className="px-2.5 py-2 text-xs rounded-lg border border-slate-200"
+            />
+            <select
+              value={newFieldType}
+              onChange={(e) => setNewFieldType(e.target.value as any)}
+              className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 bg-white"
             >
-              + Thêm trường
-            </button>
+              <option value="text">Văn bản ngắn</option>
+              <option value="number">Số</option>
+              <option value="select">Danh sách chọn</option>
+            </select>
+            <input
+              type="text"
+              value={newFieldOptions}
+              onChange={(e) => setNewFieldOptions(e.target.value)}
+              disabled={newFieldType !== "select"}
+              placeholder={
+                newFieldType === "select" ? "Các lựa chọn (cách nhau dấu phẩy)" : "Chỉ dùng cho danh sách"
+              }
+              className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 disabled:bg-slate-50"
+            />
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-1 text-[11px] whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={newFieldRequired}
+                  onChange={(e) => setNewFieldRequired(e.target.checked)}
+                />
+                <span>Bắt buộc</span>
+              </label>
+              <button
+                type="button"
+                onClick={handleAddCustomField}
+                className="flex-1 px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 text-white cursor-pointer"
+              >
+                + Thêm trường
+              </button>
+            </div>
           </div>
         </div>
       </div>
