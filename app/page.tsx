@@ -2,13 +2,19 @@ import React from "react";
 import { headers } from "next/headers";
 import { permanentRedirect } from "next/navigation";
 import { resolveHostTarget, getAppPathBaseUrl } from "@/lib/saas/host";
+import { isBillingEnabled } from "@/lib/billing/config";
 import { SuspendedView } from "@/components/suspended-view";
 import PublicEventLandingPage from "@/app/e/[eventSlug]/page";
+import PricingPage from "@/app/pricing/page";
 
 export default async function HomePage() {
   const reqHeaders = await headers();
   const host = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
   const resolved = await resolveHostTarget(host);
+
+  if (resolved.kind === "SALES_HOST" && isBillingEnabled()) {
+    return PricingPage();
+  }
 
   if (resolved.kind === "INFEASIBLE_EVENT_SUBDOMAIN" && resolved.eventSlug) {
     const base = (resolved.fallbackBaseUrl || getAppPathBaseUrl()).replace(/\/+$/, "");

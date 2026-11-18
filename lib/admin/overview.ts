@@ -1,6 +1,9 @@
 import { and, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
+import { isBillingEnabled } from "@/lib/billing/config";
+import { now as billingNow, parseBillingDate } from "@/lib/billing/clock";
+import { getBillingStatus, isSelfServeTenant } from "@/lib/billing/plan-catalog";
 
 export interface TenantOverviewAlert {
   id: string;
@@ -41,6 +44,44 @@ export interface TenantAdminOverview {
     canCreateEvent: boolean;
   };
   recentEvents: TenantOverviewEventSummary[];
+  trialBanner?: {
+    show: boolean;
+    daysRemaining: number;
+    planExpiresAt: string;
+  } | null;
+}
+
+async function resolveTrialBanner(tenantId: string): Promise<TenantAdminOverview["trialBanner"]> {
+  if (!isBillingEnabled()) return null;
+  const [tenant] = await db
+    .select({
+      plan: schema.tenants.plan,
+      planExpiresAt: schema.tenants.planExpiresAt,
+      registrationSource: schema.tenants.registrationSource,
+    })
+    .from(schema.tenants)
+    .where(eq(schema.tenants.id, tenantId))
+    .limit(1);
+
+  if (!tenant || !isSelfServeTenant({ ...tenant, hasPaidSubscription: false })) {
+    return null;
+  }
+  const current = billingNow();
+  const status = getBillingStatus({ ...tenant, hasPaidSubscription: false }, current);
+  if (status !== "TRIAL" || !tenant.planExpiresAt) {
+    return null;
+  }
+  const expDate = parseBillingDate(tenant.planExpiresAt);
+  if (!expDate) return null;
+  const daysRemaining = Math.max(
+    0,
+    Math.ceil((expDate.getTime() - current.getTime()) / (24 * 60 * 60 * 1000))
+  );
+  return {
+    show: true,
+    daysRemaining,
+    planExpiresAt: tenant.planExpiresAt,
+  };
 }
 
 function getVietnamHHmm(date: Date): string {
@@ -85,6 +126,7 @@ export async function getTenantAdminOverview(
   role: string
 ): Promise<TenantAdminOverview> {
   const assignedIds = await getAccessibleTenantEventIds(tenantId, userId, role);
+  const trialBanner = await resolveTrialBanner(tenantId);
 
   const emptyResult: TenantAdminOverview = {
     totals: {
@@ -105,6 +147,7 @@ export async function getTenantAdminOverview(
       canCreateEvent: role === "ADMIN" || role === "EVENT_MANAGER",
     },
     recentEvents: [],
+    trialBanner,
   };
 
   if (assignedIds !== null && assignedIds.length === 0) {
@@ -335,5 +378,6 @@ export async function getTenantAdminOverview(
       canCreateEvent: role === "ADMIN" || role === "EVENT_MANAGER",
     },
     recentEvents,
+    trialBanner,
   };
 }

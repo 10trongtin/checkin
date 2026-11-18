@@ -1206,3 +1206,56 @@ export const planPrices = pgTable(
     index("plan_prices_is_active_idx").on(table.isActive),
   ]
 );
+
+// 37. event_tier_prices (Phase 2 Batch 2 §2.6, §9.1 — Giá gói lẻ theo sự kiện, 1 mức SINGLE duy nhất)
+export const eventTierPrices = pgTable(
+  "event_tier_prices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tier: text("tier").notNull().unique().default("SINGLE"),
+    displayName: text("displayName").notNull().default("Lẻ 1 sự kiện"),
+    priceVnd: integer("priceVnd").notNull(),
+    guestCap: integer("guestCap").notNull().default(100),
+    isActive: boolean("isActive").notNull().default(true),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [index("event_tier_prices_is_active_idx").on(table.isActive)]
+);
+
+// 38. trial_signups (Phase 2 Batch 2 §4, §9.1 — Đăng ký dùng thử công khai, chưa có tenantId lúc tạo)
+export const trialSignups = pgTable(
+  "trial_signups",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    email: text("email").notNull(),
+    normalizedEmail: text("normalizedEmail").notNull(),
+    companyName: text("companyName").notNull(),
+    contactName: text("contactName").notNull(),
+    phone: text("phone").notNull(),
+    normalizedPhone: text("normalizedPhone").notNull(),
+    tokenHash: text("tokenHash").notNull().unique(),
+    tokenExpiresAt: timestamp("tokenExpiresAt", { withTimezone: true, mode: "string" }).notNull(),
+    status: text("status").notNull().default("PENDING"), // "PENDING" | "VERIFIED" | "EXPIRED"
+    ipHash: text("ipHash").notNull(),
+    utmSource: text("utmSource"),
+    utmMedium: text("utmMedium"),
+    utmCampaign: text("utmCampaign"),
+    resendCount: integer("resendCount").notNull().default(0),
+    lastResentAt: timestamp("lastResentAt", { withTimezone: true, mode: "string" }),
+    termsVersion: text("termsVersion").notNull().default("DRAFT-0.0"),
+    privacyVersion: text("privacyVersion").notNull().default("DRAFT-0.0"),
+    consentedAt: timestamp("consentedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "set null" }),
+    verifiedAt: timestamp("verifiedAt", { withTimezone: true, mode: "string" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("trial_signups_normalized_email_idx").on(table.normalizedEmail),
+    index("trial_signups_normalized_phone_idx").on(table.normalizedPhone),
+    index("trial_signups_ip_hash_idx").on(table.ipHash),
+    index("trial_signups_status_idx").on(table.status),
+    index("trial_signups_tenant_id_idx").on(table.tenantId),
+  ]
+);

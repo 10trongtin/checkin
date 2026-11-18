@@ -9,6 +9,7 @@ function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token") || "";
   const modeParam = searchParams.get("mode") === "invite" ? "invite" : "reset";
+  const isTrial = searchParams.get("trial") === "1";
 
   const [checking, setChecking] = useState(true);
   const [tokenValid, setTokenValid] = useState(false);
@@ -65,7 +66,7 @@ function ResetPasswordForm() {
 
       setDone(true);
       setTimeout(() => {
-        router.push("/login");
+        router.push(isTrial ? "/login?redirect=%2Fadmin%2Fguide" : "/login");
       }, 1500);
     } catch {
       setError("Không thể kết nối máy chủ.");
@@ -91,7 +92,9 @@ function ResetPasswordForm() {
             {resolvedMode === "invite" ? "Đặt mật khẩu kích hoạt" : "Đặt lại mật khẩu mới"}
           </h1>
           <p className="text-xs text-slate-500">
-            Tối thiểu 10 ký tự, gồm ít nhất 1 chữ hoa, 1 chữ thường và 1 chữ số.
+            {isTrial
+              ? "Đặt mật khẩu cho tài khoản dùng thử để mở Hướng dẫn nhanh và sự kiện mẫu."
+              : "Tối thiểu 10 ký tự, gồm ít nhất 1 chữ hoa, 1 chữ thường và 1 chữ số."}
           </p>
         </div>
 
@@ -130,7 +133,10 @@ function ResetPasswordForm() {
                 ? "Kích hoạt tài khoản và đặt mật khẩu thành công! Đang chuyển sang trang đăng nhập…"
                 : "Đặt lại mật khẩu thành công! Tất cả phiên cũ đã được đăng xuất."}
             </div>
-            <Link href="/login" className="inline-block text-xs font-bold text-blue-900 underline">
+            <Link
+              href={isTrial ? "/login?redirect=%2Fadmin%2Fguide" : "/login"}
+              className="inline-block text-xs font-bold text-blue-900 underline"
+            >
               Đăng nhập ngay
             </Link>
           </div>

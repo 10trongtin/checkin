@@ -29,3 +29,15 @@ export function parseBillingDate(value: string | Date | null | undefined): Date 
 export function addDays(base: Date, days: number): Date {
   return new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
 }
+
+export function addHours(base: Date, hours: number): Date {
+  return new Date(base.getTime() + hours * 60 * 60 * 1000);
+}
+
+export function addSeconds(base: Date, seconds: number): Date {
+  return new Date(base.getTime() + seconds * 1000);
+}
+
+export function nowIso(): string {
+  return now().toISOString();
+}

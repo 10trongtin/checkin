@@ -140,6 +140,11 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
   const [pendingBadgeCount, setPendingBadgeCount] = useState(0);
   const [latestEventId, setLatestEventId] = useState<string | null>(null);
   const [alerts, setAlerts] = useState<TenantOverviewAlert[]>([]);
+  const [trialBanner, setTrialBanner] = useState<{
+    show: boolean;
+    daysRemaining: number;
+    planExpiresAt: string;
+  } | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
   // Restore sidebar collapse preference & auto-collapse on tablet screens (<1024px)
@@ -278,6 +283,11 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
         }
         if (Array.isArray(json.alerts)) {
           setAlerts(json.alerts);
+        }
+        if (json.trialBanner?.show) {
+          setTrialBanner(json.trialBanner);
+        } else {
+          setTrialBanner(null);
         }
       })
       .catch(() => {});
@@ -740,6 +750,21 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
 
         {/* Page Content */}
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 md:pb-8 min-w-0">
+          {trialBanner?.show && (
+            <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="font-semibold text-blue-950">
+                Đang dùng thử miễn phí — Còn{" "}
+                <strong className="font-extrabold">{trialBanner.daysRemaining} ngày</strong>
+              </span>
+              <Link
+                href="/pricing"
+                className="px-3 py-1.5 rounded-lg font-bold text-white shrink-0"
+                style={{ backgroundColor: "#0A2969" }}
+              >
+                Nâng cấp
+              </Link>
+            </div>
+          )}
           {/* System / Tenant Announcements Banner (kept outside sticky header to avoid layout shift — BT-48) */}
           {visibleAnnouncements.length > 0 && (
             <div className="mb-4 space-y-1.5">

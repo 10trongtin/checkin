@@ -81,7 +81,10 @@
 - **CAPTCHA (§16 #7):** Chưa chốt nhà cung cấp $\rightarrow$ tạm dùng persistent rate limit + interface `CaptchaVerifier` chờ `CAPTCHA_PROVIDER`.
 - **GA4 (§16 #9):** Mặc định tắt khi `NEXT_PUBLIC_GA4_MEASUREMENT_ID` / `GA4_API_SECRET` để trống; bật khi user cấu hình biến môi trường.
 
-## 5. Lệch spec ghi nhận ở B2-0 & Gói a
+## 5. Lệch spec & ghi chú cập nhật qua từng gói
 
-- **BT-77 / S4 unit test (`tests/goi-s4-fixes.test.ts`):** Khi chạy baseline Phase 1 trước khi tạo `DECISIONS-LOG.md`, test này fail do thiếu file `DECISIONS-LOG.md` và một số assertion UI S4/P0. Sẽ kiểm tra lại sau khi tạo `DECISIONS-LOG.md`.
+- **BT-77 / S4 unit test (`tests/goi-s4-fixes.test.ts`):** Khi chạy baseline Phase 1 trước khi tạo `DECISIONS-LOG.md`, test này fail do thiếu file `DECISIONS-LOG.md` và một số assertion UI S4/P0.
 - **Môi trường local thiếu `.env.local`:** Các test cần kết nối Postgres (`DATABASE_URL`) không chạy được trực tiếp trên máy local nếu chưa có `.env.local`; các unit test logic thuần + static scan vẫn chạy đầy đủ bằng `vitest`.
+- **Gói b (`0021_billing_trial_signups.sql`):** Tạo thêm bảng `event_tier_prices` (mức duy nhất `SINGLE`, seed `29.000đ` / `100` khách) sớm ngay ở `0021` thay vì chờ Gói c để `B2-01 GET /api/public/pricing` đọc trực tiếp giá gói lẻ từ DB ở Gói b mà không hard-code; Gói c sẽ giữ idempotent (`CREATE TABLE IF NOT EXISTS`) và bổ sung phần đơn hàng `EVENT`.
+- **`BILLING_ENABLED` mặc định `false`:** Giữ nguyên mặc định `false` theo §0.5 sau Gói b; khi `false`, `/pricing`, `/trial`, `B2-01`…`B2-03` trả 404 và trang chủ giữ nguyên Phase 1. Khi bật `BILLING_ENABLED=true` trên Staging, các đường dẫn `/pricing`, `/trial`, `SALES_DOMAIN` và luồng đăng ký thử hoạt động ngay.
+- **Ảnh & Video Demo Gói b:** Đã đưa 5 ảnh chụp staging thực tế (không chứa chữ cấm `LCD` / `duyệt khung giờ`) vào `public/images/screenshots/`; file video demo `public/videos/demo.mp4` chờ quay & duyệt trên staging (§16 #10), trang bán hiện khung poster gọn gàng khi chưa có file MP4.

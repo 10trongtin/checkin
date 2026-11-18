@@ -3,10 +3,12 @@ import { buildEmbedFrameAncestorsHeader } from "@/lib/security/embed-csp";
 import {
   isSaasEnabled,
   isAdminHost,
+  isSalesHost,
   normalizeHost,
   getPrimaryAdminBaseUrl,
   getAppPathBaseUrl,
 } from "@/lib/saas/config";
+import { isBillingEnabled } from "@/lib/billing/config";
 
 const ACCESS_TOKEN_COOKIE = "picity_sb_access_token";
 const REFRESH_TOKEN_COOKIE = "picity_sb_refresh_token";
@@ -309,6 +311,19 @@ export async function middleware(request: NextRequest) {
     request.headers.get("host") ||
     "";
   const host = normalizeHost(rawHost);
+
+  // 0. Dedicated Sales Host routing (§5.1): never place sales landing at bare wildcard SAAS_ROOT_DOMAIN
+  if (isBillingEnabled() && isSalesHost(host)) {
+    if (pathname === "/") {
+      return NextResponse.rewrite(new URL(`/pricing${search}`, request.url));
+    }
+    if (pathname.startsWith("/super") || pathname.startsWith("/api/super")) {
+      if (!isAdminHost(host)) {
+        return new NextResponse(null, { status: 404 });
+      }
+    }
+    return NextResponse.next();
+  }
 
   // 1. SaaS Tier 1 Host-based routing (§17.4, §17.6, §17.8, §19.4.1)
   if (isSaasEnabled() && !isAdminHost(host)) {

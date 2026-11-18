@@ -57,6 +57,7 @@ export async function PATCH(
         error: {
           code: error.code || "INTERNAL_SERVER_ERROR",
           message: error.message || "Lỗi cập nhật sự kiện",
+          ...(error.suggestion ? { suggestion: error.suggestion } : {}),
         },
       },
       { status: error.statusCode || 500 }

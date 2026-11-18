@@ -59,6 +59,7 @@ export async function POST(request: NextRequest) {
         error: {
           code: error.code || "INTERNAL_SERVER_ERROR",
           message: error.message || "Lỗi tạo sự kiện mới",
+          ...(error.suggestion ? { suggestion: error.suggestion } : {}),
         },
       },
       { status: error.statusCode || 500 }

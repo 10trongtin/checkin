@@ -4,16 +4,19 @@ import { and, eq, ne } from "drizzle-orm";
 import {
   isSaasEnabled,
   isAdminHost,
+  isSalesHost,
   normalizeHost,
   extractSubdomainSlug,
   getAppPathBaseUrl,
 } from "./config";
+import { isBillingEnabled } from "@/lib/billing/config";
 import { isWildcardSubdomainReady } from "@/lib/super/system-settings";
 
 export * from "./config";
 
 export type HostKind =
   | "ADMIN_HOST"
+  | "SALES_HOST"
   | "EVENT_SUBDOMAIN"
   | "INFEASIBLE_EVENT_SUBDOMAIN"
   | "EVENT_CUSTOM_DOMAIN"
@@ -79,6 +82,19 @@ export async function resolveHostTarget(
 ): Promise<ResolvedHostTarget> {
   const host = normalizeHost(rawHost);
   const saasEnabled = isSaasEnabled();
+
+  if (isBillingEnabled() && isSalesHost(host)) {
+    return {
+      kind: "SALES_HOST",
+      saasEnabled,
+      host,
+      tenantId: null,
+      tenantSlug: null,
+      tenantStatus: null,
+      eventId: null,
+      eventSlug: null,
+    };
+  }
 
   if (!saasEnabled) {
     return {

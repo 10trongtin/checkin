@@ -24,6 +24,10 @@ import * as XLSX from "xlsx";
 import { randomBytes, randomUUID } from "crypto";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
 import { maskPhone } from "@/lib/checkin/service";
+import {
+  isReservedEventSlug,
+  suggestNonReservedSlug,
+} from "@/lib/saas/config";
 import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
 
 export interface CreateEventInput {
@@ -124,6 +128,36 @@ export function slugify(text: string): string {
     .replace(/[đĐ]/g, "d")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Resolves and validates an event slug against the single reserved-slug constant (§5.1).
+ * Throws 422 SLUG_RESERVED when caller explicitly enters a reserved slug; suffixes auto-generated slugs.
+ */
+function resolveEventSlugOrThrow(
+  explicitSlug: string | undefined,
+  fallbackText: string
+): string {
+  const rawExplicit = explicitSlug ? explicitSlug.trim().toLowerCase() : "";
+  const candidate = rawExplicit ? slugify(rawExplicit) : slugify(fallbackText);
+
+  if (rawExplicit && (isReservedEventSlug(rawExplicit) || isReservedEventSlug(candidate))) {
+    const base = isReservedEventSlug(rawExplicit) ? rawExplicit : candidate;
+    const suggested = suggestNonReservedSlug(base);
+    const error: any = new Error(
+      `Đường dẫn "${base}" thuộc từ khoá dành riêng của hệ thống. Gợi ý: "${suggested}".`
+    );
+    error.statusCode = 422;
+    error.code = "SLUG_RESERVED";
+    error.suggestion = suggested;
+    throw error;
+  }
+
+  if (isReservedEventSlug(candidate)) {
+    return suggestNonReservedSlug(candidate);
+  }
+
+  return candidate;
 }
 
 /**
@@ -421,8 +455,8 @@ export async function createAdminEvent(
   const presetKey = input.presetKey || "SU_KIEN_MO";
   const preset = EVENT_PRESETS[presetKey] || EVENT_PRESETS.SU_KIEN_MO;
 
-  // Slug generation with collision avoidance
-  let slug = input.slug ? slugify(input.slug) : slugify(input.name);
+  // Slug generation with reserved slug check (§5.1) + collision avoidance
+  let slug = resolveEventSlugOrThrow(input.slug, input.name);
   if (!slug) slug = `su-kien-${Date.now()}`;
 
   const existingSlug = await db
@@ -681,8 +715,8 @@ export async function cloneAdminEvent(
     throw error;
   }
 
-  // Slug generation
-  let slug = input.slug ? slugify(input.slug) : slugify(input.name);
+  // Slug generation with reserved slug check (§5.1)
+  let slug = resolveEventSlugOrThrow(input.slug, input.name);
   if (!slug) slug = `${src.slug}-copy-${Date.now()}`;
 
   const existingSlug = await db
@@ -1014,7 +1048,9 @@ export async function updateAdminEvent(
   };
 
   if (input.name !== undefined) updateData.name = input.name;
-  if (input.slug !== undefined) updateData.slug = slugify(input.slug);
+  if (input.slug !== undefined) {
+    updateData.slug = resolveEventSlugOrThrow(input.slug, existing.name);
+  }
   if (input.description !== undefined) updateData.description = input.description;
   if (input.startsAt !== undefined) updateData.startsAt = new Date(input.startsAt).toISOString();
   if (input.endsAt !== undefined) updateData.endsAt = new Date(input.endsAt).toISOString();

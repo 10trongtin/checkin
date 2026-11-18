@@ -8,6 +8,46 @@ export function isSaasEnabled(): boolean {
 }
 
 /**
+ * Single source of truth for reserved event slugs (§5.1, test P2-21).
+ * Shared by event creation/update validation and subdomain/path routing.
+ */
+export const RESERVED_EVENT_SLUGS = [
+  "pricing",
+  "admin",
+  "www",
+  "api",
+  "super",
+  "login",
+  "billing",
+  "trial",
+  "checkout",
+  "webhook",
+  "static",
+  "_next",
+  "favicon.ico",
+  "privacy",
+  "forgot-password",
+  "reset-password",
+  "verify-email",
+  "suspended",
+  "features",
+  "faq",
+  "contact",
+] as const;
+
+const RESERVED_EVENT_SLUG_SET = new Set<string>(RESERVED_EVENT_SLUGS);
+
+export function isReservedEventSlug(rawSlug: string | null | undefined): boolean {
+  if (!rawSlug) return false;
+  return RESERVED_EVENT_SLUG_SET.has(rawSlug.trim().toLowerCase());
+}
+
+export function suggestNonReservedSlug(slug: string): string {
+  const clean = slug.replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "su-kien";
+  return `${clean}-su-kien`;
+}
+
+/**
  * Normalizes a Host header or URL hostname (lowercase, strips protocol, path, port, trailing dot).
  */
 export function normalizeHost(rawHost: string | null | undefined): string {
@@ -44,6 +84,24 @@ export function getSaasRootDomain(): string | null {
   if (!raw) return null;
   const normalized = normalizeHost(raw);
   return normalized || null;
+}
+
+/**
+ * Dedicated sales marketing hostname (§5.1, §16 #3).
+ * Defaults to `www.checkin.picity.vn`; never overlaps bare SAAS_ROOT_DOMAIN.
+ */
+export function getSalesDomain(): string {
+  return normalizeHost(process.env.SALES_DOMAIN) || "www.checkin.picity.vn";
+}
+
+export function isSalesHost(rawHost: string | null | undefined): boolean {
+  const host = normalizeHost(rawHost);
+  if (!host) return false;
+  const rootDomain = getSaasRootDomain();
+  if (rootDomain && host === rootDomain) {
+    return false;
+  }
+  return host === getSalesDomain();
 }
 
 export function getDomainCnameTarget(): string {
@@ -102,8 +160,8 @@ export function extractSubdomainSlug(rawHost: string | null | undefined): string
   }
 
   const label = host.slice(0, host.length - suffix.length);
-  // Single subdomain label only (no nested dots), valid slug characters
-  if (!label || label.includes(".") || !/^[a-z0-9-]+$/.test(label)) {
+  // Single subdomain label only (no nested dots), valid slug characters, never a reserved slug (§5.1)
+  if (!label || label.includes(".") || !/^[a-z0-9-]+$/.test(label) || isReservedEventSlug(label)) {
     return null;
   }
 
