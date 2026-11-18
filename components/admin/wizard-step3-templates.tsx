@@ -11,7 +11,7 @@ import {
   SystemInvitationTemplateKey,
 } from "@/lib/templates";
 import { CustomInvitationEditor } from "./custom-invitation-editor";
-import { WizardExampleBar, FieldHelpButton } from "./wizard-example-bar";
+import { WizardExampleBar, WizardExampleBanner, FieldHelpButton } from "./wizard-example-bar";
 
 export interface WizardTemplateItem {
   id: string;
@@ -60,6 +60,35 @@ interface WizardStep3TemplatesProps {
   onTemplateChanged: () => void;
 }
 
+type TemplateStyleCategory = "Sang trọng" | "Hiện đại" | "Tối giản" | "Lễ hội";
+
+const STYLE_FILTER_OPTIONS: Array<"Tất cả" | TemplateStyleCategory> = [
+  "Tất cả",
+  "Sang trọng",
+  "Hiện đại",
+  "Tối giản",
+  "Lễ hội",
+];
+
+const REMINDER_PRESETS: Array<{ label: string; text: string }> = [
+  {
+    label: "Mặc định (Nhắc giờ & QR)",
+    text: "Kính mời Quý khách tham dự sự kiện đúng giờ. Vui lòng xuất trình mã QR trên thiệp mời tại quầy lễ tân để check-in nhanh.",
+  },
+  {
+    label: "Nhắc trước 24 giờ",
+    text: "Còn 24 giờ nữa sự kiện sẽ mở cửa đón khách. Quý khách nhớ lưu sẵn thiệp mời kèm mã QR để check-in nhanh tại sảnh nhé!",
+  },
+  {
+    label: "Nhắc trước 3 giờ",
+    text: "Sự kiện sắp bắt đầu sau 3 giờ nữa. Hẹn gặp Quý khách tại quầy đón tiếp — chỉ cần đưa mã QR cho lễ tân quét vé.",
+  },
+  {
+    label: "Ngắn gọn (VIP)",
+    text: "Trân trọng đón tiếp Quý khách hôm nay. Vui lòng mang theo mã QR check-in ưu tiên tại cổng đón khách sự kiện.",
+  },
+];
+
 const TEMPLATE_VISUALS: Record<
   string,
   {
@@ -70,6 +99,7 @@ const TEMPLATE_VISUALS: Record<
     label: string;
     subtitle: string;
     desc: string;
+    styleCategory: TemplateStyleCategory;
   }
 > = {
   "navy-sang-trong": {
@@ -80,6 +110,7 @@ const TEMPLATE_VISUALS: Record<
     label: "Navy sang trọng",
     subtitle: "THIỆP MỜI THAM DỰ",
     desc: "Nền Navy Picity sang trọng, viền vàng kim (Mặc định)",
+    styleCategory: "Sang trọng",
   },
   "hien-dai-cyan": {
     bg: "linear-gradient(180deg, #F8FAFC 0%, #EDF2F7 100%)",
@@ -89,6 +120,7 @@ const TEMPLATE_VISUALS: Record<
     label: "Hiện đại Cyan",
     subtitle: "E-TICKET • THIỆP ĐIỆN TỬ",
     desc: "Nền sáng hiện đại, điểm nhấn Cyan trẻ trung",
+    styleCategory: "Hiện đại",
   },
   "toi-gian": {
     bg: "#FFFFFF",
@@ -98,6 +130,7 @@ const TEMPLATE_VISUALS: Record<
     label: "Tối giản",
     subtitle: "INVITATION CARD",
     desc: "Trắng tối giản, tập trung vào tên khách & QR",
+    styleCategory: "Tối giản",
   },
   "le-hoi": {
     bg: "linear-gradient(145deg, #1E3A8A 0%, #0A2969 55%, #061536 100%)",
@@ -107,6 +140,7 @@ const TEMPLATE_VISUALS: Record<
     label: "Lễ hội / Mở bán",
     subtitle: "TRÂN TRỌNG KÍNH MỜI",
     desc: "Không khí lễ hội mở bán, điểm nhấn hổ phách",
+    styleCategory: "Lễ hội",
   },
   "vang-kim": {
     bg: "linear-gradient(180deg, #0A224E 0%, #05122C 100%)",
@@ -116,6 +150,7 @@ const TEMPLATE_VISUALS: Record<
     label: "Vàng kim",
     subtitle: "THIỆP MỜI VIP • LỄ MỞ BÁN",
     desc: "Nền navy đậm & chữ vàng kim, hợp lễ mở bán cao cấp",
+    styleCategory: "Sang trọng",
   },
   "xanh-reu": {
     bg: "linear-gradient(180deg, #0B3B2E 0%, #052019 100%)",
@@ -125,6 +160,7 @@ const TEMPLATE_VISUALS: Record<
     label: "Xanh rêu",
     subtitle: "TRÂN TRỌNG KÍNH MỜI",
     desc: "Xanh rêu Emerald trầm ấm, điểm nhấn vàng đồng",
+    styleCategory: "Sang trọng",
   },
   "trang-toi-gian": {
     bg: "#FFFFFF",
@@ -134,6 +170,7 @@ const TEMPLATE_VISUALS: Record<
     label: "Trắng tối giản",
     subtitle: "E-INVITATION • THIỆP MỜI",
     desc: "Trắng tối giản viền mảnh, thanh lịch và hiện đại",
+    styleCategory: "Tối giản",
   },
   "gradient-hoang-hon": {
     bg: "linear-gradient(160deg, #1E1B4B 0%, #4C1D4F 55%, #7C2D12 100%)",
@@ -143,6 +180,7 @@ const TEMPLATE_VISUALS: Record<
     label: "Gradient hoàng hôn",
     subtitle: "SPECIAL INVITATION",
     desc: "Chuyển sắc hoàng hôn ấm áp, phong cách trẻ trung",
+    styleCategory: "Hiện đại",
   },
   "hong-pastel": {
     bg: "linear-gradient(180deg, #FFF5F7 0%, #FCE7F3 100%)",
@@ -152,6 +190,7 @@ const TEMPLATE_VISUALS: Record<
     label: "Hồng pastel",
     subtitle: "THIỆP MỜI THAM DỰ",
     desc: "Hồng phấn nhẹ nhàng, tinh tế và trang nhã",
+    styleCategory: "Tối giản",
   },
 };
 
@@ -167,12 +206,12 @@ function MiniCardPreview({
   const vis = TEMPLATE_VISUALS[templateKey] || TEMPLATE_VISUALS["navy-sang-trong"];
   return (
     <div
-      className="rounded-xl p-3 flex flex-col items-center justify-between text-center shadow-inner"
+      className="rounded-xl p-3.5 flex flex-col items-center justify-between text-center shadow-inner"
       style={{
         background: vis.bg,
         color: vis.text,
         border: `2px solid ${vis.border || vis.accent}`,
-        minHeight: "152px",
+        minHeight: "190px",
       }}
     >
       <div className="space-y-1">
@@ -182,17 +221,17 @@ function MiniCardPreview({
         >
           {vis.subtitle}
         </div>
-        <div className="text-[11px] font-bold leading-snug line-clamp-2">
+        <div className="text-xs font-bold leading-snug line-clamp-2">
           {eventName || "Tên sự kiện"}
         </div>
       </div>
 
       <div className="my-2">
         <div className="text-xs font-extrabold">Nguyễn Văn A (Mẫu)</div>
-        <div className="text-[9px] opacity-80 line-clamp-1">{location || "Địa điểm sự kiện"}</div>
+        <div className="text-[10px] opacity-80 line-clamp-1">{location || "Địa điểm sự kiện"}</div>
       </div>
 
-      <div className="px-2 py-1 rounded bg-white text-[9px] font-mono font-bold text-slate-900">
+      <div className="px-2.5 py-1 rounded bg-white text-[10px] font-mono font-bold text-slate-900">
         [QR] PCT-8888
       </div>
     </div>
@@ -264,6 +303,13 @@ export function WizardStep3Templates({
     ok: boolean;
     message: string;
   } | null>(null);
+  const [step3UsingExample, setStep3UsingExample] = useState(false);
+  const [styleFilter, setStyleFilter] = useState<"Tất cả" | TemplateStyleCategory>("Tất cả");
+  const [fullPreviewTemplate, setFullPreviewTemplate] = useState<WizardTemplateItem | null>(null);
+  const [reminderMessage, setReminderMessage] = useState<string>(REMINDER_PRESETS[0].text);
+  const [selectedReminderPreset, setSelectedReminderPreset] = useState<string>(
+    REMINDER_PRESETS[0].label
+  );
 
   async function handleSendTestEmailToMe() {
     if (!eventId) {
@@ -583,8 +629,31 @@ function doPost(e) {
     }
     setReminder24h(true);
     setReminder3h(true);
+    setReminderMessage(REMINDER_PRESETS[0].text);
+    setSelectedReminderPreset(REMINDER_PRESETS[0].label);
     setIntegrationEnabled(false);
+    setStep3UsingExample(true);
   }
+
+  const allTemplateItems: WizardTemplateItem[] =
+    templates.length > 0
+      ? templates
+      : Object.keys(TEMPLATE_VISUALS).map((k) => ({
+          id: k,
+          key: k as any,
+          name: TEMPLATE_VISUALS[k].label,
+          previewImageUrl: null,
+          width: 1080,
+          height: 1350,
+        }));
+
+  const visibleTemplates =
+    styleFilter === "Tất cả"
+      ? allTemplateItems
+      : allTemplateItems.filter((tmpl) => {
+          const vis = TEMPLATE_VISUALS[tmpl.key] || TEMPLATE_VISUALS["navy-sang-trong"];
+          return vis.styleCategory === styleFilter;
+        });
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-6 md:p-8 shadow-xs space-y-6">
@@ -602,7 +671,23 @@ function doPost(e) {
         />
       </div>
 
-      {/* Template Lock Banner (§19.2) */}
+      <WizardExampleBanner
+        show={step3UsingExample}
+        disabled={loading}
+        onClearExample={() => {
+          if (!isTemplateLocked && defaultFirstTemplate) {
+            setTemplateMode("SYSTEM");
+            setSelectedTemplateId(defaultFirstTemplate.id);
+            setSelectedTemplateKey(defaultFirstTemplate.key);
+          }
+          setReminder24h(true);
+          setReminder3h(false);
+          setReminderMessage("");
+          setStep3UsingExample(false);
+        }}
+      />
+
+      {/* Template Lock Banner */}
       {isTemplateLocked && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-xs text-amber-950 space-y-1">
@@ -640,28 +725,44 @@ function doPost(e) {
         </div>
       )}
 
-      {/* Template Grid (#24) */}
-      <div>
-        <label className="block text-xs font-bold text-slate-700 mb-2">
-          Chọn mẫu thiệp mời điện tử (#24)
-        </label>
+      {/* Template Grid & Filters (U4.4) */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="block text-xs font-bold text-slate-700">
+            Chọn mẫu thiệp mời điện tử
+          </label>
+          <div
+            data-testid="step3-template-style-filters"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {STYLE_FILTER_OPTIONS.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setStyleFilter(cat)}
+                className={`px-3 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                  styleFilter === cat
+                    ? "bg-[#0A2969] text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {templateMode === "SYSTEM" && !selectedTemplateId && !selectedTemplateKey && (
-          <div className="mb-3 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
+          <div className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
             Chưa chọn mẫu thiệp — bấm vào 1 mẫu để chọn.
           </div>
         )}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {(templates.length > 0
-            ? templates
-            : Object.keys(TEMPLATE_VISUALS).map((k) => ({
-                id: k,
-                key: k as any,
-                name: TEMPLATE_VISUALS[k].label,
-                previewImageUrl: null,
-                width: 1080,
-                height: 1350,
-              }))
-          ).map((tmpl) => {
+
+        <div
+          data-testid="step3-template-grid"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
+        >
+          {visibleTemplates.map((tmpl) => {
             const isSelected =
               templateMode === "SYSTEM" &&
               (tmpl.id === selectedTemplateId ||
@@ -669,37 +770,99 @@ function doPost(e) {
             const vis = TEMPLATE_VISUALS[tmpl.key] || TEMPLATE_VISUALS["navy-sang-trong"];
 
             return (
-              <button
+              <div
                 key={tmpl.id}
-                type="button"
-                disabled={isTemplateLocked}
-                onClick={() => {
-                  if (isTemplateLocked) return;
-                  setTemplateMode("SYSTEM");
-                  setSelectedTemplateId(tmpl.id);
-                  setSelectedTemplateKey(tmpl.key);
-                }}
-                className={`text-left p-3 rounded-xl border-2 transition-all space-y-2 ${
+                className={`p-3 rounded-xl border-2 transition-all flex flex-col justify-between space-y-2.5 ${
                   isSelected
                     ? "border-blue-900 bg-blue-50/40 ring-2 ring-blue-200"
-                    : "border-slate-200 hover:border-slate-300"
-                } ${isTemplateLocked ? "opacity-80 cursor-not-allowed" : "cursor-pointer"}`}
+                    : "border-slate-200 hover:border-slate-300 bg-white"
+                } ${isTemplateLocked ? "opacity-80" : ""}`}
               >
-                <MiniCardPreview templateKey={tmpl.key} eventName={eventName} location={location} />
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-900">{tmpl.name}</span>
-                    {isSelected && (
-                      <span className="text-[10px] font-bold text-blue-900">✓ Đang chọn</span>
-                    )}
+                <button
+                  type="button"
+                  disabled={isTemplateLocked}
+                  onClick={() => {
+                    if (isTemplateLocked) return;
+                    setTemplateMode("SYSTEM");
+                    setSelectedTemplateId(tmpl.id);
+                    setSelectedTemplateKey(tmpl.key);
+                  }}
+                  className={`text-left space-y-2 w-full ${
+                    isTemplateLocked ? "cursor-not-allowed" : "cursor-pointer"
+                  }`}
+                >
+                  <MiniCardPreview templateKey={tmpl.key} eventName={eventName} location={location} />
+                  <div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-bold text-slate-900">{tmpl.name}</span>
+                      {isSelected ? (
+                        <span className="text-[10px] font-bold text-blue-900 shrink-0">
+                          ✓ Đang chọn
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                          {vis.styleCategory}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-0.5 line-clamp-2">{vis.desc}</p>
                   </div>
-                  <p className="text-[10px] text-slate-500 mt-0.5">{vis.desc}</p>
+                </button>
+                <div className="pt-1 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFullPreviewTemplate(tmpl)}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  >
+                    🔍 Xem kích thước lớn
+                  </button>
                 </div>
-              </button>
+              </div>
             );
           })}
+        </div>
 
-          {/* Option 5: Hình thiết kế sẵn (CUSTOM_IMAGE — 1080x1350) */}
+        {/* Prominent Custom Template CTA (U4.4) */}
+        <div
+          data-testid="step3-custom-template-cta"
+          className={`rounded-2xl border-2 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-all ${
+            templateMode === "CUSTOM_IMAGE"
+              ? "border-blue-900 bg-blue-50/40 ring-2 ring-blue-200"
+              : "border-dashed border-slate-300 bg-slate-50/70 hover:border-slate-400"
+          }`}
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div
+              className="w-16 h-20 rounded-xl border border-slate-300 bg-white shrink-0 flex items-center justify-center overflow-hidden"
+              style={
+                customBackgroundUrl
+                  ? {
+                      backgroundImage: `url(${customBackgroundUrl})`,
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
+                    }
+                  : undefined
+              }
+            >
+              {!customBackgroundUrl && <span className="text-xl">🖼️</span>}
+            </div>
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-slate-900">
+                  Dùng thiệp do bạn tự thiết kế
+                </span>
+                {templateMode === "CUSTOM_IMAGE" && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-900 text-white">
+                    ✓ Đang chọn
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-600">
+                Tải file ảnh thiết kế sẵn (1080 × 1350px) từ Canva/Photoshop và kéo-thả vị trí họ tên, Sàn, mã QR trực tiếp.
+              </p>
+            </div>
+          </div>
+
           <button
             type="button"
             disabled={isTemplateLocked}
@@ -707,40 +870,15 @@ function doPost(e) {
               if (isTemplateLocked) return;
               setTemplateMode("CUSTOM_IMAGE");
             }}
-            className={`text-left p-3 rounded-xl border-2 transition-all space-y-2 ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
               templateMode === "CUSTOM_IMAGE"
-                ? "border-blue-900 bg-blue-50/40 ring-2 ring-blue-200"
-                : "border-slate-200 hover:border-slate-300"
-            } ${isTemplateLocked ? "opacity-80 cursor-not-allowed" : "cursor-pointer"}`}
+                ? "bg-[#0A2969] text-white"
+                : "bg-white border border-blue-900 text-blue-900 hover:bg-blue-50"
+            }`}
           >
-            <div
-              className="rounded-xl p-3 flex flex-col items-center justify-center text-center border-2 border-dashed border-slate-300 bg-white relative overflow-hidden"
-              style={{
-                minHeight: "152px",
-                backgroundImage: customBackgroundUrl ? `url(${customBackgroundUrl})` : undefined,
-                backgroundSize: "cover",
-                backgroundPosition: "center",
-              }}
-            >
-              {!customBackgroundUrl && (
-                <div className="space-y-1">
-                  <div className="text-lg">🖼️</div>
-                  <div className="text-[11px] font-bold text-slate-800">1080 × 1350</div>
-                  <div className="text-[9px] text-slate-500">Tải ảnh hoặc khung trắng</div>
-                </div>
-              )}
-            </div>
-            <div>
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-900">Hình thiết kế sẵn</span>
-                {templateMode === "CUSTOM_IMAGE" && (
-                  <span className="text-[10px] font-bold text-blue-900">✓ Đang chọn</span>
-                )}
-              </div>
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                Tải file thiết kế 1080×1350 và kéo-thả vị trí tên, Sàn, QR
-              </p>
-            </div>
+            {templateMode === "CUSTOM_IMAGE"
+              ? "Đang dùng thiệp tự thiết kế"
+              : "Dùng thiệp do bạn tự thiết kế →"}
           </button>
         </div>
       </div>
@@ -759,8 +897,8 @@ function doPost(e) {
         />
       )}
 
-      {/* Reminders (§25.7) */}
-      <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
+      {/* Reminders & Preview (U4.4) */}
+      <div className="border border-slate-200 rounded-xl p-4 space-y-3.5">
         <div className="text-xs font-bold text-slate-900">Email nhắc lịch tự động</div>
         <div className="flex flex-wrap gap-4 text-xs">
           <label className="flex items-center gap-2 cursor-pointer">
@@ -780,6 +918,83 @@ function doPost(e) {
             <span>Nhắc trước giờ mở cửa 3 giờ</span>
           </label>
         </div>
+
+        {(reminder24h || reminder3h) && (
+          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-7 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-slate-700">
+                  Nội dung lời nhắc (tối đa 160 ký tự)
+                </label>
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-semibold text-slate-600">
+                    Mẫu lời nhắc:
+                  </label>
+                  <select
+                    data-testid="step3-reminder-preset-select"
+                    value={selectedReminderPreset}
+                    onChange={(e) => {
+                      const chosen = REMINDER_PRESETS.find((p) => p.label === e.target.value);
+                      setSelectedReminderPreset(e.target.value);
+                      if (chosen) {
+                        setReminderMessage(chosen.text.slice(0, 160));
+                      }
+                    }}
+                    className="px-2.5 py-1 text-[11px] rounded-lg border border-slate-200 bg-white font-semibold text-slate-800"
+                  >
+                    {REMINDER_PRESETS.map((preset) => (
+                      <option key={preset.label} value={preset.label}>
+                        {preset.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <textarea
+                rows={3}
+                maxLength={160}
+                value={reminderMessage}
+                onChange={(e) => setReminderMessage(e.target.value.slice(0, 160))}
+                placeholder="Nhập lời nhắc ngắn gửi khách trước giờ mở cửa..."
+                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
+              />
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-500">
+                  Gợi ý: giữ ngắn gọn dưới 160 ký tự để hiển thị trọn vẹn trên thông báo điện thoại.
+                </span>
+                <span
+                  data-testid="step3-reminder-char-count"
+                  className={`font-mono font-bold shrink-0 ${
+                    reminderMessage.length >= 150 ? "text-amber-700" : "text-slate-600"
+                  }`}
+                >
+                  {reminderMessage.length}/160
+                </span>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5">
+              <div
+                data-testid="step3-reminder-phone-preview"
+                className="mx-auto max-w-[260px] rounded-2xl border-2 border-slate-800 bg-slate-900 p-3 text-white shadow-md space-y-2"
+              >
+                <div className="flex items-center justify-between text-[10px] text-slate-300 border-b border-slate-700 pb-1.5">
+                  <span className="font-bold">📩 Tin nhắc sự kiện</span>
+                  <span>09:00</span>
+                </div>
+                <div className="rounded-xl bg-white text-slate-800 p-2.5 text-[11px] leading-relaxed space-y-1">
+                  <div className="font-bold text-[#0A2969] truncate">
+                    {eventName || "Sự kiện của bạn"}
+                  </div>
+                  <p className="text-slate-700 break-words">
+                    {reminderMessage ||
+                      "Kính mời Quý khách tham dự sự kiện đúng giờ và mang theo mã QR."}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Integration / Webhook Push (§25.8) */}
@@ -962,9 +1177,9 @@ function doPost(e) {
           ) : (
             <span
               data-testid="step3-email-gate-badge"
-              className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800"
+              className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 border border-slate-200 text-slate-700"
             >
-              Chưa kiểm tra gửi email
+              Nên gửi thử 1 email trước khi mở đăng ký
             </span>
           )}
         </div>
@@ -1085,7 +1300,10 @@ function doPost(e) {
         )}
       </div>
 
-      <div className="pt-4 border-t border-slate-100 space-y-2">
+      <div
+        data-testid="wizard-sticky-footer-step3"
+        className="sticky bottom-0 z-30 -mx-6 -mb-6 md:-mx-8 md:-mb-8 px-6 md:px-8 py-4 bg-white/95 backdrop-blur-sm border-t border-slate-200 rounded-b-2xl space-y-2"
+      >
         {step3Blocker && (
           <div className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
             {step3Blocker}
@@ -1094,7 +1312,7 @@ function doPost(e) {
         <p className="text-[11px] text-slate-500 text-right">
           Tiếp theo: chọn màn chào và lễ tân.
         </p>
-        <div className="flex justify-between">
+        <div className="flex justify-between items-center gap-3">
           <button
             type="button"
             onClick={onPrev}
@@ -1117,6 +1335,105 @@ function doPost(e) {
           </button>
         </div>
       </div>
+
+      {/* Full-size System Template Preview Modal (U4.4) */}
+      {fullPreviewTemplate && (
+        <div
+          data-testid="step3-template-full-preview-modal"
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Xem thiệp kích thước lớn — {fullPreviewTemplate.name}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Dữ liệu thật của sự kiện kết hợp tên khách mẫu
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFullPreviewTemplate(null)}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-slate-600 cursor-pointer"
+              >
+                Đóng ✕
+              </button>
+            </div>
+
+            {(() => {
+              const vis =
+                TEMPLATE_VISUALS[fullPreviewTemplate.key] || TEMPLATE_VISUALS["navy-sang-trong"];
+              return (
+                <div
+                  className="rounded-2xl p-6 flex flex-col items-center justify-between text-center shadow-lg mx-auto aspect-[4/5]"
+                  style={{
+                    background: vis.bg,
+                    color: vis.text,
+                    border: `3px solid ${vis.border || vis.accent}`,
+                  }}
+                >
+                  <div className="space-y-1.5 w-full">
+                    <div
+                      className="text-[11px] font-bold tracking-[0.2em] uppercase"
+                      style={{ color: vis.accent }}
+                    >
+                      {vis.subtitle}
+                    </div>
+                    <div className="text-lg font-extrabold leading-snug">
+                      {eventName || "Tên sự kiện"}
+                    </div>
+                    <div className="text-xs opacity-85">
+                      {eventDateTime || "09:00 — Theo lịch sự kiện"}
+                    </div>
+                    <div className="text-xs opacity-85">{location || "Địa điểm sự kiện"}</div>
+                  </div>
+
+                  <div className="my-4 py-3 px-4 rounded-xl border border-current/20 w-full space-y-1">
+                    <div className="text-[10px] uppercase tracking-wider opacity-75">
+                      Trân trọng kính mời
+                    </div>
+                    <div className="text-xl font-black">Nguyễn Văn A (Mẫu)</div>
+                    <div className="text-xs opacity-90">Sàn Picity • Khách VIP</div>
+                  </div>
+
+                  <div className="bg-white text-slate-900 rounded-xl px-4 py-3 shadow-sm space-y-1">
+                    <div className="w-20 h-20 mx-auto border-2 border-slate-900 rounded-lg flex items-center justify-center font-mono text-xs font-bold">
+                      [MÃ QR]
+                    </div>
+                    <div className="font-mono text-xs font-bold text-[#0A2969]">PCT-8888</div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setFullPreviewTemplate(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                Đóng
+              </button>
+              {!isTemplateLocked && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTemplateMode("SYSTEM");
+                    setSelectedTemplateId(fullPreviewTemplate.id);
+                    setSelectedTemplateKey(fullPreviewTemplate.key);
+                    setFullPreviewTemplate(null);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
+                  style={{ backgroundColor: "#0A2969" }}
+                >
+                  Chọn mẫu thiệp này
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 4-Step Template Change Modal (§19.2) */}
       {modalOpen && (

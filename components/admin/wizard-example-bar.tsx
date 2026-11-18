@@ -9,6 +9,49 @@ interface WizardExampleBarProps {
   label?: string;
 }
 
+export function ExampleFieldBadge({ show }: { show?: boolean }) {
+  if (!show) return null;
+  return (
+    <span
+      data-testid="example-field-tag"
+      className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold uppercase tracking-wide align-middle"
+    >
+      Ví dụ
+    </span>
+  );
+}
+
+export function WizardExampleBanner({
+  show,
+  onClearExample,
+  disabled = false,
+}: {
+  show: boolean;
+  onClearExample: () => void;
+  disabled?: boolean;
+}) {
+  if (!show) return null;
+  return (
+    <div
+      data-testid="wizard-example-active-banner"
+      role="status"
+      className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950"
+    >
+      <span className="font-semibold">
+        Đang dùng dữ liệu ví dụ — sửa lại thành thông tin thật trước khi mở đăng ký
+      </span>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onClearExample}
+        className="px-3 py-1 rounded-lg text-xs font-bold bg-white border border-amber-300 text-amber-950 hover:bg-amber-100 cursor-pointer disabled:opacity-50"
+      >
+        Xoá dữ liệu ví dụ
+      </button>
+    </div>
+  );
+}
+
 /**
  * Nút "Điền ví dụ sẵn" kèm xác nhận trước khi ghi đè dữ liệu đang có (§18.16).
  */

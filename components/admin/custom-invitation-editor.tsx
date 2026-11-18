@@ -111,10 +111,11 @@ export function CustomInvitationEditor({
         body: formData,
       });
       const data = await res.json();
-      if (!res.ok || !data.url) {
+      const uploadedUrl = data.avatarUrl || data.url;
+      if (!res.ok || !uploadedUrl) {
         throw new Error(data.error?.message || "Không tải lên được hình nền");
       }
-      setCustomBackgroundUrl(data.url);
+      setCustomBackgroundUrl(uploadedUrl);
     } catch (err: any) {
       setUploadError(err.message || "Lỗi tải hình nền");
     } finally {

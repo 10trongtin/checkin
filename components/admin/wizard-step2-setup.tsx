@@ -5,7 +5,7 @@ import {
   fromVietnamDatetimeLocalInput,
   formatVietnamCompactDateTime,
 } from "@/lib/format/datetime";
-import { WizardExampleBar, FieldHelpButton } from "./wizard-example-bar";
+import { WizardExampleBar, WizardExampleBanner, FieldHelpButton } from "./wizard-example-bar";
 
 export interface WizardAgency {
   id: string;
@@ -186,6 +186,7 @@ export function WizardStep2Setup({
     errors: Array<{ row: number; reason: string }>;
   } | null>(null);
   const [importingFile, setImportingFile] = useState(false);
+  const [step2UsingExample, setStep2UsingExample] = useState(false);
 
   useEffect(() => {
     if (!newSlotStart && eventStartsAt) setNewSlotStart(eventStartsAt);
@@ -813,7 +814,7 @@ export function WizardStep2Setup({
       : slotsEnabled && activeSlotsCount === 0
       ? "Chưa chọn khung giờ — chọn ít nhất 1 khung giờ, hoặc tắt chia khung giờ."
       : registrationMode === "INVITE_ONLY" && inviteCount === 0 && !confirmImportLater
-      ? "Còn thiếu: tải danh sách mời hoặc tick xác nhận sẽ nhập sau"
+      ? "Cần tải danh sách mời hoặc tick 'Nhập danh sách sau' để tiếp tục."
       : emptySelectField
       ? `Còn thiếu: lựa chọn cho trường '${emptySelectField.label}'`
       : null;
@@ -838,6 +839,7 @@ export function WizardStep2Setup({
       requireAvatar: false,
       customFields: [],
     });
+    setStep2UsingExample(true);
     setSectionNotice("Đã điền ví dụ sẵn: giữ 4 trường bắt buộc (khoá) và tắt các trường bổ sung.");
   }
 
@@ -859,6 +861,26 @@ export function WizardStep2Setup({
         />
       </div>
 
+      <WizardExampleBanner
+        show={step2UsingExample}
+        disabled={loading}
+        onClearExample={() => {
+          setSlotsEnabled(false);
+          setCompanionsEnabled(false);
+          setFormConfig({
+            ...formConfig,
+            requireAgency: true,
+            requireSaleCode: false,
+            saleCodeEnabled: false,
+            avatarEnabled: false,
+            requireAvatar: false,
+            customFields: [],
+          });
+          setSectionNotice(null);
+          setStep2UsingExample(false);
+        }}
+      />
+
       {sectionError && (
         <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-4 py-2.5 text-xs font-medium">
           {sectionError}
@@ -867,6 +889,20 @@ export function WizardStep2Setup({
       {sectionNotice && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl px-4 py-2.5 text-xs font-medium">
           {sectionNotice}
+        </div>
+      )}
+      {registrationMode === "INVITE_ONLY" && inviteCount === 0 && !confirmImportLater && (
+        <div
+          data-testid="step2-invite-blocker-top"
+          className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-2.5 text-xs font-medium flex flex-wrap items-center justify-between gap-2"
+        >
+          <span>Cần tải danh sách mời hoặc tick &lsquo;Nhập danh sách sau&rsquo; để tiếp tục.</span>
+          <a
+            href="#wizard-step2-invites"
+            className="text-xs font-bold text-blue-900 hover:underline shrink-0"
+          >
+            Đi tới Danh sách mời ↓
+          </a>
         </div>
       )}
 
@@ -1584,16 +1620,16 @@ export function WizardStep2Setup({
         </div>
       </div>
 
-      {/* 7. Invite List Excel Import (#27 — chỉ hiện khi chọn Theo danh sách mời) */}
+      {/* 7. Invite List Excel Import (chỉ hiện khi chọn Theo danh sách mời) */}
       {registrationMode === "INVITE_ONLY" && (
-        <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+        <div id="wizard-step2-invites" className="border border-slate-200 rounded-xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-bold text-slate-900">
               Danh sách khách mời từ Excel ({inviteCount} người đã nhập)
             </h3>
             <p className="text-[11px] text-slate-500">
-              Bắt buộc khi chọn &ldquo;Theo danh sách mời&rdquo;, trừ khi tick xác nhận sẽ nhập sau.
+              Bắt buộc khi chọn &ldquo;Theo danh sách mời&rdquo;, trừ khi tick Nhập danh sách sau.
             </p>
           </div>
           <a
@@ -1623,18 +1659,44 @@ export function WizardStep2Setup({
                 checked={confirmImportLater}
                 onChange={(e) => setConfirmImportLater(e.target.checked)}
               />
-              <span>Xác nhận sẽ nhập danh sách mời sau</span>
+              <span>Nhập danh sách sau</span>
             </label>
           )}
         </div>
 
+        {!importSummary && inviteCount === 0 && (
+          <div
+            data-testid="step2-invites-empty-preview"
+            className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs text-slate-600"
+          >
+            Chưa có dữ liệu — tải file Excel để xem trước.
+          </div>
+        )}
+
         {importSummary && (
-          <div className="bg-slate-50 rounded-lg p-3 text-xs space-y-1">
-            <div>
-              Đã đọc <strong>{importSummary.totalRows}</strong> dòng: Nhập mới{" "}
-              <strong className="text-emerald-700">{importSummary.importedCount}</strong> • Trùng SĐT{" "}
-              <strong>{importSummary.duplicateCount}</strong> • Lỗi{" "}
-              <strong className="text-rose-700">{importSummary.errorCount}</strong>
+          <div
+            data-testid="step2-invites-summary-columns"
+            className="bg-slate-50 rounded-lg p-3 text-xs space-y-2"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="rounded-lg bg-white border border-emerald-200 px-3 py-2">
+                <div className="text-[11px] text-slate-500">Dữ liệu hợp lệ</div>
+                <div className="text-sm font-bold text-emerald-700">
+                  {importSummary.importedCount} dòng
+                </div>
+              </div>
+              <div className="rounded-lg bg-white border border-amber-200 px-3 py-2">
+                <div className="text-[11px] text-slate-500">Cần xác nhận</div>
+                <div className="text-sm font-bold text-amber-700">
+                  {importSummary.duplicateCount} trùng SĐT
+                </div>
+              </div>
+              <div className="rounded-lg bg-white border border-rose-200 px-3 py-2">
+                <div className="text-[11px] text-slate-500">Dữ liệu lỗi</div>
+                <div className="text-sm font-bold text-rose-700">
+                  {importSummary.errorCount} dòng
+                </div>
+              </div>
             </div>
             {importSummary.errors.slice(0, 5).map((err, i) => (
               <div key={i} className="text-[11px] text-rose-700">
@@ -1661,16 +1723,22 @@ export function WizardStep2Setup({
         </div>
       )}
 
-      <div className="pt-4 border-t border-slate-100 space-y-2">
+      <div
+        data-testid="wizard-sticky-footer-step2"
+        className="sticky bottom-0 z-30 -mx-6 -mb-6 md:-mx-8 md:-mb-8 px-6 md:px-8 py-4 bg-white/95 backdrop-blur-sm border-t border-slate-200 rounded-b-2xl space-y-2"
+      >
         {step2Blocker && (
-          <div className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
+          <div
+            data-testid="step2-footer-blocker"
+            className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2"
+          >
             {step2Blocker}
           </div>
         )}
         <p className="text-[11px] text-slate-500 text-right">
           Tiếp theo: chọn mẫu thiệp sale sẽ nhận.
         </p>
-        <div className="flex justify-between">
+        <div className="flex justify-between items-center gap-3">
           <button
             type="button"
             onClick={onPrev}

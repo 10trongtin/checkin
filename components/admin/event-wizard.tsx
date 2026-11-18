@@ -12,7 +12,12 @@ import {
   WizardFormConfig,
 } from "./wizard-step2-setup";
 import { WizardStep3Templates } from "./wizard-step3-templates";
-import { WizardExampleBar, FieldHelpButton } from "./wizard-example-bar";
+import {
+  WizardExampleBar,
+  WizardExampleBanner,
+  ExampleFieldBadge,
+  FieldHelpButton,
+} from "./wizard-example-bar";
 import {
   toVietnamDatetimeLocalInput,
   fromVietnamDatetimeLocalInput,
@@ -33,12 +38,25 @@ interface AgendaItem {
 }
 
 const STEP_META = [
-  { num: 1, title: "Thông tin sự kiện" },
-  { num: 2, title: "Trường & Khách mời" },
-  { num: 3, title: "Thiệp & Nhắc lịch" },
+  { num: 1, title: "Thông tin" },
+  { num: 2, title: "Trường & Khách" },
+  { num: 3, title: "Thiệp & Nhắc" },
   { num: 4, title: "Màn hình & Lễ tân" },
-  { num: 5, title: "Kiểm tra & Mở đăng ký" },
+  { num: 5, title: "Kiểm tra & Mở" },
 ] as const;
+
+export function stripBracketPrefixes(raw: string): string {
+  return raw.replace(/(?:\s*\[[^\]]+\]\s*)+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function isValidWizardImageUrl(raw: string): boolean {
+  const t = raw.trim();
+  if (!t) return true;
+  if (/^https?:\/\//i.test(t)) return true;
+  if (t.startsWith("/") && !t.startsWith("//") && !t.includes("..")) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(t)) return true;
+  return false;
+}
 
 function formatNowVietnamHHmm(): string {
   try {
@@ -97,10 +115,17 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     savedAtHHmm?: string;
   } | null>(null);
   const skipDraftSyncRef = useRef(true);
+  const prevStepRef = useRef<number>(resolvedInitialStep);
   const stepToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rotateModalOpenedAtRef = useRef<number>(0);
   const [hydratingEvent, setHydratingEvent] = useState<boolean>(Boolean(initialEventId));
   const [showInlineErrors, setShowInlineErrors] = useState(false);
+  const [step1UsingExample, setStep1UsingExample] = useState(false);
+  const [step4UsingExample, setStep4UsingExample] = useState(false);
+  const [uploadingImageTarget, setUploadingImageTarget] = useState<
+    "cover" | "hero" | "logo" | "lcdWelcome" | null
+  >(null);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
 
   // Form State (existing persisted events wait for live DB hydration; never seed placeholder values on initial mount)
   const [presetKey, setPresetKey] = useState<"LE_MO_BAN" | "THAM_QUAN_NHA_MAU" | "SU_KIEN_MO">(
@@ -182,6 +207,10 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   // Step 4 State
   const [welcomeDuration, setWelcomeDuration] = useState(10);
   const [standbyMessage, setStandbyMessage] = useState("Chào mừng Quý khách đến với sự kiện");
+  const [welcomeImageMode, setWelcomeImageMode] = useState<"EVENT_COVER" | "CUSTOM" | "NONE">(
+    "EVENT_COVER"
+  );
+  const [welcomeImageUrl, setWelcomeImageUrl] = useState("");
   const [showStandbyStats, setShowStandbyStats] = useState(true);
   const [showRecentCheckins, setShowRecentCheckins] = useState(true);
   const [assignedReceptionistsCount, setAssignedReceptionistsCount] = useState(0);
@@ -408,7 +437,24 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
 
     const lcd = typeof ev.lcdConfig === "object" && ev.lcdConfig ? (ev.lcdConfig as any) : {};
     if (lcd.welcomeDurationSeconds) setWelcomeDuration(Number(lcd.welcomeDurationSeconds));
-    if (lcd.standbyMessage) setStandbyMessage(String(lcd.standbyMessage));
+    if (lcd.standbyMessage) {
+      setStandbyMessage(String(lcd.standbyMessage));
+    } else if (ev.name) {
+      const cleanEvName = stripBracketPrefixes(String(ev.name));
+      setStandbyMessage(
+        cleanEvName ? `Chào mừng Quý khách đến với ${cleanEvName}` : "Chào mừng Quý khách đến với sự kiện"
+      );
+    }
+    if (
+      lcd.welcomeImageMode === "CUSTOM" ||
+      lcd.welcomeImageMode === "NONE" ||
+      lcd.welcomeImageMode === "EVENT_COVER"
+    ) {
+      setWelcomeImageMode(lcd.welcomeImageMode);
+    } else {
+      setWelcomeImageMode("EVENT_COVER");
+    }
+    setWelcomeImageUrl(typeof lcd.welcomeImageUrl === "string" ? lcd.welcomeImageUrl : "");
     setShowStandbyStats(lcd.showStandbyStats !== false);
     setShowRecentCheckins(lcd.showRecentCheckins !== false);
     setHasLcdToken(Boolean(lcd.hasToken));
@@ -469,6 +515,20 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
       if (stepToastTimerRef.current) clearTimeout(stepToastTimerRef.current);
     };
   }, []);
+
+  // Prevent sticky Admin header from overlapping Wizard progress bar on step change (§U4.1)
+  useEffect(() => {
+    if (prevStepRef.current === step) return;
+    prevStepRef.current = step;
+    if (typeof window !== "undefined") {
+      const el = document.getElementById("wizard-progress-bar");
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    }
+  }, [step]);
 
   // Check for saved draft on mount ONLY for brand-new unsaved events (§18.15, BT-51, BT-63).
   // Persisted events (initialEventId) always hydrate from live DB and never load/save stale local drafts.
@@ -691,18 +751,18 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   if (capacity !== "" && (Number(capacity) < 1 || !Number.isInteger(Number(capacity)))) {
     step1FieldErrors.capacity = "Sức chứa phải là số nguyên từ 1 trở lên";
   }
-  if (coverImageUrl.trim() && !/^https?:\/\//i.test(coverImageUrl.trim())) {
-    step1FieldErrors.coverImageUrl = "Đường dẫn ảnh cần bắt đầu bằng https://";
+  if (coverImageUrl.trim() && !isValidWizardImageUrl(coverImageUrl)) {
+    step1FieldErrors.coverImageUrl = "Đường dẫn ảnh không hợp lệ (cần bắt đầu bằng https:// hoặc tải ảnh lên)";
   }
-  if (landingHeroImageUrl.trim() && !/^https?:\/\//i.test(landingHeroImageUrl.trim())) {
-    step1FieldErrors.landingHeroImageUrl = "Đường dẫn ảnh cần bắt đầu bằng https://";
+  if (landingHeroImageUrl.trim() && !isValidWizardImageUrl(landingHeroImageUrl)) {
+    step1FieldErrors.landingHeroImageUrl = "Đường dẫn ảnh không hợp lệ (cần bắt đầu bằng https:// hoặc tải ảnh lên)";
   }
   if (landingMapEmbedUrl.trim() && !/^https?:\/\//i.test(landingMapEmbedUrl.trim())) {
     step1FieldErrors.landingMapEmbedUrl = "Đường dẫn bản đồ cần bắt đầu bằng https://";
   }
   if (brandOverrideEnabled) {
-    if (brandLogoUrl.trim() && !/^https?:\/\//i.test(brandLogoUrl.trim())) {
-      step1FieldErrors.brandLogoUrl = "Đường dẫn logo cần bắt đầu bằng https://";
+    if (brandLogoUrl.trim() && !isValidWizardImageUrl(brandLogoUrl)) {
+      step1FieldErrors.brandLogoUrl = "Đường dẫn logo không hợp lệ (cần bắt đầu bằng https:// hoặc tải ảnh lên)";
     }
     if (!/^#[0-9A-Fa-f]{6}$/.test(brandPrimaryColor.trim())) {
       step1FieldErrors.brandPrimaryColor = "Mã màu chính phải đúng 6 ký tự, VD: #0A2969";
@@ -746,6 +806,40 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     }
     fetchEvent();
   }, [initialEventId, hydrateEvent]);
+
+  // Upload image helper for Step 1 / Step 4 (§18 U4.2 / U4.5)
+  async function handleWizardImageUpload(
+    target: "cover" | "hero" | "logo" | "lcdWelcome",
+    file: File | undefined,
+    onSuccess: (url: string) => void
+  ) {
+    if (!file) return;
+    setImageUploadError(null);
+    if (file.size > 5 * 1024 * 1024) {
+      setImageUploadError("Ảnh vượt quá 5MB. Vui lòng chọn ảnh nhỏ hơn.");
+      return;
+    }
+    try {
+      setUploadingImageTarget(target);
+      const fd = new FormData();
+      fd.append("file", file);
+      if (slug) fd.append("eventSlug", slug);
+      const res = await fetch("/api/uploads/avatar", {
+        method: "POST",
+        body: fd,
+      });
+      const json = await res.json();
+      const uploadedUrl = json.avatarUrl || json.url;
+      if (!res.ok || !uploadedUrl) {
+        throw new Error(json.error?.message || "Không tải lên được ảnh");
+      }
+      onSuccess(String(uploadedUrl));
+    } catch (err: any) {
+      setImageUploadError(err.message || "Lỗi tải ảnh lên");
+    } finally {
+      setUploadingImageTarget(null);
+    }
+  }
 
   // Handle Save Step 1 (Create or Update Event)
   async function handleSaveStep1(e: React.FormEvent) {
@@ -1004,7 +1098,9 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
         body: JSON.stringify({
           lcdConfig: {
             welcomeDurationSeconds: welcomeDuration,
-            standbyMessage,
+            standbyMessage: stripBracketPrefixes(standbyMessage) || "Chào mừng Quý khách đến với sự kiện",
+            welcomeImageMode,
+            welcomeImageUrl: welcomeImageMode === "CUSTOM" ? welcomeImageUrl.trim() || null : null,
             showStandbyStats,
             showRecentCheckins,
             confirmAssignReceptionistLater:
@@ -1292,8 +1388,11 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
         </div>
       )}
 
-      {/* Wizard Step Progress Bar (§18.15) */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-6 shadow-xs space-y-3">
+      {/* Wizard Step Progress Bar (§18.15, U4.1) */}
+      <div
+        id="wizard-progress-bar"
+        className="scroll-mt-24 bg-white rounded-2xl border border-slate-200 p-4 mt-1 mb-6 shadow-xs space-y-3"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs font-extrabold text-slate-900">
             Bước {step}/5 — {currentStepMeta.title}
@@ -1307,7 +1406,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           </div>
         </div>
 
-        {/* 5 dots/bars + clickable completed steps */}
+        {/* 5 dots/bars + clickable completed steps (short full labels, never truncated) */}
         <div className="grid grid-cols-5 gap-2">
           {STEP_META.map((st) => {
             const isCurrent = step === st.num;
@@ -1322,7 +1421,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                 type="button"
                 onClick={() => isClickable && setStep(st.num)}
                 disabled={!isClickable}
-                className={`text-left space-y-1.5 transition-opacity ${
+                className={`text-left space-y-1.5 transition-opacity min-w-0 ${
                   isClickable ? "cursor-pointer" : "cursor-not-allowed opacity-55"
                 }`}
               >
@@ -1348,7 +1447,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                     {isCompleted ? "✓" : st.num}
                   </span>
                   <span
-                    className={`hidden sm:inline truncate ${
+                    className={`hidden sm:inline leading-tight whitespace-normal ${
                       isCurrent
                         ? "text-blue-900"
                         : isCompleted
@@ -1406,7 +1505,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
         </div>
       )}
 
-      {/* STEP 1: Thông tin sự kiện + Chọn loại sự kiện */}
+      {/* STEP 1: Thông tin sự kiện + Chọn loại sự kiện (U4.1, U4.2) */}
       {step === 1 && (
         <form
           noValidate
@@ -1433,11 +1532,33 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                 setStartsAt("2026-12-20T08:00");
                 setEndsAt("2026-12-20T11:00");
                 setLocation("Sales Gallery Picity Sky Park");
+                setStep1UsingExample(true);
                 setShowInlineErrors(false);
               }}
               disabled={loading}
             />
           </div>
+
+          <WizardExampleBanner
+            show={step1UsingExample}
+            disabled={loading}
+            onClearExample={() => {
+              setName("");
+              setStartsAt("");
+              setEndsAt("");
+              setLocation("");
+              setStep1UsingExample(false);
+            }}
+          />
+
+          {imageUploadError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800"
+            >
+              {imageUploadError}
+            </div>
+          )}
 
           {/* 3 Preset Cards */}
           <div>
@@ -1487,11 +1608,12 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
             </div>
           </div>
 
-          {/* Basic Event Info Fields */}
+          {/* Core Required & Essential Info Fields */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="md:col-span-2">
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Tên sự kiện <span className="text-rose-600">* (bắt buộc)</span>
+                <ExampleFieldBadge show={step1UsingExample && name === "Lễ mở bán Picity Sky Park"} />
               </label>
               <input
                 type="text"
@@ -1514,63 +1636,75 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
               )}
             </div>
 
-            <div>
+            {/* Ngày & giờ bắt đầu → kết thúc trên cùng 1 hàng (U4.2) */}
+            <div className="md:col-span-2" data-testid="step1-datetime-row">
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Thời gian bắt đầu <span className="text-rose-600">* (bắt buộc)</span>
+                Thời gian diễn ra (giờ Việt Nam) <span className="text-rose-600">* (bắt buộc)</span>
+                <ExampleFieldBadge show={step1UsingExample && startsAt === "2026-12-20T08:00"} />
               </label>
-              <input
-                type="datetime-local"
-                value={startsAt}
-                onChange={(e) => {
-                  const nextStart = e.target.value;
-                  setStartsAt(nextStart);
-                  if (!deadlineManuallyEdited || !registrationDeadline || registrationDeadline === startsAt) {
-                    setRegistrationDeadline(nextStart);
-                  }
-                }}
-                className={`w-full px-3.5 py-2.5 text-xs rounded-xl border focus:outline-hidden focus:ring-2 focus:ring-blue-800 ${
-                  showInlineErrors && step1FieldErrors.startsAt
-                    ? "border-rose-500 ring-1 ring-rose-500"
-                    : "border-slate-200"
-                }`}
-              />
-              <p className="text-[11px] text-slate-500 mt-1">
-                Tính theo giờ Việt Nam (VD: 09:00 ngày diễn ra).
-              </p>
-              {showInlineErrors && step1FieldErrors.startsAt && (
-                <p className="text-[11px] font-medium text-rose-600 mt-1">
-                  {step1FieldErrors.startsAt}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Thời gian kết thúc <span className="text-rose-600">* (bắt buộc)</span>
-              </label>
-              <input
-                type="datetime-local"
-                value={endsAt}
-                onChange={(e) => setEndsAt(e.target.value)}
-                className={`w-full px-3.5 py-2.5 text-xs rounded-xl border focus:outline-hidden focus:ring-2 focus:ring-blue-800 ${
-                  (showInlineErrors || (startsAt && endsAt)) && step1FieldErrors.endsAt
-                    ? "border-rose-500 ring-1 ring-rose-500"
-                    : "border-slate-200"
-                }`}
-              />
-              <p className="text-[11px] text-slate-500 mt-1">
-                Phải sau giờ bắt đầu (VD: 12:00 cùng ngày).
-              </p>
-              {(showInlineErrors || (startsAt && endsAt)) && step1FieldErrors.endsAt && (
-                <p className="text-[11px] font-medium text-rose-600 mt-1">
-                  {step1FieldErrors.endsAt}
-                </p>
-              )}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="flex-1">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Bắt đầu</span>
+                  <input
+                    type="datetime-local"
+                    aria-label="Thời gian bắt đầu"
+                    value={startsAt}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setStartsAt(nextStart);
+                      if (!deadlineManuallyEdited || !registrationDeadline || registrationDeadline === startsAt) {
+                        setRegistrationDeadline(nextStart);
+                      }
+                    }}
+                    className={`w-full px-3.5 py-2.5 text-xs rounded-xl border focus:outline-hidden focus:ring-2 focus:ring-blue-800 ${
+                      showInlineErrors && step1FieldErrors.startsAt
+                        ? "border-rose-500 ring-1 ring-rose-500"
+                        : "border-slate-200"
+                    }`}
+                  />
+                </div>
+                <span
+                  aria-hidden="true"
+                  className="hidden sm:inline-flex items-center justify-center px-1.5 pt-4 text-base font-bold text-slate-400"
+                >
+                  →
+                </span>
+                <div className="flex-1">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Kết thúc</span>
+                  <input
+                    type="datetime-local"
+                    aria-label="Thời gian kết thúc"
+                    value={endsAt}
+                    onChange={(e) => setEndsAt(e.target.value)}
+                    className={`w-full px-3.5 py-2.5 text-xs rounded-xl border focus:outline-hidden focus:ring-2 focus:ring-blue-800 ${
+                      (showInlineErrors || (startsAt && endsAt)) && step1FieldErrors.endsAt
+                        ? "border-rose-500 ring-1 ring-rose-500"
+                        : "border-slate-200"
+                    }`}
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-x-6 gap-y-1 mt-1">
+                {showInlineErrors && step1FieldErrors.startsAt && (
+                  <p className="text-[11px] font-medium text-rose-600">{step1FieldErrors.startsAt}</p>
+                )}
+                {(showInlineErrors || (startsAt && endsAt)) && step1FieldErrors.endsAt && (
+                  <p className="text-[11px] font-medium text-rose-600">{step1FieldErrors.endsAt}</p>
+                )}
+                {!step1FieldErrors.startsAt && !step1FieldErrors.endsAt && (
+                  <p className="text-[11px] text-slate-500">
+                    VD: 09:00 → 12:00 cùng ngày (tính theo giờ Việt Nam).
+                  </p>
+                )}
+              </div>
             </div>
 
             <div className="md:col-span-2">
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Địa điểm tổ chức <span className="text-rose-600">* (bắt buộc)</span>
+                <ExampleFieldBadge
+                  show={step1UsingExample && location === "Sales Gallery Picity Sky Park"}
+                />
               </label>
               <input
                 type="text"
@@ -1621,60 +1755,497 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Hạn chót đóng đăng ký (giờ Việt Nam)
+                Hotline hỗ trợ sự kiện (tuỳ chọn)
               </label>
               <input
-                type="datetime-local"
-                value={registrationDeadline}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setRegistrationDeadline(val);
-                  setDeadlineManuallyEdited(Boolean(val && val !== startsAt));
-                }}
+                type="text"
+                value={landingFooterContact}
+                onChange={(e) => setLandingFooterContact(e.target.value)}
+                placeholder="VD: Hotline BTC: 1900 1234"
                 className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
               />
               <p className="text-[11px] text-slate-500 mt-1">
-                Sau giờ này form công khai sẽ tự đóng; mặc định tự bám theo giờ bắt đầu.
+                Hiện trong email thiệp mời và cuối trang để khách liên hệ khi cần hỗ trợ.
               </p>
             </div>
+          </div>
 
-            <div className="md:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
-              <div className="text-xs font-bold text-slate-900">
-                Thông số kỹ thuật hệ thống tự sinh (không cần tự nhập)
+          {/* Thông tin thêm (tùy chọn) — thu gọn mặc định (U4.2) */}
+          <details
+            data-testid="step1-more-options"
+            className="rounded-xl border border-slate-200 bg-slate-50/50 overflow-hidden"
+          >
+            <summary className="px-4 py-3 cursor-pointer select-none flex items-center justify-between text-xs font-bold text-slate-900 hover:bg-slate-100/70">
+              <span>Thông tin thêm (tùy chọn) — mô tả, ảnh bìa, giới thiệu, lịch trình &amp; thương hiệu</span>
+              <span className="text-[11px] font-normal text-slate-500">Bấm để mở rộng ▼</span>
+            </summary>
+
+            <div className="p-4 pt-3 border-t border-slate-200 bg-white space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Hạn chót đóng đăng ký (giờ Việt Nam)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={registrationDeadline}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRegistrationDeadline(val);
+                      setDeadlineManuallyEdited(Boolean(val && val !== startsAt));
+                    }}
+                    className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Sau giờ này form công khai sẽ tự đóng; mặc định tự bám theo giờ bắt đầu.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Ảnh bìa sự kiện (URL hoặc tải lên)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="url"
+                      placeholder="VD: https://cdn.picity.vn/su-kien-cover.jpg"
+                      value={coverImageUrl}
+                      onChange={(e) => setCoverImageUrl(e.target.value)}
+                      className={`flex-1 px-3 py-2 text-xs rounded-xl border focus:outline-hidden focus:ring-2 focus:ring-blue-800 ${
+                        step1FieldErrors.coverImageUrl
+                          ? "border-rose-500 ring-1 ring-rose-500"
+                          : "border-slate-200"
+                      }`}
+                    />
+                    <label className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 text-white hover:bg-slate-700 cursor-pointer shrink-0">
+                      {uploadingImageTarget === "cover" ? "Đang tải..." : "Tải lên"}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        disabled={uploadingImageTarget === "cover"}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          void handleWizardImageUpload("cover", f, setCoverImageUrl);
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  {coverImageUrl.trim() && isValidWizardImageUrl(coverImageUrl) && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <img
+                        src={coverImageUrl.trim()}
+                        alt="Xem trước ảnh bìa sự kiện"
+                        className="h-12 w-20 object-cover rounded-lg border border-slate-200 bg-slate-50"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setCoverImageUrl("")}
+                        className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Xoá ảnh
+                      </button>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Tuỳ chọn — để trống nếu dùng giao diện mặc định theo màu thương hiệu.
+                  </p>
+                  {step1FieldErrors.coverImageUrl && (
+                    <p className="text-[11px] font-medium text-rose-600 mt-1">
+                      {step1FieldErrors.coverImageUrl}
+                    </p>
+                  )}
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Mô tả ngắn sự kiện
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="VD: Chương trình giới thiệu phân khu mới và ưu đãi dành riêng cho khách tham dự..."
+                    className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Hiện ở đầu trang đăng ký để khách nắm nhanh nội dung chương trình.
+                  </p>
+                </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
-                <div className="bg-white rounded-lg border border-slate-200 px-3 py-2">
-                  <div className="text-slate-500">Đường dẫn sự kiện (slug)</div>
-                  <div className="font-mono font-bold text-slate-900 mt-0.5 truncate">
-                    {slug ? `✓ Đã xong: ${slug}` : "✓ Tự sinh khi lưu Bước 1"}
+
+              {/* Brand Override */}
+              <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-slate-50/60">
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Thương hiệu riêng cho sự kiện (logo + màu — tuỳ chọn)
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Mặc định dùng logo, màu xanh Navy và font chữ chung của đơn vị.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={brandOverrideEnabled}
+                    onChange={(e) => setBrandOverrideEnabled(e.target.checked)}
+                  />
+                </label>
+
+                {brandOverrideEnabled && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+                    <div className="md:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Logo riêng sự kiện (URL hoặc tải lên)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="url"
+                          value={brandLogoUrl}
+                          onChange={(e) => setBrandLogoUrl(e.target.value)}
+                          placeholder="VD: https://cdn.picity.vn/logo-event.png"
+                          className={`flex-1 px-3 py-2 text-xs rounded-xl border bg-white ${
+                            step1FieldErrors.brandLogoUrl
+                              ? "border-rose-500 ring-1 ring-rose-500"
+                              : "border-slate-200"
+                          }`}
+                        />
+                        <label className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 text-white hover:bg-slate-700 cursor-pointer shrink-0">
+                          {uploadingImageTarget === "logo" ? "Đang tải..." : "Tải lên"}
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            disabled={uploadingImageTarget === "logo"}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = "";
+                              void handleWizardImageUpload("logo", f, setBrandLogoUrl);
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+                      {brandLogoUrl.trim() && isValidWizardImageUrl(brandLogoUrl) && (
+                        <div className="mt-2 flex items-center gap-2">
+                          <img
+                            src={brandLogoUrl.trim()}
+                            alt="Xem trước logo riêng sự kiện"
+                            className="h-10 w-auto max-w-[140px] object-contain rounded border border-slate-200 bg-white px-2 py-1"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setBrandLogoUrl("")}
+                            className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                          >
+                            Xoá logo
+                          </button>
+                        </div>
+                      )}
+                      {step1FieldErrors.brandLogoUrl && (
+                        <p className="text-[11px] font-medium text-rose-600 mt-1">
+                          {step1FieldErrors.brandLogoUrl}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Màu chính
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={/^#[0-9A-Fa-f]{6}$/.test(brandPrimaryColor) ? brandPrimaryColor : "#0A2969"}
+                          onChange={(e) => setBrandPrimaryColor(e.target.value.toUpperCase())}
+                          className="h-9 w-11 rounded border border-slate-200 bg-white cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={brandPrimaryColor}
+                          onChange={(e) => setBrandPrimaryColor(e.target.value)}
+                          placeholder="VD: #0A2969"
+                          className={`flex-1 px-3 py-2 text-xs font-mono rounded-xl border bg-white ${
+                            step1FieldErrors.brandPrimaryColor
+                              ? "border-rose-500 ring-1 ring-rose-500"
+                              : "border-slate-200"
+                          }`}
+                        />
+                      </div>
+                      {step1FieldErrors.brandPrimaryColor && (
+                        <p className="text-[11px] font-medium text-rose-600 mt-1">
+                          {step1FieldErrors.brandPrimaryColor}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Màu phụ
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={/^#[0-9A-Fa-f]{6}$/.test(brandSecondaryColor) ? brandSecondaryColor : "#00D2D3"}
+                          onChange={(e) => setBrandSecondaryColor(e.target.value.toUpperCase())}
+                          className="h-9 w-11 rounded border border-slate-200 bg-white cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={brandSecondaryColor}
+                          onChange={(e) => setBrandSecondaryColor(e.target.value)}
+                          placeholder="VD: #00D2D3"
+                          className={`flex-1 px-3 py-2 text-xs font-mono rounded-xl border bg-white ${
+                            step1FieldErrors.brandSecondaryColor
+                              ? "border-rose-500 ring-1 ring-rose-500"
+                              : "border-slate-200"
+                          }`}
+                        />
+                      </div>
+                      {step1FieldErrors.brandSecondaryColor && (
+                        <p className="text-[11px] font-medium text-rose-600 mt-1">
+                          {step1FieldErrors.brandSecondaryColor}
+                        </p>
+                      )}
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Kiểu chữ trang sự kiện
+                      </label>
+                      <select
+                        value={brandFontKey}
+                        onChange={(e) => setBrandFontKey(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+                      >
+                        {WIZARD_BRAND_FONTS.map((f) => (
+                          <option key={f.key} value={f.key}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Landing Config */}
+              <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Giới thiệu trên trang công khai &amp; Lịch trình sự kiện
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Khách sẽ xem các thông tin này trước khi điền form đăng ký.
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={landingHideIntro}
+                      onChange={(e) => setLandingHideIntro(e.target.checked)}
+                    />
+                    <span>Ẩn phần giới thiệu</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Câu giới thiệu ngắn dưới tiêu đề
+                    </label>
+                    <input
+                      type="text"
+                      value={landingSubtitle}
+                      onChange={(e) => setLandingSubtitle(e.target.value)}
+                      placeholder="VD: Khám phá không gian sống chuẩn resort"
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Ảnh đầu trang đăng ký / banner (URL hoặc tải lên)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="url"
+                        value={landingHeroImageUrl}
+                        onChange={(e) => setLandingHeroImageUrl(e.target.value)}
+                        placeholder="VD: https://cdn.picity.vn/banner.jpg"
+                        className={`flex-1 px-3 py-2 text-xs rounded-xl border ${
+                          step1FieldErrors.landingHeroImageUrl
+                            ? "border-rose-500 ring-1 ring-rose-500"
+                            : "border-slate-200"
+                        }`}
+                      />
+                      <label className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 text-white hover:bg-slate-700 cursor-pointer shrink-0">
+                        {uploadingImageTarget === "hero" ? "Đang tải..." : "Tải lên"}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          disabled={uploadingImageTarget === "hero"}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            void handleWizardImageUpload("hero", f, setLandingHeroImageUrl);
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                    {landingHeroImageUrl.trim() && isValidWizardImageUrl(landingHeroImageUrl) && (
+                      <div className="mt-2 flex items-center gap-2">
+                        <img
+                          src={landingHeroImageUrl.trim()}
+                          alt="Xem trước banner đầu trang"
+                          className="h-12 w-20 object-cover rounded-lg border border-slate-200 bg-slate-50"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setLandingHeroImageUrl("")}
+                          className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Xoá ảnh
+                        </button>
+                      </div>
+                    )}
+                    {step1FieldErrors.landingHeroImageUrl && (
+                      <p className="text-[11px] font-medium text-rose-600 mt-1">
+                        {step1FieldErrors.landingHeroImageUrl}
+                      </p>
+                    )}
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Nội dung giới thiệu trên trang sự kiện
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={landingAboutHtml}
+                      onChange={(e) => setLandingAboutHtml(e.target.value)}
+                      placeholder="VD: Điểm nhấn chương trình, quà tặng check-in và lịch đón khách..."
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Đường dẫn nhúng bản đồ
+                    </label>
+                    <input
+                      type="url"
+                      value={landingMapEmbedUrl}
+                      onChange={(e) => setLandingMapEmbedUrl(e.target.value)}
+                      placeholder="VD: https://www.google.com/maps/embed?..."
+                      className={`w-full px-3 py-2 text-xs rounded-xl border ${
+                        step1FieldErrors.landingMapEmbedUrl
+                          ? "border-rose-500 ring-1 ring-rose-500"
+                          : "border-slate-200"
+                      }`}
+                    />
+                    {step1FieldErrors.landingMapEmbedUrl && (
+                      <p className="text-[11px] font-medium text-rose-600 mt-1">
+                        {step1FieldErrors.landingMapEmbedUrl}
+                      </p>
+                    )}
                   </div>
                 </div>
-                <div className="bg-white rounded-lg border border-slate-200 px-3 py-2">
-                  <div className="text-slate-500">Tên miền / Link đăng ký</div>
-                  <div className="font-mono font-bold text-slate-900 mt-0.5 truncate">
-                    {effectivePrimaryDomain
-                      ? `✓ ${effectivePrimaryDomain}`
-                      : slug
-                      ? `✓ /e/${slug}`
-                      : "✓ Tự gán subdomain khi lưu"}
+
+                {/* Agenda Builder */}
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-700">Lịch trình sự kiện</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLandingAgenda((prev) => [...prev, { time: "", title: "", description: "" }])
+                      }
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                    >
+                      + Thêm mốc lịch trình
+                    </button>
                   </div>
-                </div>
-                <div className="bg-white rounded-lg border border-slate-200 px-3 py-2">
-                  <div className="text-slate-500">Mã mở màn hình chào</div>
-                  <div className="font-semibold text-emerald-800 mt-0.5">
-                    {eventId
-                      ? hasLcdToken
-                        ? "✓ Đã tự sinh & đang hoạt động"
-                        : "Đã ngắt kết nối (cấp lại ở Bước 4)"
-                      : "✓ Tự sinh tự động khi lưu"}
-                  </div>
+                  {landingAgenda.map((item, idx) => (
+                    <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        placeholder="08:30 - 09:00"
+                        value={item.time}
+                        onChange={(e) => {
+                          const next = [...landingAgenda];
+                          next[idx] = { ...next[idx], time: e.target.value };
+                          setLandingAgenda(next);
+                        }}
+                        className="md:col-span-3 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Tên hoạt động (vd: Đón khách)"
+                        value={item.title}
+                        onChange={(e) => {
+                          const next = [...landingAgenda];
+                          next[idx] = { ...next[idx], title: e.target.value };
+                          setLandingAgenda(next);
+                        }}
+                        className="md:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Mô tả ngắn (tuỳ chọn)"
+                        value={item.description || ""}
+                        onChange={(e) => {
+                          const next = [...landingAgenda];
+                          next[idx] = { ...next[idx], description: e.target.value };
+                          setLandingAgenda(next);
+                        }}
+                        className="md:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLandingAgenda((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))
+                        }
+                        className="md:col-span-1 px-2 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                        title="Xoá mốc này"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </div>
-              <details className="pt-1">
-                <summary className="text-[11px] font-semibold text-slate-600 cursor-pointer hover:text-slate-900">
-                  Tuỳ chọn kỹ thuật nâng cao (Tiền tố mã vé: <span className="font-mono">{ticketPrefix || "PCT"}</span>)
-                </summary>
-                <div className="mt-2 max-w-xs">
+
+              {/* Technical auto-generated summary */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+                <div className="text-xs font-bold text-slate-900">
+                  Thông số kỹ thuật hệ thống tự sinh (không cần tự nhập)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                  <div className="bg-white rounded-lg border border-slate-200 px-3 py-2">
+                    <div className="text-slate-500">Đường dẫn sự kiện (slug)</div>
+                    <div className="font-mono font-bold text-slate-900 mt-0.5 truncate">
+                      {slug ? `✓ Đã xong: ${slug}` : "✓ Tự sinh khi lưu Bước 1"}
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-lg border border-slate-200 px-3 py-2">
+                    <div className="text-slate-500">Tên miền / Link đăng ký</div>
+                    <div className="font-mono font-bold text-slate-900 mt-0.5 truncate">
+                      {effectivePrimaryDomain
+                        ? `✓ ${effectivePrimaryDomain}`
+                        : slug
+                        ? `✓ /e/${slug}`
+                        : "✓ Tự gán subdomain khi lưu"}
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-lg border border-slate-200 px-3 py-2">
+                    <div className="text-slate-500">Mã mở màn hình chào</div>
+                    <div className="font-semibold text-emerald-800 mt-0.5">
+                      {eventId
+                        ? hasLcdToken
+                          ? "✓ Đã tự sinh & đang hoạt động"
+                          : "Đã ngắt kết nối (cấp lại ở Bước 4)"
+                        : "✓ Tự sinh tự động khi lưu"}
+                    </div>
+                  </div>
+                </div>
+                <div className="pt-1 max-w-xs">
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
                     Ký hiệu đầu mã vé (tối đa 5 ký tự)
                   </label>
@@ -1686,361 +2257,25 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                     onChange={(e) => setTicketPrefix(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-800 font-mono font-bold"
                   />
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    Hệ thống tự dùng mặc định {ticketPrefix || "PCT"} (VD: {ticketPrefix || "PCT"}-8K2F9A). Không đổi được sau khi mở đăng ký.
-                  </p>
                 </div>
-              </details>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Ảnh bìa sự kiện (đường dẫn ảnh)
-              </label>
-              <input
-                type="url"
-                placeholder="VD: https://cdn.picity.vn/su-kien-cover.jpg"
-                value={coverImageUrl}
-                onChange={(e) => setCoverImageUrl(e.target.value)}
-                className={`w-full px-3.5 py-2.5 text-xs rounded-xl border focus:outline-hidden focus:ring-2 focus:ring-blue-800 ${
-                  step1FieldErrors.coverImageUrl
-                    ? "border-rose-500 ring-1 ring-rose-500"
-                    : "border-slate-200"
-                }`}
-              />
-              <p className="text-[11px] text-slate-500 mt-1">
-                Tuỳ chọn — để trống nếu dùng giao diện mặc định theo màu thương hiệu.
-              </p>
-              {step1FieldErrors.coverImageUrl && (
-                <p className="text-[11px] font-medium text-rose-600 mt-1">
-                  {step1FieldErrors.coverImageUrl}
-                </p>
-              )}
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Mô tả ngắn sự kiện
-              </label>
-              <textarea
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="VD: Chương trình giới thiệu phân khu mới và ưu đãi dành riêng cho khách tham dự..."
-                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-blue-800"
-              />
-              <p className="text-[11px] text-slate-500 mt-1">
-                Hiện ở đầu trang đăng ký để khách nắm nhanh nội dung chương trình.
-              </p>
-            </div>
-          </div>
-
-          {/* Brand Override (#10) */}
-          <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-slate-50/60">
-            <label className="flex items-center justify-between gap-2 cursor-pointer">
-              <div>
-                <div className="text-xs font-bold text-slate-900">
-                  Dùng logo và màu riêng cho sự kiện này (tuỳ chọn)
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  Mặc định dùng logo, màu xanh Navy và font chữ chung của đơn vị.
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={brandOverrideEnabled}
-                onChange={(e) => setBrandOverrideEnabled(e.target.checked)}
-              />
-            </label>
-
-            {brandOverrideEnabled && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
-                <div className="md:col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Logo riêng sự kiện
-                  </label>
-                  <input
-                    type="url"
-                    value={brandLogoUrl}
-                    onChange={(e) => setBrandLogoUrl(e.target.value)}
-                    placeholder="VD: https://cdn.picity.vn/logo-event.png"
-                    className={`w-full px-3 py-2 text-xs rounded-xl border bg-white ${
-                      step1FieldErrors.brandLogoUrl
-                        ? "border-rose-500 ring-1 ring-rose-500"
-                        : "border-slate-200"
-                    }`}
-                  />
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Để trống nếu muốn giữ logo mặc định của hệ thống.
-                  </p>
-                  {step1FieldErrors.brandLogoUrl && (
-                    <p className="text-[11px] font-medium text-rose-600 mt-1">
-                      {step1FieldErrors.brandLogoUrl}
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Màu chính
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={/^#[0-9A-Fa-f]{6}$/.test(brandPrimaryColor) ? brandPrimaryColor : "#0A2969"}
-                      onChange={(e) => setBrandPrimaryColor(e.target.value.toUpperCase())}
-                      className="h-9 w-11 rounded border border-slate-200 bg-white cursor-pointer"
-                    />
-                    <input
-                      type="text"
-                      value={brandPrimaryColor}
-                      onChange={(e) => setBrandPrimaryColor(e.target.value)}
-                      placeholder="VD: #0A2969"
-                      className={`flex-1 px-3 py-2 text-xs font-mono rounded-xl border bg-white ${
-                        step1FieldErrors.brandPrimaryColor
-                          ? "border-rose-500 ring-1 ring-rose-500"
-                          : "border-slate-200"
-                      }`}
-                    />
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-1">VD: #0A2969 (màu chủ đạo của nút và tiêu đề).</p>
-                  {step1FieldErrors.brandPrimaryColor && (
-                    <p className="text-[11px] font-medium text-rose-600 mt-1">
-                      {step1FieldErrors.brandPrimaryColor}
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Màu phụ
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={/^#[0-9A-Fa-f]{6}$/.test(brandSecondaryColor) ? brandSecondaryColor : "#00D2D3"}
-                      onChange={(e) => setBrandSecondaryColor(e.target.value.toUpperCase())}
-                      className="h-9 w-11 rounded border border-slate-200 bg-white cursor-pointer"
-                    />
-                    <input
-                      type="text"
-                      value={brandSecondaryColor}
-                      onChange={(e) => setBrandSecondaryColor(e.target.value)}
-                      placeholder="VD: #00D2D3"
-                      className={`flex-1 px-3 py-2 text-xs font-mono rounded-xl border bg-white ${
-                        step1FieldErrors.brandSecondaryColor
-                          ? "border-rose-500 ring-1 ring-rose-500"
-                          : "border-slate-200"
-                      }`}
-                    />
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-1">VD: #00D2D3 (màu nhấn trên thiệp và trang đăng ký).</p>
-                  {step1FieldErrors.brandSecondaryColor && (
-                    <p className="text-[11px] font-medium text-rose-600 mt-1">
-                      {step1FieldErrors.brandSecondaryColor}
-                    </p>
-                  )}
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Kiểu chữ trang sự kiện
-                  </label>
-                  <select
-                    value={brandFontKey}
-                    onChange={(e) => setBrandFontKey(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
-                  >
-                    {WIZARD_BRAND_FONTS.map((f) => (
-                      <option key={f.key} value={f.key}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Landing Config (#11) */}
-          <div className="border border-slate-200 rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-xs font-bold text-slate-900">
-                  Nội dung trang đăng ký công khai
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  Khách sẽ xem các thông tin này trước khi điền form đăng ký.
-                </div>
-              </div>
-              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={landingHideIntro}
-                  onChange={(e) => setLandingHideIntro(e.target.checked)}
-                />
-                <span>Ẩn phần giới thiệu</span>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Câu giới thiệu ngắn dưới tiêu đề
-                </label>
-                <input
-                  type="text"
-                  value={landingSubtitle}
-                  onChange={(e) => setLandingSubtitle(e.target.value)}
-                  placeholder="VD: Khám phá không gian sống chuẩn resort"
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">Để trống hệ thống tự lấy theo địa điểm sự kiện.</p>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Ảnh đầu trang đăng ký
-                </label>
-                <input
-                  type="url"
-                  value={landingHeroImageUrl}
-                  onChange={(e) => setLandingHeroImageUrl(e.target.value)}
-                  placeholder="VD: https://cdn.picity.vn/banner.jpg"
-                  className={`w-full px-3 py-2 text-xs rounded-xl border ${
-                    step1FieldErrors.landingHeroImageUrl
-                      ? "border-rose-500 ring-1 ring-rose-500"
-                      : "border-slate-200"
-                  }`}
-                />
-                <p className="text-[11px] text-slate-500 mt-1">Để trống nếu dùng ảnh bìa sự kiện.</p>
-                {step1FieldErrors.landingHeroImageUrl && (
-                  <p className="text-[11px] font-medium text-rose-600 mt-1">
-                    {step1FieldErrors.landingHeroImageUrl}
-                  </p>
-                )}
-              </div>
-              <div className="md:col-span-2">
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Nội dung giới thiệu trên trang sự kiện
-                </label>
-                <textarea
-                  rows={2}
-                  value={landingAboutHtml}
-                  onChange={(e) => setLandingAboutHtml(e.target.value)}
-                  placeholder="VD: Điểm nhấn chương trình, quà tặng check-in và lịch đón khách..."
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Đường dẫn nhúng bản đồ
-                </label>
-                <input
-                  type="url"
-                  value={landingMapEmbedUrl}
-                  onChange={(e) => setLandingMapEmbedUrl(e.target.value)}
-                  placeholder="VD: https://www.google.com/maps/embed?..."
-                  className={`w-full px-3 py-2 text-xs rounded-xl border ${
-                    step1FieldErrors.landingMapEmbedUrl
-                      ? "border-rose-500 ring-1 ring-rose-500"
-                      : "border-slate-200"
-                  }`}
-                />
-                <p className="text-[11px] text-slate-500 mt-1">Để trống nếu chỉ cần hiện địa chỉ dạng chữ.</p>
-                {step1FieldErrors.landingMapEmbedUrl && (
-                  <p className="text-[11px] font-medium text-rose-600 mt-1">
-                    {step1FieldErrors.landingMapEmbedUrl}
-                  </p>
-                )}
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Thông tin liên hệ hỗ trợ ở cuối trang
-                </label>
-                <input
-                  type="text"
-                  value={landingFooterContact}
-                  onChange={(e) => setLandingFooterContact(e.target.value)}
-                  placeholder="VD: Hotline BTC: 1900 1234"
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">Khách liên hệ số này khi cần hỗ trợ đổi lịch hoặc dữ liệu.</p>
               </div>
             </div>
+          </details>
 
-            {/* Agenda Builder */}
-            <div className="pt-2 border-t border-slate-100 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-700">
-                  Lịch trình sự kiện
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLandingAgenda((prev) => [...prev, { time: "", title: "", description: "" }])
-                  }
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
-                >
-                  + Thêm mốc lịch trình
-                </button>
-              </div>
-              {landingAgenda.map((item, idx) => (
-                <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
-                  <input
-                    type="text"
-                    placeholder="08:30 - 09:00"
-                    value={item.time}
-                    onChange={(e) => {
-                      const next = [...landingAgenda];
-                      next[idx] = { ...next[idx], time: e.target.value };
-                      setLandingAgenda(next);
-                    }}
-                    className="md:col-span-3 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Tên hoạt động (vd: Đón khách)"
-                    value={item.title}
-                    onChange={(e) => {
-                      const next = [...landingAgenda];
-                      next[idx] = { ...next[idx], title: e.target.value };
-                      setLandingAgenda(next);
-                    }}
-                    className="md:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Mô tả ngắn (tuỳ chọn)"
-                    value={item.description || ""}
-                    onChange={(e) => {
-                      const next = [...landingAgenda];
-                      next[idx] = { ...next[idx], description: e.target.value };
-                      setLandingAgenda(next);
-                    }}
-                    className="md:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLandingAgenda((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))
-                    }
-                    className="md:col-span-1 px-2 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                    title="Xoá mốc này"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="pt-4 border-t border-slate-100 space-y-2">
+          {/* Sticky Bottom Action Bar (U4.1) */}
+          <div
+            data-testid="wizard-sticky-footer-step1"
+            className="sticky bottom-0 z-30 bg-white/95 backdrop-blur-xs border-t border-slate-200 px-6 md:px-8 -mx-6 md:-mx-8 -mb-6 md:-mb-8 py-3.5 rounded-b-2xl shadow-[0_-4px_12px_rgba(15,23,42,0.06)] space-y-2"
+          >
             {step1Blocker && (
               <div className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
                 Còn thiếu: {step1Blocker}
               </div>
             )}
-            <p className="text-[11px] text-slate-500 text-right">
-              Tiếp theo: chọn những thông tin sale phải điền.
-            </p>
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-500">
+                Tiếp theo: chọn những thông tin sale phải điền.
+              </p>
               <button
                 type="submit"
                 disabled={loading || Boolean(step1Blocker)}
@@ -2180,14 +2415,171 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                     standbyMessage.trim() !== "Chào mừng Quý khách đến với sự kiện")
                 }
                 onApplyExample={() => {
+                  const cleanedName = stripBracketPrefixes(name);
                   setWelcomeDuration(10);
-                  setStandbyMessage("Chào mừng Quý khách đến với sự kiện");
+                  setStandbyMessage(
+                    cleanedName
+                      ? `Chào mừng Quý khách đến với ${cleanedName}`
+                      : "Chào mừng Quý khách đến với sự kiện"
+                  );
+                  setWelcomeImageMode(
+                    coverImageUrl || landingHeroImageUrl ? "EVENT_COVER" : "NONE"
+                  );
                   if (assignedReceptionistsCount === 0) {
                     setConfirmAssignReceptionistLater(true);
                   }
+                  setStep4UsingExample(true);
                 }}
                 disabled={loading}
               />
+            </div>
+
+            <WizardExampleBanner
+              show={step4UsingExample}
+              disabled={loading}
+              onClearExample={() => {
+                setWelcomeDuration(10);
+                setStandbyMessage("");
+                setWelcomeImageMode("NONE");
+                setWelcomeImageUrl("");
+                setStep4UsingExample(false);
+              }}
+            />
+
+            {/* Ảnh chào trên màn hình lớn (U4.5) */}
+            <div
+              data-testid="step4-welcome-image-section"
+              className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+            >
+              <div>
+                <div className="text-xs font-bold text-slate-900">
+                  Ảnh chào trên màn hình lớn
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Chọn ảnh nền hiển thị trên màn hình sảnh đón khách khi check-in.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {[
+                  {
+                    value: "EVENT_COVER" as const,
+                    title: "Dùng ảnh bìa sự kiện",
+                    desc:
+                      coverImageUrl || landingHeroImageUrl
+                        ? "Lấy ảnh bìa đã đặt ở Bước 1"
+                        : "Dùng ảnh Bước 1 (hoặc nền mặc định)",
+                  },
+                  {
+                    value: "CUSTOM" as const,
+                    title: "Tải ảnh khác lên",
+                    desc: "Chọn ảnh riêng cho màn chào lớn",
+                  },
+                  {
+                    value: "NONE" as const,
+                    title: "Không dùng ảnh (chỉ chữ)",
+                    desc: "Nền xanh Navy kèm câu chào rõ chữ",
+                  },
+                ].map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setWelcomeImageMode(opt.value)}
+                    className={`text-left p-3 rounded-xl border-2 transition-colors cursor-pointer ${
+                      welcomeImageMode === opt.value
+                        ? "border-blue-900 bg-white ring-1 ring-blue-200"
+                        : "border-slate-200 bg-white/70 hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900">{opt.title}</span>
+                      {welcomeImageMode === opt.value && (
+                        <span className="text-[10px] font-bold text-blue-900">✓</span>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-0.5">{opt.desc}</p>
+                  </button>
+                ))}
+              </div>
+
+              {welcomeImageMode === "CUSTOM" && (
+                <div className="space-y-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="url"
+                      placeholder="https://... hoặc bấm Tải lên"
+                      value={welcomeImageUrl}
+                      onChange={(e) => setWelcomeImageUrl(e.target.value)}
+                      className="flex-1 min-w-[200px] px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+                    />
+                    <label className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white border border-slate-300 text-slate-800 hover:bg-slate-100 cursor-pointer shrink-0">
+                      {uploadingImageTarget === "lcdWelcome" ? "Đang tải..." : "Tải lên"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={uploadingImageTarget === "lcdWelcome"}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          void handleWizardImageUpload("lcdWelcome", f, (url) => {
+                            setWelcomeImageUrl(url);
+                            setWelcomeImageMode("CUSTOM");
+                          });
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {imageUploadError && (
+                    <p className="text-[11px] font-medium text-rose-700">{imageUploadError}</p>
+                  )}
+                </div>
+              )}
+
+              {/* Live miniature welcome preview */}
+              <div
+                data-testid="step4-welcome-image-preview"
+                className="rounded-xl border border-slate-200 overflow-hidden bg-slate-900 text-white p-4 relative min-h-[112px] flex flex-col justify-between"
+                style={{ backgroundColor: "#0A2969" }}
+              >
+                {welcomeImageMode === "EVENT_COVER" &&
+                  isValidWizardImageUrl(coverImageUrl || landingHeroImageUrl) && (
+                    <img
+                      src={coverImageUrl || landingHeroImageUrl}
+                      alt="Xem trước ảnh chào sự kiện"
+                      className="absolute inset-0 w-full h-full object-cover opacity-35"
+                    />
+                  )}
+                {welcomeImageMode === "CUSTOM" &&
+                  isValidWizardImageUrl(welcomeImageUrl) && (
+                    <img
+                      src={welcomeImageUrl}
+                      alt="Xem trước ảnh chào tuỳ chỉnh"
+                      className="absolute inset-0 w-full h-full object-cover opacity-35"
+                    />
+                  )}
+                <div className="relative z-10 flex items-center justify-between text-[10px] uppercase tracking-wider text-cyan-200 font-bold">
+                  <span>Xem trước màn hình chào</span>
+                  <span>
+                    {welcomeImageMode === "NONE"
+                      ? "Chỉ chữ"
+                      : welcomeImageMode === "CUSTOM"
+                      ? "Ảnh riêng"
+                      : "Ảnh bìa sự kiện"}
+                  </span>
+                </div>
+                <div className="relative z-10 pt-2">
+                  <div className="text-sm font-bold leading-snug">
+                    {stripBracketPrefixes(standbyMessage) ||
+                      (stripBracketPrefixes(name)
+                        ? `Chào mừng Quý khách đến với ${stripBracketPrefixes(name)}`
+                        : "Chào mừng Quý khách đến với sự kiện")}
+                  </div>
+                  <div className="text-[11px] text-slate-200 mt-1">
+                    Khách mẫu: <strong>Nguyễn Văn A</strong> • Thời lượng hiện {welcomeDuration} giây
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div>
@@ -2212,9 +2604,28 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Câu chào trên màn hình chờ
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                  <span>Câu chào trên màn hình chờ</span>
+                  <ExampleFieldBadge show={step4UsingExample} />
+                </label>
+                {name.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleaned = stripBracketPrefixes(name);
+                      setStandbyMessage(
+                        cleaned
+                          ? `Chào mừng Quý khách đến với ${cleaned}`
+                          : "Chào mừng Quý khách đến với sự kiện"
+                      );
+                    }}
+                    className="text-[11px] font-bold text-blue-900 hover:underline cursor-pointer"
+                  >
+                    Tạo câu chào theo tên sự kiện
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 placeholder="VD: Chào mừng Quý khách đến với sự kiện"
@@ -2222,6 +2633,12 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                 onChange={(e) => setStandbyMessage(e.target.value)}
                 className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200"
               />
+              {stripBracketPrefixes(name) !== name.trim() && name.trim() !== "" && (
+                <p className="text-[11px] text-amber-800 mt-1">
+                  Khi tạo câu chào tự động, hệ thống tự bỏ tiền tố trong ngoặc vuông (như{" "}
+                  <code>[TEST]</code>, <code>[MẪU]</code>) nhưng giữ nguyên tên sự kiện trong dữ liệu.
+                </p>
+              )}
               <p className="text-[11px] text-slate-500 mt-1">
                 Hiện ở màn hình chờ khi chưa có lượt khách mới vừa quét mã.
               </p>
@@ -2245,36 +2662,55 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
               </div>
             </div>
 
-            {/* Receptionist Assignment Status (§10.3 step 4) */}
+            {/* Receptionist Assignment Status (step 4) */}
             <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-slate-900">
-                    Tài khoản lễ tân phụ trách quét vé
+              {assignedReceptionistsCount === 0 ? (
+                <div data-testid="step4-receptionist-empty" className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">
+                        Chưa có tài khoản lễ tân
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5">
+                        Chưa có tài khoản lễ tân nào được gán để quét vé ngày sự kiện. Bạn có thể tạo tài khoản lễ tân ngay hoặc tick xác nhận để gán sau.
+                      </div>
+                    </div>
+                    <Link
+                      href="/admin/users"
+                      target="_blank"
+                      className="px-3.5 py-2 rounded-lg text-xs font-bold text-white shrink-0 hover:opacity-95"
+                      style={{ backgroundColor: "#0A2969" }}
+                    >
+                      Tạo tài khoản lễ tân ↗
+                    </Link>
                   </div>
-                  <div className="text-[11px] text-slate-600 mt-0.5">
-                    {assignedReceptionistsCount > 0
-                      ? `Đã gán ${assignedReceptionistsCount} tài khoản lễ tân vào sự kiện này.`
-                      : "Chưa có tài khoản lễ tân nào được gán vào sự kiện này."}
-                  </div>
+                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={confirmAssignReceptionistLater}
+                      onChange={(e) => setConfirmAssignReceptionistLater(e.target.checked)}
+                    />
+                    <span>Tôi sẽ gán tài khoản lễ tân sau</span>
+                  </label>
                 </div>
-                <Link
-                  href="/admin/users"
-                  target="_blank"
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white border border-slate-200 text-slate-800 hover:bg-slate-100"
-                >
-                  Quản lý & Gán lễ tân ↗
-                </Link>
-              </div>
-              {assignedReceptionistsCount === 0 && (
-                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={confirmAssignReceptionistLater}
-                    onChange={(e) => setConfirmAssignReceptionistLater(e.target.checked)}
-                  />
-                  <span>Tôi sẽ gán tài khoản lễ tân sau</span>
-                </label>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Tài khoản lễ tân phụ trách quét vé
+                    </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      Đã gán {assignedReceptionistsCount} tài khoản lễ tân vào sự kiện này.
+                    </div>
+                  </div>
+                  <Link
+                    href="/admin/users"
+                    target="_blank"
+                    className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white border border-slate-200 text-slate-800 hover:bg-slate-100"
+                  >
+                    Quản lý & Gán lễ tân ↗
+                  </Link>
+                </div>
               )}
             </div>
 
@@ -2458,7 +2894,10 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
               )}
             </div>
 
-            <div className="pt-4 border-t border-slate-100 space-y-2">
+            <div
+              data-testid="wizard-sticky-footer-step4"
+              className="sticky bottom-0 z-30 -mx-6 -mb-6 md:-mx-8 md:-mb-8 px-6 md:px-8 py-4 bg-white/95 backdrop-blur-sm border-t border-slate-200 rounded-b-2xl space-y-2"
+            >
               {step4Blocker && (
                 <div className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
                   {step4Blocker}
@@ -2818,7 +3257,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                           <button
                             type="button"
                             onClick={() => goEditFromReview(card.stepNum)}
-                            className="px-3 py-1 rounded-lg text-[11px] font-bold bg-white border border-slate-200 text-slate-800 hover:bg-slate-100 cursor-pointer shrink-0"
+                            className="px-3.5 py-1.5 rounded-lg text-[11px] font-bold bg-blue-50 border border-blue-300 text-blue-950 hover:bg-blue-100 cursor-pointer shrink-0 shadow-2xs"
                           >
                             Sửa
                           </button>
@@ -2842,31 +3281,17 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                   </div>
                 </div>
 
-                {/* Single "Chạy thử 1 lượt" Button (§18.8, §18.11, §18.15) */}
-                <div className="p-6 rounded-2xl border border-slate-200 bg-slate-50/60 text-center space-y-4">
-                  <div className="max-w-md mx-auto">
-                    <h3 className="text-sm font-bold text-slate-900">Chạy thử 1 lượt</h3>
-                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                      Hệ thống tự tạo 1 lượt đăng ký thử, gửi email tới hộp thư của bạn, quét thử vé và đo màn hình chào rồi tự dọn sạch dữ liệu thử.
+                {/* Dry-Run Progress & Feedback Area (§18.8, §18.11, §18.15) */}
+                <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50/60 text-center space-y-4">
+                  <div className="max-w-xl mx-auto space-y-1.5">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Kiểm tra trước khi mở đăng ký
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Chạy thử 1 lượt để kiểm tra form đăng ký, email thiệp và quét vé hoạt động đúng — chỉ mất ~1 phút. Dữ liệu thử được đánh dấu riêng, không tính vào số liệu thật.
                     </p>
-                  </div>
-
-                  <div>
-                    <button
-                      type="button"
-                      onClick={handleDryRun}
-                      disabled={dryRunRunning || loading || hasAnyReviewIssue}
-                      className="px-6 py-3 rounded-xl font-bold text-xs text-white shadow-sm hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                      style={{ backgroundColor: "#0A2969" }}
-                    >
-                      {dryRunRunning
-                        ? "Đang chạy thử 1 lượt…"
-                        : dryRunResult && !dryRunResult.ready
-                        ? "Chạy thử lại"
-                        : "⚡ Chạy thử 1 lượt"}
-                    </button>
                     {hasAnyReviewIssue && (
-                      <p className="text-[11px] text-amber-800 mt-2">
+                      <p className="text-[11px] text-amber-800 pt-1">
                         Vui lòng bấm <strong>Sửa</strong> ở mục có nhãn &ldquo;Cần xem lại&rdquo; trước khi chạy thử.
                       </p>
                     )}
@@ -2894,7 +3319,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                     </div>
                   )}
 
-                  {/* Dry Run Result Feedback (§18.8 3-part error panel + collapsible technical details) */}
+                  {/* Dry Run Result Feedback (3-part error panel + collapsible technical details) */}
                   {dryRunResult && (
                     <div
                       role="status"
@@ -2982,7 +3407,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                         </div>
                       )}
 
-                      {/* Mục thu gọn dành riêng cho mã lỗi & thông số kỹ thuật (§18.8 Luật 2) */}
+                      {/* Mục thu gọn dành riêng cho mã lỗi & thông số kỹ thuật */}
                       <details className="pt-2 border-t border-slate-200/70 text-[11px]">
                         <summary className="cursor-pointer font-semibold text-slate-700">
                           Chi tiết kỹ thuật
@@ -3031,8 +3456,11 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                   )}
                 </div>
 
-                {/* Publish Action Area */}
-                <div className="pt-4 border-t border-slate-100 flex flex-col items-center space-y-2.5">
+                {/* Sticky Action Footer: Quay lại + Cụm Chạy thử 1 lượt & Mở đăng ký (U4.1 & U4.6) */}
+                <div
+                  data-testid="wizard-sticky-footer-step5"
+                  className="sticky bottom-0 z-30 -mx-6 -mb-6 md:-mx-8 md:-mb-8 px-6 md:px-8 py-4 bg-white/95 backdrop-blur-sm border-t border-slate-200 rounded-b-2xl space-y-2.5"
+                >
                   {eventStatus === "OPEN" ? (
                     <div className="w-full rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="text-xs text-emerald-950 space-y-1">
@@ -3044,6 +3472,19 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleDryRun}
+                          disabled={dryRunRunning || loading || hasAnyReviewIssue}
+                          className="px-4 py-2 rounded-xl font-bold text-xs text-white shadow-xs hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          style={{ backgroundColor: "#0A2969" }}
+                        >
+                          {dryRunRunning
+                            ? "Đang chạy thử 1 lượt…"
+                            : dryRunResult && !dryRunResult.ready
+                            ? "Chạy thử lại"
+                            : "⚡ Chạy thử 1 lượt"}
+                        </button>
                         {publicUrl && (
                           <button
                             type="button"
@@ -3069,20 +3510,50 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
                     </div>
                   ) : (
                     <>
-                      <button
-                        type="button"
-                        onClick={handlePublishEvent}
-                        disabled={!dryRunResult?.ready || hasAnyReviewIssue || loading}
-                        className={`px-8 py-3 rounded-xl font-bold text-sm text-white shadow-md transition-colors ${
-                          dryRunResult?.ready && !hasAnyReviewIssue && !loading
-                            ? "bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
-                            : "bg-slate-300 cursor-not-allowed"
-                        }`}
-                      >
-                        {loading ? "Đang mở đăng ký…" : "🚀 Mở đăng ký sự kiện"}
-                      </button>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReturnToReview(false);
+                            setStep(4);
+                          }}
+                          className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                        >
+                          ← Quay lại Bước 4
+                        </button>
+                        <div
+                          data-testid="step5-primary-actions"
+                          className="flex flex-wrap items-center justify-end gap-2.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={handleDryRun}
+                            disabled={dryRunRunning || loading || hasAnyReviewIssue}
+                            className="px-5 py-2.5 rounded-xl font-bold text-xs text-white shadow-sm hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            style={{ backgroundColor: "#0A2969" }}
+                          >
+                            {dryRunRunning
+                              ? "Đang chạy thử 1 lượt…"
+                              : dryRunResult && !dryRunResult.ready
+                              ? "Chạy thử lại"
+                              : "⚡ Chạy thử 1 lượt"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handlePublishEvent}
+                            disabled={!dryRunResult?.ready || hasAnyReviewIssue || loading}
+                            className={`px-7 py-2.5 rounded-xl font-bold text-sm text-white shadow-md transition-colors ${
+                              dryRunResult?.ready && !hasAnyReviewIssue && !loading
+                                ? "bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
+                                : "bg-slate-300 cursor-not-allowed"
+                            }`}
+                          >
+                            {loading ? "Đang mở đăng ký…" : "🚀 Mở đăng ký sự kiện"}
+                          </button>
+                        </div>
+                      </div>
                       {!dryRunResult?.ready && (
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-[11px] text-slate-500 text-right">
                           Cần chạy thử 1 lượt đạt trước khi mở đăng ký chính thức.
                         </p>
                       )}

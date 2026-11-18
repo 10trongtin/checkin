@@ -12,6 +12,7 @@ interface EventItem {
   location: string;
   startsAt: string;
   endsAt: string;
+  capacity?: number | null;
   status: "DRAFT" | "OPEN" | "CLOSED" | "ARCHIVED";
   presetKey: string | null;
   registrationMode: string;
@@ -54,6 +55,26 @@ export default function AdminEventsPage() {
   const [cloneStartsAt, setCloneStartsAt] = useState("");
   const [cloneEndsAt, setCloneEndsAt] = useState("");
   const [cloneLoading, setCloneLoading] = useState(false);
+  const [copiedEventId, setCopiedEventId] = useState<string | null>(null);
+  const [copiedToast, setCopiedToast] = useState<string | null>(null);
+
+  async function handleCopyEventLink(eventId: string, rawPathOrUrl: string) {
+    const fullUrl =
+      typeof window !== "undefined" && rawPathOrUrl.startsWith("/")
+        ? `${window.location.origin}${rawPathOrUrl}`
+        : rawPathOrUrl;
+    try {
+      await navigator.clipboard?.writeText(fullUrl);
+    } catch {
+      // Clipboard API fallback omitted intentionally if denied in headless browsers
+    }
+    setCopiedEventId(eventId);
+    setCopiedToast("Đã sao chép link");
+    setTimeout(() => {
+      setCopiedEventId((prev) => (prev === eventId ? null : prev));
+      setCopiedToast(null);
+    }, 2500);
+  }
 
   async function loadEvents() {
     try {
@@ -178,6 +199,17 @@ export default function AdminEventsPage() {
 
   return (
     <div>
+      {copiedToast && (
+        <div
+          data-testid="events-copy-toast"
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold shadow-lg flex items-center gap-2"
+        >
+          <span>✓</span>
+          <span>{copiedToast}</span>
+        </div>
+      )}
       {/* Top Banner & Action */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-6 border-b border-slate-200 gap-4">
         <div>
@@ -304,37 +336,81 @@ export default function AdminEventsPage() {
                     >
                       {ev.name}
                     </Link>
-                    <div className="flex items-center text-xs text-slate-500 mt-1 gap-x-4 flex-wrap gap-y-1 min-w-0">
+                    <div className="flex items-center text-xs text-slate-500 mt-1 gap-x-3 flex-wrap gap-y-1 min-w-0">
                       <span>⏰ {formattedDate}</span>
                       <span className="break-words">📍 {ev.location}</span>
-                      <a
-                        href={ev.effectiveUrls?.landingUrl || `/e/${ev.slug}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-mono text-[11px] text-blue-700 hover:underline truncate max-w-full sm:max-w-xs"
-                      >
-                        {ev.effectiveUrls?.landingUrl || `/e/${ev.slug}`}
-                      </a>
+                      <div className="inline-flex items-center gap-1.5 max-w-full min-w-0">
+                        <a
+                          href={ev.effectiveUrls?.landingUrl || `/e/${ev.slug}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-mono text-[11px] text-blue-700 hover:underline truncate max-w-full sm:max-w-xs"
+                        >
+                          {ev.effectiveUrls?.landingUrl || `/e/${ev.slug}`}
+                        </a>
+                        <button
+                          type="button"
+                          data-testid={`copy-public-link-${ev.id}`}
+                          onClick={() =>
+                            void handleCopyEventLink(
+                              ev.id,
+                              ev.effectiveUrls?.landingUrl || `/e/${ev.slug}`
+                            )
+                          }
+                          title="Sao chép link công khai"
+                          className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 border border-slate-200 text-slate-700 hover:bg-slate-200 cursor-pointer shrink-0"
+                        >
+                          {copiedEventId === ev.id ? "✓ Đã sao chép" : "📋 Sao chép"}
+                        </button>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Summary Numbers */}
-                  <div className="flex items-center space-x-6 border-y md:border-y-0 md:border-x border-slate-100 py-3 md:py-0 md:px-6 w-full md:w-auto justify-around shrink-0">
-                    <div className="text-center">
-                      <div className="text-lg font-black text-slate-900 leading-none">
-                        {ev.stats.registered}
+                  {/* Summary Numbers & Capacity Progress Bar (U4.7) */}
+                  <div className="flex flex-col gap-2 border-y md:border-y-0 md:border-x border-slate-100 py-3 md:py-0 md:px-6 w-full md:w-auto shrink-0 min-w-[190px]">
+                    <div className="flex items-center space-x-6 justify-around">
+                      <div className="text-center">
+                        <div className="text-lg font-black text-slate-900 leading-none">
+                          {ev.stats.registered}
+                        </div>
+                        <div className="text-[11px] font-medium text-slate-500 mt-1">Đã đăng ký</div>
                       </div>
-                      <div className="text-[11px] font-medium text-slate-500 mt-1">Đã đăng ký</div>
-                    </div>
-                    <div className="text-center">
-                      <div
-                        className="text-lg font-black leading-none"
-                        style={{ color: "#00D2D3" }}
-                      >
-                        {ev.stats.checkedIn}
+                      <div className="text-center">
+                        <div
+                          className="text-lg font-black leading-none"
+                          style={{ color: "#00D2D3" }}
+                        >
+                          {ev.stats.checkedIn}
+                        </div>
+                        <div className="text-[11px] font-medium text-slate-500 mt-1">Đã check-in</div>
                       </div>
-                      <div className="text-[11px] font-medium text-slate-500 mt-1">Đã check-in</div>
                     </div>
+                    {typeof ev.capacity === "number" && ev.capacity > 0 && (() => {
+                      const ratio = Math.min(100, Math.round((ev.stats.registered / ev.capacity) * 100));
+                      return (
+                        <div
+                          data-testid={`capacity-progress-${ev.id}`}
+                          className="space-y-1 pt-0.5"
+                        >
+                          <div className="flex items-center justify-between text-[10px] text-slate-500">
+                            <span>Sức chứa</span>
+                            <span className="font-mono font-bold text-slate-700">
+                              {ev.stats.registered}/{ev.capacity}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all"
+                              style={{
+                                width: `${ratio}%`,
+                                backgroundColor:
+                                  ratio >= 100 ? "#E11D48" : ratio >= 85 ? "#D97706" : "#0A2969",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Action buttons */}
