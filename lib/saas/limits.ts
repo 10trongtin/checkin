@@ -1,13 +1,13 @@
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and, sql, not } from "drizzle-orm";
+import {
+  getDefaultLimitsForPlan,
+  getEffectiveLimits,
+  type PlanLimits,
+} from "@/lib/billing/plan-catalog";
 
-export interface PlanLimits {
-  maxOpenEvents: number;
-  maxRegistrationsPerEvent: number;
-  maxCustomDomainsPerEvent: number;
-  maxUsers: number;
-}
+export type { PlanLimits };
 
 export interface TenantFeatureFlags {
   customDomainsEnabled: boolean;
@@ -55,35 +55,8 @@ export function resolveFeatureFlags(raw: unknown): TenantFeatureFlags {
   };
 }
 
-export const DEFAULT_PLAN_LIMITS: Record<string, PlanLimits> = {
-  INTERNAL: {
-    maxOpenEvents: Infinity,
-    maxRegistrationsPerEvent: Infinity,
-    maxCustomDomainsPerEvent: 1,
-    maxUsers: Infinity,
-  },
-  STANDARD: {
-    maxOpenEvents: 5,
-    maxRegistrationsPerEvent: 2000,
-    maxCustomDomainsPerEvent: 0,
-    maxUsers: 10,
-  },
-  PREMIUM: {
-    maxOpenEvents: 20,
-    maxRegistrationsPerEvent: 10000,
-    maxCustomDomainsPerEvent: 2,
-    maxUsers: 50,
-  },
-  CUSTOM: {
-    maxOpenEvents: 50,
-    maxRegistrationsPerEvent: 50000,
-    maxCustomDomainsPerEvent: 5,
-    maxUsers: 100,
-  },
-};
-
 /**
- * Resolves plan limits for a tenant, combining plan_catalog + defaults + custom overrides (§17.9, §10.8).
+ * Resolves plan limits for a tenant via `getEffectiveLimits` (§2.2, §17.9).
  */
 export async function getTenantPlanLimits(
   tenantId: string
@@ -94,6 +67,8 @@ export async function getTenantPlanLimits(
       plan: schema.tenants.plan,
       planKey: schema.tenants.planKey,
       planLimits: schema.tenants.planLimits,
+      planExpiresAt: schema.tenants.planExpiresAt,
+      registrationSource: schema.tenants.registrationSource,
       featureFlags: schema.tenants.featureFlags,
       allowCustomDomains: schema.tenants.allowCustomDomains,
       maxCustomDomainsPerEvent: schema.tenants.maxCustomDomainsPerEvent,
@@ -106,13 +81,13 @@ export async function getTenantPlanLimits(
     return {
       plan: "INTERNAL",
       planKey: "INTERNAL",
-      limits: DEFAULT_PLAN_LIMITS.INTERNAL,
+      limits: getDefaultLimitsForPlan("INTERNAL"),
       featureFlags: DEFAULT_FEATURE_FLAGS,
     };
   }
 
   const effectivePlanKey = (t.planKey || t.plan || "INTERNAL").toUpperCase();
-  let baseLimits: PlanLimits = DEFAULT_PLAN_LIMITS[t.plan] || DEFAULT_PLAN_LIMITS.INTERNAL;
+  let catalogLimits: Partial<PlanLimits> | null = null;
 
   try {
     const [catalog] = await db
@@ -122,7 +97,7 @@ export async function getTenantPlanLimits(
       .limit(1);
 
     if (catalog) {
-      baseLimits = {
+      catalogLimits = {
         maxOpenEvents: catalog.maxOpenEvents ?? Infinity,
         maxRegistrationsPerEvent: catalog.maxRegistrationsPerEvent ?? Infinity,
         maxCustomDomainsPerEvent: catalog.maxCustomDomainsPerEvent ?? Infinity,
@@ -135,36 +110,45 @@ export async function getTenantPlanLimits(
     }
   }
 
-  const custom = (t.planLimits as Partial<PlanLimits>) || {};
-  const featureFlags = resolveFeatureFlags(t.featureFlags);
-
-  let resolvedMaxCustomDomains =
-    t.maxCustomDomainsPerEvent !== null && t.maxCustomDomainsPerEvent !== undefined
-      ? t.maxCustomDomainsPerEvent
-      : custom.maxCustomDomainsPerEvent !== undefined && custom.maxCustomDomainsPerEvent !== null
-        ? custom.maxCustomDomainsPerEvent
-        : baseLimits.maxCustomDomainsPerEvent;
-
-  if (t.allowCustomDomains === false || featureFlags.customDomainsEnabled === false) {
-    resolvedMaxCustomDomains = 0;
+  let configuredTierLimits: Record<string, Partial<PlanLimits>> | null = null;
+  try {
+    const [ps] = await db
+      .select({ operationalDefaults: schema.platformSettings.operationalDefaults })
+      .from(schema.platformSettings)
+      .where(eq(schema.platformSettings.key, "default"))
+      .limit(1);
+    const ops = ps?.operationalDefaults as Record<string, any> | undefined;
+    if (ops?.tierLimits && typeof ops.tierLimits === "object") {
+      configuredTierLimits = ops.tierLimits;
+    }
+  } catch (err: any) {
+    if (err?.code !== "42P01" && err?.cause?.code !== "42P01") {
+      throw err;
+    }
   }
+
+  const custom = (t.planLimits as Partial<PlanLimits>) || null;
+  const featureFlags = resolveFeatureFlags(t.featureFlags);
+  const limits = getEffectiveLimits(
+    {
+      plan: t.plan,
+      planLimits: custom,
+      planExpiresAt: t.planExpiresAt,
+      registrationSource: t.registrationSource,
+      allowCustomDomains: t.allowCustomDomains,
+      maxCustomDomainsPerEvent: t.maxCustomDomainsPerEvent,
+    },
+    {
+      catalogLimits,
+      configuredTierLimits,
+      customDomainsFeatureEnabled: featureFlags.customDomainsEnabled,
+    }
+  );
 
   return {
     plan: t.plan,
     planKey: effectivePlanKey,
-    limits: {
-      maxOpenEvents:
-        custom.maxOpenEvents !== undefined && custom.maxOpenEvents !== null
-          ? custom.maxOpenEvents
-          : baseLimits.maxOpenEvents,
-      maxRegistrationsPerEvent:
-        custom.maxRegistrationsPerEvent !== undefined && custom.maxRegistrationsPerEvent !== null
-          ? custom.maxRegistrationsPerEvent
-          : baseLimits.maxRegistrationsPerEvent,
-      maxCustomDomainsPerEvent: resolvedMaxCustomDomains,
-      maxUsers:
-        custom.maxUsers !== undefined && custom.maxUsers !== null ? custom.maxUsers : baseLimits.maxUsers,
-    },
+    limits,
     featureFlags,
   };
 }
@@ -268,11 +252,11 @@ export function computeEffectiveEventCapacity(
   planLimits: Partial<PlanLimits> | null | undefined,
   eventCapacity: number | null
 ): number | null {
-  const baseLimits = DEFAULT_PLAN_LIMITS[plan] || DEFAULT_PLAN_LIMITS.INTERNAL;
-  const maxRegistrationsPerEvent =
-    planLimits?.maxRegistrationsPerEvent !== undefined
-      ? planLimits.maxRegistrationsPerEvent
-      : baseLimits.maxRegistrationsPerEvent;
+  const resolved = getEffectiveLimits(
+    { plan, planLimits: planLimits || null, registrationSource: "MANUAL" },
+    { billingEnabled: false }
+  );
+  const maxRegistrationsPerEvent = resolved.maxRegistrationsPerEvent;
 
   if (maxRegistrationsPerEvent === Infinity) {
     return eventCapacity;

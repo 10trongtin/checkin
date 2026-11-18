@@ -1187,3 +1187,22 @@ export const dataSubjectRequests = pgTable(
     index("data_subject_requests_handled_by_idx").on(table.handledBy),
   ]
 );
+
+// 36. plan_prices (Phase 2 Batch 2 §9.1 — Giá gói tháng/năm, không phải bảng gói)
+export const planPrices = pgTable(
+  "plan_prices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    plan: tenantPlanEnum("plan").notNull(),
+    cycle: text("cycle").notNull(), // "MONTHLY" | "YEARLY"
+    priceVnd: integer("priceVnd").notNull(),
+    effectiveFrom: timestamp("effectiveFrom", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    isActive: boolean("isActive").notNull().default(true),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("plan_prices_plan_cycle_key").on(table.plan, table.cycle),
+    index("plan_prices_is_active_idx").on(table.isActive),
+  ]
+);

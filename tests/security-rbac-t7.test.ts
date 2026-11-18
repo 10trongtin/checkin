@@ -20,8 +20,8 @@ import {
   checkOpenEventsLimit,
   checkUserLimit,
   getEffectiveEventCapacity,
-  DEFAULT_PLAN_LIMITS,
 } from "@/lib/saas/limits";
+import { getDefaultLimitsForPlan } from "@/lib/billing/plan-catalog";
 import {
   checkRateLimit,
   recordFailedLogin,
@@ -322,12 +322,12 @@ describe("Security, RBAC, and SaaS Limits — Task T7 (§11, §12, §15, §17.9)
   // 3. SaaS Plan Limits (§17.9, §15)
   // ---------------------------------------------------------------------------
   describe("3. SaaS Plan Limits (§17.9, §15)", () => {
-    it("returns correct default plan limits for INTERNAL, STANDARD, and PREMIUM (§17.9)", async () => {
-      expect(DEFAULT_PLAN_LIMITS.INTERNAL.maxOpenEvents).toBe(Infinity);
-      expect(DEFAULT_PLAN_LIMITS.STANDARD.maxOpenEvents).toBe(5);
-      expect(DEFAULT_PLAN_LIMITS.STANDARD.maxUsers).toBe(10);
-      expect(DEFAULT_PLAN_LIMITS.PREMIUM.maxOpenEvents).toBe(20);
-      expect(DEFAULT_PLAN_LIMITS.PREMIUM.maxRegistrationsPerEvent).toBe(10000);
+    it("returns correct default plan limits for INTERNAL, STANDARD, and PREMIUM (§17.9, Phase 2 v2 §2.2)", async () => {
+      expect(getDefaultLimitsForPlan("INTERNAL").maxOpenEvents).toBe(Infinity);
+      expect(getDefaultLimitsForPlan("STANDARD").maxOpenEvents).toBe(5);
+      expect(getDefaultLimitsForPlan("STANDARD").maxUsers).toBe(10);
+      expect(getDefaultLimitsForPlan("PREMIUM").maxOpenEvents).toBe(20);
+      expect(getDefaultLimitsForPlan("PREMIUM").maxRegistrationsPerEvent).toBe(5000);
     });
 
     it("blocks opening more events than the plan allows (422 PLAN_EVENT_LIMIT)", async () => {

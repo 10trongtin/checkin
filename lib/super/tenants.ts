@@ -11,12 +11,12 @@ import {
 } from "@/lib/super/system-settings";
 import {
   DEFAULT_FEATURE_FLAGS,
-  DEFAULT_PLAN_LIMITS,
   getTenantPlanLimits,
   PlanLimits,
   resolveFeatureFlags,
   TenantFeatureFlags,
 } from "@/lib/saas/limits";
+import { getDefaultLimitsForPlan } from "@/lib/billing/plan-catalog";
 import { getCatalogPlanByKey } from "@/lib/super/plans";
 import * as XLSX from "xlsx";
 import { normalizeAndValidateEmail, normalizePhone } from "@/lib/registration/validation";
@@ -572,7 +572,7 @@ export async function createTenantWithAdmin(
           maxCustomDomainsPerEvent: catalogPlan.maxCustomDomainsPerEvent ?? Infinity,
           maxUsers: catalogPlan.maxUsers ?? Infinity,
         }
-      : DEFAULT_PLAN_LIMITS[plan] || DEFAULT_PLAN_LIMITS.STANDARD;
+      : getDefaultLimitsForPlan(plan);
     if (!effectiveAllowCustomDomains) {
       effectivePlanLimits = { ...(effectivePlanLimits || {}), maxCustomDomainsPerEvent: 0 };
     } else if (basePlanLimits.maxCustomDomainsPerEvent === 0) {
@@ -1693,4 +1693,4 @@ export async function exportTenantsExcelBuffer(query: ListTenantsQuery = {}): Pr
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
 
-export { DEFAULT_PLAN_LIMITS };
+export { getDefaultLimitsForPlan };
