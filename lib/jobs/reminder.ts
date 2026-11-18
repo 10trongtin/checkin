@@ -2,6 +2,7 @@ import { eq, and, sql, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { enqueueJob } from "./queue";
+import { resolveFeatureFlags } from "@/lib/saas/limits";
 
 export interface ReminderScanResult {
   eventsScanned: number;
@@ -21,8 +22,12 @@ export interface ReminderScanResult {
 export async function scanAndScheduleReminders(now: Date = new Date()): Promise<ReminderScanResult> {
   // Find all OPEN events that haven't started yet
   const openEvents = await db
-    .select()
+    .select({
+      event: schema.events,
+      tenantFeatureFlags: schema.tenants.featureFlags,
+    })
     .from(schema.events)
+    .innerJoin(schema.tenants, eq(schema.events.tenantId, schema.tenants.id))
     .where(
       and(
         eq(schema.events.status, "OPEN"),
@@ -33,7 +38,13 @@ export async function scanAndScheduleReminders(now: Date = new Date()): Promise<
   let remindersTriggered = 0;
   const details: ReminderScanResult["details"] = [];
 
-  for (const event of openEvents) {
+  for (const row of openEvents) {
+    const event = row.event;
+    const tenantFlags = resolveFeatureFlags(row.tenantFeatureFlags);
+    if (!tenantFlags.bulkRemindersEnabled) {
+      continue;
+    }
+
     const reminderConfig = (event.reminderConfig as any) || {};
     if (!reminderConfig.autoEnabled || !Array.isArray(reminderConfig.offsetsHours)) {
       continue;

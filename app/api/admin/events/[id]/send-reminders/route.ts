@@ -7,6 +7,7 @@ import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/con
 import { enqueueJob } from "@/lib/jobs/queue";
 import { triggerBackgroundJobDrain } from "@/lib/jobs/trigger";
 import { logAudit } from "@/lib/audit/log";
+import { getTenantPlanLimits } from "@/lib/saas/limits";
 
 /**
  * API #17: POST /api/admin/events/[id]/send-reminders (§9.3, §25.7, §25.9)
@@ -46,6 +47,22 @@ export async function POST(
       }
     } catch {
       // Default to REMINDER when body is empty
+    }
+
+    if (type === "REMINDER") {
+      const { featureFlags } = await getTenantPlanLimits(ctx.tenantId);
+      if (!featureFlags.bulkRemindersEnabled) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "FEATURE_DISABLED",
+              message:
+                "Tính năng gửi nhắc lịch đang tắt cho tổ chức này bởi Quản trị nền tảng.",
+            },
+          },
+          { status: 403 }
+        );
+      }
     }
 
     const [event] = await db

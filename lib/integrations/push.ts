@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { decryptSecret } from "@/lib/crypto/encryption";
 import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
+import { getTenantPlanLimits } from "@/lib/saas/limits";
 
 export interface DataPushPayload {
   eventKind: "REGISTRATION_CREATED" | "REGISTRATION_APPROVED" | "CHECKED_IN" | "TEST";
@@ -48,8 +49,12 @@ export async function dispatchDataPush(params: {
 }> {
   const { eventId, tenantId, registrationId, eventKind, dedupeKey } = params;
 
-  // 0. Check Super Admin master switch (§25.8)
-  const dataPushEnabled = await isSystemDataPushEnabled();
+  // 0. Check Super Admin master switch & tenant feature flag (§25.8, §10.8)
+  const [systemDataPushEnabled, planInfo] = await Promise.all([
+    isSystemDataPushEnabled(),
+    getTenantPlanLimits(tenantId),
+  ]);
+  const dataPushEnabled = systemDataPushEnabled && planInfo.featureFlags.integrationsEnabled;
   if (!dataPushEnabled) {
     const disabledMsg = "Tính năng đẩy dữ liệu đang tắt bởi Super Admin";
     await db

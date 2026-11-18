@@ -434,6 +434,22 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
   }
   const event = eventList[0];
 
+  const [tenantRow] = await db
+    .select({ featureFlags: schema.tenants.featureFlags })
+    .from(schema.tenants)
+    .where(eq(schema.tenants.id, event.tenantId))
+    .limit(1);
+  if (tenantRow && (tenantRow.featureFlags as any)?.walkInEnabled === false) {
+    return {
+      success: false,
+      error: {
+        code: "FEATURE_DISABLED",
+        message:
+          "Tính năng đăng ký tại quầy (Walk-in) đang tắt cho tổ chức này bởi Quản trị nền tảng",
+      },
+    };
+  }
+
   const hasPrivacyConsent =
     consents === undefined ||
     (Array.isArray(consents) &&

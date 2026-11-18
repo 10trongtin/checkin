@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
@@ -163,10 +163,89 @@ export async function setFeatureFlag(
       });
     }
 
+    const tenantUpdate: Record<string, any> = {
+      featureFlags: nextFlags,
+      updatedAt: nowIso,
+    };
+
+    if (featureKey === "customDomainsEnabled") {
+      tenantUpdate.allowCustomDomains = input.enabled;
+      if (input.enabled) {
+        const curPlanLimits =
+          tenant.planLimits && typeof tenant.planLimits === "object"
+            ? { ...(tenant.planLimits as Record<string, any>) }
+            : null;
+        const currentMax =
+          tenant.maxCustomDomainsPerEvent ??
+          (curPlanLimits?.maxCustomDomainsPerEvent !== undefined
+            ? curPlanLimits.maxCustomDomainsPerEvent
+            : tenant.plan === "STANDARD"
+              ? 0
+              : null);
+        if (currentMax !== null && Number(currentMax) <= 0) {
+          tenantUpdate.maxCustomDomainsPerEvent = 1;
+          if (curPlanLimits && curPlanLimits.maxCustomDomainsPerEvent !== undefined) {
+            curPlanLimits.maxCustomDomainsPerEvent = 1;
+            tenantUpdate.planLimits = curPlanLimits;
+          }
+        }
+      }
+    }
+
     await tx
       .update(schema.tenants)
-      .set({ featureFlags: nextFlags, updatedAt: nowIso })
+      .set(tenantUpdate)
       .where(eq(schema.tenants.id, tenant.id));
+
+    if (featureKey === "integrationsEnabled" && !input.enabled) {
+      const disabledMsg = "Tính năng đẩy dữ liệu đang tắt bởi Super Admin";
+      await tx
+        .update(schema.jobs)
+        .set({
+          status: "FAILED",
+          lastError: disabledMsg,
+          updatedAt: nowIso,
+        })
+        .where(
+          and(
+            eq(schema.jobs.tenantId, tenant.id),
+            eq(schema.jobs.type, "PUSH_REGISTRATION"),
+            eq(schema.jobs.status, "QUEUED")
+          )
+        );
+
+      await tx
+        .update(schema.integrationDeliveries)
+        .set({
+          status: "FAILED",
+          lastError: disabledMsg,
+          updatedAt: nowIso,
+        })
+        .where(
+          and(
+            eq(schema.integrationDeliveries.tenantId, tenant.id),
+            eq(schema.integrationDeliveries.status, "QUEUED")
+          )
+        );
+    }
+
+    if (featureKey === "bulkRemindersEnabled" && !input.enabled) {
+      const disabledMsg = "Tính năng nhắc lịch tự động đang tắt bởi Super Admin";
+      await tx
+        .update(schema.jobs)
+        .set({
+          status: "FAILED",
+          lastError: disabledMsg,
+          updatedAt: nowIso,
+        })
+        .where(
+          and(
+            eq(schema.jobs.tenantId, tenant.id),
+            eq(schema.jobs.type, "SEND_REMINDER"),
+            eq(schema.jobs.status, "QUEUED")
+          )
+        );
+    }
   });
 
   await logAudit({

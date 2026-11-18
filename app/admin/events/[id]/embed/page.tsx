@@ -11,6 +11,7 @@ interface EmbedResponse {
     name: string;
   };
   canEdit: boolean;
+  embedFormEnabled?: boolean;
   embedConfig: {
     enabled: boolean;
     allowedOrigins: string[];
@@ -211,6 +212,21 @@ export default function EventEmbedPage() {
           {savedEnabled ? "Đang bật nhúng" : "Đang tắt nhúng"}
         </span>
       </div>
+
+      {data.embedFormEnabled === false && (
+        <div
+          data-testid="embed-feature-disabled-banner"
+          role="alert"
+          className="bg-amber-50 border border-amber-300 text-amber-950 px-5 py-4 rounded-2xl text-xs space-y-1"
+        >
+          <div className="font-bold">
+            Tính năng Nhúng biểu mẫu đang tắt cho tổ chức này bởi Quản trị nền tảng
+          </div>
+          <p className="text-[11px] text-amber-900">
+            Cấu hình nhúng hiện tại được giữ nguyên nhưng khung nhúng trên website ngoài đang tạm khoá. Vui lòng liên hệ Quản trị viên nền tảng (Super Admin) để bật lại cờ <code>embedFormEnabled</code>.
+          </p>
+        </div>
+      )}
 
       {error && (
         <div

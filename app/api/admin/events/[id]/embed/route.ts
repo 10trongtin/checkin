@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
+import { getTenantPlanLimits } from "@/lib/saas/limits";
 import { logAudit } from "@/lib/audit/log";
 
 export const MAX_EMBED_ORIGINS = 10;
@@ -80,7 +81,8 @@ async function buildEmbedResponsePayload(
   event: { id: string; slug: string; name: string },
   embedConfig: { enabled: boolean; allowedOrigins: string[] },
   request: NextRequest,
-  canEdit: boolean
+  canEdit: boolean,
+  embedFormEnabled = true
 ) {
   const host =
     request.headers.get("x-forwarded-host") ||
@@ -115,7 +117,8 @@ async function buildEmbedResponsePayload(
       slug: event.slug,
       name: event.name,
     },
-    canEdit,
+    canEdit: canEdit && embedFormEnabled,
+    embedFormEnabled,
     embedConfig,
     embedUrl,
     embedOrigin,
@@ -141,11 +144,14 @@ export async function GET(
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER"]);
     await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER"]);
 
-    const eventList = await db
-      .select()
-      .from(schema.events)
-      .where(and(eq(schema.events.id, id), eq(schema.events.tenantId, ctx.tenantId)))
-      .limit(1);
+    const [eventList, planInfo] = await Promise.all([
+      db
+        .select()
+        .from(schema.events)
+        .where(and(eq(schema.events.id, id), eq(schema.events.tenantId, ctx.tenantId)))
+        .limit(1),
+      getTenantPlanLimits(ctx.tenantId),
+    ]);
 
     if (eventList.length === 0) {
       return NextResponse.json(
@@ -162,7 +168,13 @@ export async function GET(
     };
 
     return NextResponse.json(
-      await buildEmbedResponsePayload(event, embedConfig, request, ctx.role === "ADMIN")
+      await buildEmbedResponsePayload(
+        event,
+        embedConfig,
+        request,
+        ctx.role === "ADMIN",
+        planInfo.featureFlags.embedFormEnabled
+      )
     );
   } catch (error: any) {
     return NextResponse.json(
@@ -187,6 +199,20 @@ export async function PATCH(
     // §11: Admin only can update embed settings
     requireRole(ctx, ["ADMIN"]);
     await requireEventAccess(ctx, id, ["ADMIN"]);
+
+    const { featureFlags } = await getTenantPlanLimits(ctx.tenantId);
+    if (!featureFlags.embedFormEnabled) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "FEATURE_DISABLED",
+            message:
+              "Tính năng nhúng biểu mẫu đang tắt cho tổ chức này bởi Quản trị nền tảng.",
+          },
+        },
+        { status: 403 }
+      );
+    }
 
     const eventList = await db
       .select()

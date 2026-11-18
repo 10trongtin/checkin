@@ -5,6 +5,7 @@ import * as schema from "@/db/schema";
 import { sendRegistrationEmail } from "@/lib/email/service";
 import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
+import { getTenantPlanLimits } from "@/lib/saas/limits";
 import { dispatchDataPush } from "@/lib/integrations/push";
 import { enqueueJob } from "./queue";
 
@@ -156,6 +157,21 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
           tenantId: string;
           offsetHours: number;
         };
+
+        const { featureFlags } = await getTenantPlanLimits(tenantId);
+        if (!featureFlags.bulkRemindersEnabled) {
+          const disabledMsg = "Tính năng nhắc lịch tự động đang tắt bởi Super Admin";
+          await db
+            .update(schema.jobs)
+            .set({
+              status: "FAILED",
+              attempts: currentAttempts,
+              lastError: disabledMsg,
+              updatedAt: new Date().toISOString(),
+            })
+            .where(eq(schema.jobs.id, job.id));
+          return { status: "FAILED", error: disabledMsg };
+        }
 
         const eligibleRegistrations = await db
           .select({ id: schema.registrations.id, email: schema.registrations.email })

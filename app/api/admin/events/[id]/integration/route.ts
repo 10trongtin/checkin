@@ -6,6 +6,7 @@ import { eq, and } from "drizzle-orm";
 import { encryptString } from "@/lib/crypto/encryption";
 import { dispatchDataPush } from "@/lib/integrations/push";
 import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
+import { getTenantPlanLimits } from "@/lib/saas/limits";
 
 /**
  * API #30: GET & PATCH & TEST /api/admin/events/[id]/integration (§9.3, §25.8)
@@ -20,7 +21,7 @@ export async function GET(
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
     await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
 
-    const [integrationList, dataPushEnabled] = await Promise.all([
+    const [integrationList, systemDataPushEnabled, planInfo] = await Promise.all([
       db
         .select()
         .from(schema.eventIntegrations)
@@ -32,12 +33,16 @@ export async function GET(
         )
         .limit(1),
       isSystemDataPushEnabled(),
+      getTenantPlanLimits(ctx.tenantId),
     ]);
 
+    const dataPushEnabled = systemDataPushEnabled && planInfo.featureFlags.integrationsEnabled;
     const integration = integrationList[0] || null;
 
     return NextResponse.json({
       dataPushEnabled,
+      systemDataPushEnabled,
+      integrationsEnabled: planInfo.featureFlags.integrationsEnabled,
       integration: integration
         ? {
             id: integration.id,
@@ -89,7 +94,11 @@ export async function PATCH(
     const enabled = Boolean(body.enabled);
     const events = Array.isArray(body.events) ? body.events : [];
 
-    const dataPushEnabled = await isSystemDataPushEnabled();
+    const [systemDataPushEnabled, planInfo] = await Promise.all([
+      isSystemDataPushEnabled(),
+      getTenantPlanLimits(ctx.tenantId),
+    ]);
+    const dataPushEnabled = systemDataPushEnabled && planInfo.featureFlags.integrationsEnabled;
     if (!dataPushEnabled && enabled) {
       return NextResponse.json(
         {

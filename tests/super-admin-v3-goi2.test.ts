@@ -40,6 +40,19 @@ import { POST as postSuperRegActionRoute } from "@/app/api/super/events/[id]/reg
 import { GET as getSearchRoute } from "@/app/api/super/search/route";
 import { POST as postCronRoute } from "@/app/api/cron/jobs/route";
 import { GET as getAdminAnnouncementsRoute } from "@/app/api/admin/announcements/route";
+import {
+  GET as getEmbedRoute,
+  PATCH as patchEmbedRoute,
+} from "@/app/api/admin/events/[id]/embed/route";
+import {
+  GET as getIntegrationRoute,
+  PATCH as patchIntegrationRoute,
+} from "@/app/api/admin/events/[id]/integration/route";
+import { GET as getCheckinContextRoute } from "@/app/api/checkin/context/route";
+import { POST as postWalkInRoute } from "@/app/api/checkin/walk-in/route";
+import { POST as postSendRemindersRoute } from "@/app/api/admin/events/[id]/send-reminders/route";
+import { GET as getDomainsRoute } from "@/app/api/admin/events/[id]/domains/route";
+import { PATCH as patchEmailSettingsRoute } from "@/app/api/admin/settings/email/route";
 
 function makeReq(
   url: string,
@@ -353,26 +366,160 @@ describe("SPEC v3 GÓI 2 — Super Admin Endpoints #41-#47, Ctrl+K Search, §11 
     expect(pruned).toBeGreaterThanOrEqual(1);
   });
 
-  it("API #44 (/api/super/feature-flags): updates feature_flags table, syncs tenant JSONB & logs feature_flag.change", async () => {
-    const res = await patchFeatureFlagsRoute(
-      makeReq("http://admin.goi2.picity.vn/api/super/feature-flags", {
+  it("API #44 (/api/super/feature-flags): updates feature_flags table, syncs tenant JSONB, logs feature_flag.change & enforces all 6 flags in Tenant Admin", async () => {
+    const toggleFlag = async (featureKey: string, enabled: boolean) => {
+      const res = await patchFeatureFlagsRoute(
+        makeReq("http://admin.goi2.picity.vn/api/super/feature-flags", {
+          method: "PATCH",
+          headers: { "x-user-id": superAdminId },
+          body: { tenantId, featureKey, enabled },
+        })
+      );
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+
+    // 1. embedFormEnabled: OFF blocks PATCH /api/admin/events/[id]/embed (403 FEATURE_DISABLED) & sets embedFormEnabled=false; ON allows it
+    await toggleFlag("embedFormEnabled", false);
+    const embedGetOff = await getEmbedRoute(
+      makeReq(`http://admin.goi2.picity.vn/api/admin/events/${eventId}/embed`, {
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
+      }),
+      { params: Promise.resolve({ id: eventId }) }
+    );
+    const embedGetOffJson = await embedGetOff.json();
+    expect(embedGetOffJson.embedFormEnabled).toBe(false);
+    expect(embedGetOffJson.canEdit).toBe(false);
+
+    const embedPatchBlocked = await patchEmbedRoute(
+      makeReq(`http://admin.goi2.picity.vn/api/admin/events/${eventId}/embed`, {
         method: "PATCH",
-        headers: { "x-user-id": superAdminId },
-        body: { tenantId, featureKey: "embedFormEnabled", enabled: false },
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
+        body: { enabled: true, allowedOrigins: ["https://partner.example.com"] },
+      }),
+      { params: Promise.resolve({ id: eventId }) }
+    );
+    expect(embedPatchBlocked.status).toBe(403);
+    expect((await embedPatchBlocked.json()).error.code).toBe("FEATURE_DISABLED");
+
+    await toggleFlag("embedFormEnabled", true);
+    const embedPatchAllowed = await patchEmbedRoute(
+      makeReq(`http://admin.goi2.picity.vn/api/admin/events/${eventId}/embed`, {
+        method: "PATCH",
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
+        body: { enabled: true, allowedOrigins: ["https://partner.example.com"] },
+      }),
+      { params: Promise.resolve({ id: eventId }) }
+    );
+    expect(embedPatchAllowed.status).toBe(200);
+
+    // 2. integrationsEnabled: OFF sets dataPushEnabled=false & blocks enabling integration (422); ON allows it
+    await toggleFlag("integrationsEnabled", false);
+    const intGetOff = await getIntegrationRoute(
+      makeReq(`http://admin.goi2.picity.vn/api/admin/events/${eventId}/integration`, {
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
+      }),
+      { params: Promise.resolve({ id: eventId }) }
+    );
+    const intGetOffJson = await intGetOff.json();
+    expect(intGetOffJson.dataPushEnabled).toBe(false);
+    expect(intGetOffJson.integrationsEnabled).toBe(false);
+
+    const intPatchBlocked = await patchIntegrationRoute(
+      makeReq(`http://admin.goi2.picity.vn/api/admin/events/${eventId}/integration`, {
+        method: "PATCH",
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
+        body: { enabled: true, destinationUrl: "https://webhook.example.com/hook", events: ["CHECKED_IN"] },
+      }),
+      { params: Promise.resolve({ id: eventId }) }
+    );
+    expect(intPatchBlocked.status).toBe(422);
+    expect((await intPatchBlocked.json()).error.code).toBe("DATA_PUSH_DISABLED_BY_SUPER_ADMIN");
+    await toggleFlag("integrationsEnabled", true);
+
+    // 3. walkInEnabled: OFF sets walkInEnabled=false in /api/checkin/context & blocks POST /api/checkin/walk-in (403 FEATURE_DISABLED)
+    await toggleFlag("walkInEnabled", false);
+    const ctxOff = await getCheckinContextRoute(
+      makeReq(`http://admin.goi2.picity.vn/api/checkin/context?eventId=${eventId}`, {
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
       })
     );
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.enabled).toBe(false);
+    expect((await ctxOff.json()).walkInEnabled).toBe(false);
 
+    const walkInBlocked = await postWalkInRoute(
+      makeReq("http://admin.goi2.picity.vn/api/checkin/walk-in", {
+        method: "POST",
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
+        body: {
+          eventId,
+          fullName: "Khach Walkin Bi Chan",
+          phone: "0909888777",
+          email: "walkin-blocked@example.com",
+          agencyId: eventId,
+          attendeeTypeId: eventId,
+          consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
+        },
+      })
+    );
+    expect(walkInBlocked.status).toBe(403);
+    expect((await walkInBlocked.json()).error.code).toBe("FEATURE_DISABLED");
+    await toggleFlag("walkInEnabled", true);
+
+    // 4. bulkRemindersEnabled: OFF blocks POST /api/admin/events/[id]/send-reminders (type=REMINDER -> 403 FEATURE_DISABLED)
+    await toggleFlag("bulkRemindersEnabled", false);
+    const remBlocked = await postSendRemindersRoute(
+      makeReq(`http://admin.goi2.picity.vn/api/admin/events/${eventId}/send-reminders`, {
+        method: "POST",
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
+        body: { type: "REMINDER" },
+      }),
+      { params: Promise.resolve({ id: eventId }) }
+    );
+    expect(remBlocked.status).toBe(403);
+    expect((await remBlocked.json()).error.code).toBe("FEATURE_DISABLED");
+    await toggleFlag("bulkRemindersEnabled", true);
+
+    // 5. customDomainsEnabled: ON enables customDomainsEnabled in /api/admin/events/[id]/domains even on STANDARD plan; OFF disables it
+    await toggleFlag("customDomainsEnabled", true);
+    const domOn = await getDomainsRoute(
+      makeReq(`http://admin.goi2.picity.vn/api/admin/events/${eventId}/domains`, {
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
+      }),
+      { params: Promise.resolve({ id: eventId }) }
+    );
+    expect((await domOn.json()).limits.customDomainsEnabled).toBe(true);
+
+    await toggleFlag("customDomainsEnabled", false);
+    const domOff = await getDomainsRoute(
+      makeReq(`http://admin.goi2.picity.vn/api/admin/events/${eventId}/domains`, {
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
+      }),
+      { params: Promise.resolve({ id: eventId }) }
+    );
+    expect((await domOff.json()).limits.customDomainsEnabled).toBe(false);
+    await toggleFlag("customDomainsEnabled", true);
+
+    // 6. customEmailServerEnabled: OFF blocks configuring custom ESP in PATCH /api/admin/settings/email (403 FEATURE_DISABLED)
+    await toggleFlag("customEmailServerEnabled", false);
+    const emailBlocked = await patchEmailSettingsRoute(
+      makeReq("http://admin.goi2.picity.vn/api/admin/settings/email", {
+        method: "PATCH",
+        headers: { "x-user-id": tenantAdminId, "x-tenant-id": tenantId },
+        body: { providerType: "RESEND", apiKey: "re_test_123" },
+      })
+    );
+    expect(emailBlocked.status).toBe(403);
+    expect((await emailBlocked.json()).error.code).toBe("FEATURE_DISABLED");
+    await toggleFlag("customEmailServerEnabled", true);
+
+    // Verify GET /api/super/feature-flags & audit log
     const listRes = await getFeatureFlagsRoute(
       makeReq(`http://admin.goi2.picity.vn/api/super/feature-flags?tenantId=${tenantId}`, {
         headers: { "x-user-id": superAdminId },
       })
     );
     const listJson = await listRes.json();
-    const embedFlag = listJson.tenants[0].flags.find((f: any) => f.featureKey === "embedFormEnabled");
-    expect(embedFlag.enabled).toBe(false);
+    expect(listJson.tenants[0].flags).toHaveLength(6);
 
     const [audit] = await db
       .select()

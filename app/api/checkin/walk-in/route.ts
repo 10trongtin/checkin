@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { walkInRegisterAndCheckIn } from "@/lib/checkin/service";
 import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
 import { triggerBackgroundJobDrain } from "@/lib/jobs/trigger";
+import { getTenantPlanLimits } from "@/lib/saas/limits";
 
 /**
  * API #29: POST /api/checkin/walk-in (§9.3, §25.6)
@@ -52,6 +53,20 @@ export async function POST(request: NextRequest) {
     }
 
     await requireEventAccess(ctx, eventId, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
+
+    const { featureFlags } = await getTenantPlanLimits(ctx.tenantId);
+    if (!featureFlags.walkInEnabled) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "FEATURE_DISABLED",
+            message:
+              "Tính năng đăng ký tại quầy (Walk-in) đang tắt cho tổ chức này bởi Quản trị nền tảng.",
+          },
+        },
+        { status: 403 }
+      );
+    }
 
     const hasPrivacyConsent =
       Array.isArray(consents) &&

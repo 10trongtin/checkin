@@ -6,6 +6,7 @@ import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/con
 import { dispatchDataPush } from "@/lib/integrations/push";
 import { logAudit } from "@/lib/audit/log";
 import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
+import { getTenantPlanLimits } from "@/lib/saas/limits";
 
 /**
  * API #30: POST /api/admin/integration-deliveries/[id]/retry (§9.3, §25.8)
@@ -45,7 +46,11 @@ export async function POST(
 
     await requireEventAccess(ctx, delivery.eventId, ["ADMIN"]);
 
-    const dataPushEnabled = await isSystemDataPushEnabled();
+    const [systemDataPushEnabled, planInfo] = await Promise.all([
+      isSystemDataPushEnabled(),
+      getTenantPlanLimits(ctx.tenantId),
+    ]);
+    const dataPushEnabled = systemDataPushEnabled && planInfo.featureFlags.integrationsEnabled;
     if (!dataPushEnabled) {
       return NextResponse.json(
         {

@@ -207,6 +207,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   const [activeRegistrationCount, setActiveRegistrationCount] = useState(0);
   const [reminder24h, setReminder24h] = useState(true);
   const [reminder3h, setReminder3h] = useState(false);
+  const [bulkRemindersEnabled, setBulkRemindersEnabled] = useState(true);
   const [dataPushEnabled, setDataPushEnabled] = useState(true);
   const [integrationEnabled, setIntegrationEnabled] = useState(false);
   const [destinationUrl, setDestinationUrl] = useState("");
@@ -450,6 +451,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     } else {
       setDataPushEnabled(true);
     }
+    setBulkRemindersEnabled(data.featureFlags?.bulkRemindersEnabled !== false);
 
     if (data.effectiveUrls?.landingUrl) {
       setEffectivePrimaryDomain(String(data.effectiveUrls.landingUrl));
@@ -2386,6 +2388,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           setReminder24h={setReminder24h}
           reminder3h={reminder3h}
           setReminder3h={setReminder3h}
+          bulkRemindersEnabled={bulkRemindersEnabled}
           dataPushEnabled={dataPushEnabled}
           integrationEnabled={integrationEnabled}
           setIntegrationEnabled={setIntegrationEnabled}

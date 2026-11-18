@@ -9,7 +9,7 @@ import {
 } from "@/lib/presets";
 import { resolveBranding } from "@/lib/registration/service";
 import { validateAndNormalizeBrandConfig } from "@/lib/admin/brand-settings";
-import { checkOpenEventsLimit } from "@/lib/saas/limits";
+import { checkOpenEventsLimit, getTenantPlanLimits, resolveFeatureFlags } from "@/lib/saas/limits";
 import { invalidateHostCache } from "@/lib/saas/host";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { logAudit } from "@/lib/audit/log";
@@ -322,7 +322,8 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     .limit(1);
 
   const effectiveUrls = await getEffectiveEventDomainInfo(event.id, event.slug);
-  const dataPushEnabled = await isSystemDataPushEnabled();
+  const featureFlags = resolveFeatureFlags(tenant?.featureFlags);
+  const dataPushEnabled = (await isSystemDataPushEnabled()) && featureFlags.integrationsEnabled;
 
   // Assigned staff / receptionists for Step 4 & Step 5 readiness check (§10.3, §18.15)
   const assignedStaffRows = await db
@@ -368,6 +369,7 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
       totalInvited: Number(inviteStatsRow?.totalInvited || 0),
       totalClaimed: Number(inviteStatsRow?.totalClaimed || 0),
     },
+    featureFlags,
     integration: integrationRow
       ? {
           enabled: integrationRow.enabled,
@@ -1761,7 +1763,11 @@ export async function getAdminEventStats(
     .orderBy(desc(schema.integrationDeliveries.createdAt))
     .limit(15);
 
-  const dataPushEnabled = await isSystemDataPushEnabled();
+  const [systemPushEnabled, planInfo] = await Promise.all([
+    isSystemDataPushEnabled(),
+    getTenantPlanLimits(tenantId),
+  ]);
+  const dataPushEnabled = systemPushEnabled && planInfo.featureFlags.integrationsEnabled;
 
   const integrationDeliveries = {
     enabled: Boolean(integrationRow?.enabled),
@@ -1822,6 +1828,7 @@ export async function getAdminEventStats(
     recentCheckins,
     checkinTimeline,
     integrationDeliveries,
+    featureFlags: planInfo.featureFlags,
     operationalReadiness: {
       assignedReceptionistsCount: Number(assignedRecepRow[0]?.count || 0),
       fallbackListDownloaded: Number(fallbackDownloadRow[0]?.count || 0) > 0,

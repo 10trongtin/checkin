@@ -94,6 +94,14 @@ interface DashboardStats {
     fallbackListDownloaded: boolean;
     landingUrl: string;
   };
+  featureFlags?: {
+    customDomainsEnabled?: boolean;
+    embedFormEnabled?: boolean;
+    integrationsEnabled?: boolean;
+    walkInEnabled?: boolean;
+    bulkRemindersEnabled?: boolean;
+    customEmailServerEnabled?: boolean;
+  };
   updatedAt: string;
 }
 
@@ -829,13 +837,23 @@ export default function EventDashboardPage() {
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={sendingEmailType !== null}
+                disabled={
+                  sendingEmailType !== null ||
+                  stats.featureFlags?.bulkRemindersEnabled === false
+                }
+                title={
+                  stats.featureFlags?.bulkRemindersEnabled === false
+                    ? "Tính năng gửi nhắc lịch đang tắt bởi Quản trị nền tảng"
+                    : undefined
+                }
                 onClick={() => handleSendBulkEmail("REMINDER")}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ backgroundColor: "#0A2969" }}
               >
                 {sendingEmailType === "REMINDER"
                   ? "Đang xếp hàng nhắc lịch..."
+                  : stats.featureFlags?.bulkRemindersEnabled === false
+                  ? "🔔 Nhắc lịch (Đang tắt bởi Quản trị)"
                   : "🔔 Gửi nhắc lịch (REMINDER)"}
               </button>
               <button

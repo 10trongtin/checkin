@@ -845,9 +845,25 @@ export async function updateTenant(
   }
   if (nextMappedPlan !== undefined) updateFields.plan = nextMappedPlan;
   if (nextCatalogPlanKey !== undefined) updateFields.planKey = nextCatalogPlanKey;
-  if (input.featureFlags !== undefined) {
+  if (input.featureFlags !== undefined || input.allowCustomDomains !== undefined) {
     const beforeFlags = resolveFeatureFlags(existing.featureFlags);
-    updateFields.featureFlags = resolveFeatureFlags({ ...beforeFlags, ...input.featureFlags });
+    const mergedFlags = {
+      ...beforeFlags,
+      ...(input.featureFlags || {}),
+    };
+    if (
+      input.allowCustomDomains !== undefined &&
+      input.featureFlags?.customDomainsEnabled === undefined
+    ) {
+      mergedFlags.customDomainsEnabled = Boolean(input.allowCustomDomains);
+    }
+    if (
+      input.featureFlags?.customDomainsEnabled !== undefined &&
+      input.allowCustomDomains === undefined
+    ) {
+      updateFields.allowCustomDomains = Boolean(input.featureFlags.customDomainsEnabled);
+    }
+    updateFields.featureFlags = resolveFeatureFlags(mergedFlags);
   }
   if (input.planLimits !== undefined) {
     updateFields.planLimits = input.planLimits;
@@ -878,6 +894,36 @@ export async function updateTenant(
     .set(updateFields)
     .where(eq(schema.tenants.id, tenantId))
     .returning();
+
+  if (updateFields.featureFlags) {
+    const nowIso = updateFields.updatedAt;
+    for (const [fKey, fVal] of Object.entries(updateFields.featureFlags as TenantFeatureFlags)) {
+      const [existingFlag] = await db
+        .select({ id: schema.featureFlags.id })
+        .from(schema.featureFlags)
+        .where(
+          and(
+            eq(schema.featureFlags.tenantId, tenantId),
+            eq(schema.featureFlags.featureKey, fKey)
+          )
+        )
+        .limit(1);
+      if (existingFlag) {
+        await db
+          .update(schema.featureFlags)
+          .set({ enabled: Boolean(fVal), updatedBy: actorUserId, updatedAt: nowIso })
+          .where(eq(schema.featureFlags.id, existingFlag.id));
+      } else {
+        await db.insert(schema.featureFlags).values({
+          tenantId,
+          featureKey: fKey,
+          enabled: Boolean(fVal),
+          updatedBy: actorUserId,
+          updatedAt: nowIso,
+        });
+      }
+    }
+  }
 
   // Immediate session revocation when suspended (§17.8, §12.3)
   let revokedSessionsCount = 0;

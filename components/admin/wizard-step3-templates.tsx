@@ -46,6 +46,7 @@ interface WizardStep3TemplatesProps {
   setReminder24h: (val: boolean) => void;
   reminder3h: boolean;
   setReminder3h: (val: boolean) => void;
+  bulkRemindersEnabled?: boolean;
   dataPushEnabled?: boolean;
   integrationEnabled: boolean;
   setIntegrationEnabled: (val: boolean) => void;
@@ -261,6 +262,7 @@ export function WizardStep3Templates({
   setReminder24h,
   reminder3h,
   setReminder3h,
+  bulkRemindersEnabled = true,
   dataPushEnabled = true,
   integrationEnabled,
   setIntegrationEnabled,
@@ -900,10 +902,27 @@ function doPost(e) {
       {/* Reminders & Preview (U4.4) */}
       <div className="border border-slate-200 rounded-xl p-4 space-y-3.5">
         <div className="text-xs font-bold text-slate-900">Email nhắc lịch tự động</div>
-        <div className="flex flex-wrap gap-4 text-xs">
+        {bulkRemindersEnabled === false && (
+          <div
+            data-testid="step3-reminders-disabled-banner"
+            role="alert"
+            className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 space-y-1"
+          >
+            <div className="font-bold">Tính năng nhắc lịch tự động đang tắt bởi Super Admin</div>
+            <p className="text-[11px] text-amber-900">
+              Cấu hình nhắc lịch riêng của sự kiện vẫn được giữ nguyên và sẽ tự động chạy khi Super Admin bật lại cờ cho tổ chức của bạn.
+            </p>
+          </div>
+        )}
+        <div
+          className={`flex flex-wrap gap-4 text-xs ${
+            bulkRemindersEnabled === false ? "opacity-60" : ""
+          }`}
+        >
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
+              disabled={bulkRemindersEnabled === false}
               checked={reminder24h}
               onChange={(e) => setReminder24h(e.target.checked)}
             />
@@ -912,6 +931,7 @@ function doPost(e) {
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
+              disabled={bulkRemindersEnabled === false}
               checked={reminder3h}
               onChange={(e) => setReminder3h(e.target.checked)}
             />

@@ -7,6 +7,7 @@ import { resolveEventTemplateKey } from "@/lib/ticket/render-service";
 import {
   computeEffectiveEventCapacity,
   getEffectiveEventCapacity,
+  resolveFeatureFlags,
 } from "@/lib/saas/limits";
 import {
   RegistrationInput,
@@ -212,9 +213,10 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
     },
   ];
 
+  const tenantFlags = resolveFeatureFlags(tenant?.featureFlags);
   const rawEmbedConfig = (event.embedConfig as any) || {};
   const embedConfig = {
-    enabled: Boolean(rawEmbedConfig.enabled),
+    enabled: Boolean(rawEmbedConfig.enabled) && tenantFlags.embedFormEnabled,
     allowedOrigins: Array.isArray(rawEmbedConfig.allowedOrigins)
       ? rawEmbedConfig.allowedOrigins
       : [],

@@ -145,6 +145,7 @@ export default function ReceptionCheckinPage() {
   const [cameraStatus, setCameraStatus] = useState<
     "starting" | "needs_play" | "ready" | "error" | "unsupported"
   >("starting");
+  const [walkInEnabled, setWalkInEnabled] = useState(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraRestartNonce, setCameraRestartNonce] = useState(0);
   const soundEnabledRef = useRef(soundEnabled);
@@ -235,6 +236,7 @@ export default function ReceptionCheckinPage() {
         if (res.ok) {
           const data = await res.json();
           if (data.userRole) setUserRole(String(data.userRole));
+          if (typeof data.walkInEnabled === "boolean") setWalkInEnabled(data.walkInEnabled);
           const rawCustom = Array.isArray(data.event?.formConfig?.customFields)
             ? data.event.formConfig.customFields.filter((f: any) => f && f.key && f.enabled !== false)
             : [];
@@ -1390,35 +1392,51 @@ export default function ReceptionCheckinPage() {
             paddingTop: "4px",
           }}
         >
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-            <button
-              type="button"
-              onClick={() => {
-                setWalkInError(null);
-                setWalkInCapacityBlocked(false);
-                setWalkInForm((prev) => ({
-                  ...prev,
-                  consentEvent: false,
-                  consentLcd: false,
-                  consentMarketing: false,
-                  forceOverCapacity: false,
-                  overrideReason: "",
-                }));
-                setShowWalkInModal(true);
-              }}
-              style={{
-                padding: "8px 12px",
-                backgroundColor: "rgba(255,255,255,0.08)",
-                border: "1px solid rgba(255,255,255,0.16)",
-                color: "#E2E8F0",
-                borderRadius: "10px",
-                cursor: "pointer",
-                fontSize: "12px",
-                fontWeight: 600,
-              }}
-            >
-              + Đăng ký tại quầy
-            </button>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+            {walkInEnabled ? (
+              <button
+                type="button"
+                data-testid="checkin-walkin-btn"
+                onClick={() => {
+                  setWalkInError(null);
+                  setWalkInCapacityBlocked(false);
+                  setWalkInForm((prev) => ({
+                    ...prev,
+                    consentPrivacy: false,
+                    forceOverCapacity: false,
+                    overrideReason: "",
+                  }));
+                  setShowWalkInModal(true);
+                }}
+                style={{
+                  padding: "8px 12px",
+                  backgroundColor: "rgba(255,255,255,0.08)",
+                  border: "1px solid rgba(255,255,255,0.16)",
+                  color: "#E2E8F0",
+                  borderRadius: "10px",
+                  cursor: "pointer",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                }}
+              >
+                + Đăng ký tại quầy
+              </button>
+            ) : (
+              <span
+                data-testid="checkin-walkin-disabled-badge"
+                style={{
+                  padding: "8px 12px",
+                  backgroundColor: "rgba(255,255,255,0.04)",
+                  border: "1px dashed rgba(255,255,255,0.2)",
+                  color: "#94A3B8",
+                  borderRadius: "10px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                }}
+              >
+                Đăng ký tại quầy đang tắt
+              </span>
+            )}
 
             <button
               type="button"
