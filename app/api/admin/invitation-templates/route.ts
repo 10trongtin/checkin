@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { and, eq } from "drizzle-orm";
 import { renderInvitationCard } from "@/lib/ticket/render";
-import { resolveCardBrandOverride, resolveEventTemplateKey, resolveImageAsDataUrl } from "@/lib/ticket/render-service";
+import { resolveCardBrandOverride, resolveEventTemplateSelection, resolveImageAsDataUrl } from "@/lib/ticket/render-service";
 import { signTicket } from "@/lib/ticket/crypto";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { EventInvitationConfig, normalizeCustomInvitationLayout } from "@/lib/templates";
@@ -86,8 +86,8 @@ export async function POST(request: NextRequest) {
     const sampleTicketCode = `${event.ticketPrefix || "PCT"}-MAU888`;
     const sampleSig = signTicket(sampleTicketCode, event.id);
 
-    const [templateKey, brandOverride, domainInfo, resolvedBg] = await Promise.all([
-      resolveEventTemplateKey(invCfg),
+    const [templateSel, brandOverride, domainInfo, resolvedBg] = await Promise.all([
+      resolveEventTemplateSelection(invCfg),
       resolveCardBrandOverride(event),
       getEffectiveEventDomainInfo(event.id, event.slug),
       isCustom && invCfg.customBackgroundUrl
@@ -104,7 +104,8 @@ export async function POST(request: NextRequest) {
       fullName: String(body.sampleName || SAMPLE_LONGEST_NAME),
       agencyName: "Sàn Picity Sky Park — Khu Vực Thủ Đức",
       attendeeTypeName: "Khách",
-      templateKey,
+      templateKey: templateSel.templateKey,
+      templateLayout: templateSel.templateLayout,
       templateMode: isCustom ? "CUSTOM_IMAGE" : "SYSTEM",
       customBackgroundUrl: resolvedBg,
       customLayout: isCustom ? normalizeCustomInvitationLayout(invCfg.customLayout) : undefined,

@@ -676,7 +676,7 @@ export default function AdminEmailSettingsPage() {
                 className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
               />
               <span className="block text-[10px] text-slate-400 mt-1">
-                Vé mời định dạng PNG và mã QR sẽ tự động được đính kèm vào email gửi đi.
+                Khối bảng “Thông tin sự kiện”, ảnh thiệp xem trước và file thiệp PNG kèm mã QR luôn được tự động chèn vào email. Biến hệ thống cố định: {"{{fullName}}"}, {"{{eventName}}"}, {"{{eventDateTime}}"}, {"{{eventLocation}}"}, {"{{ticketCode}}"}, {"{{ticketUrl}}"}.
               </span>
             </div>
 

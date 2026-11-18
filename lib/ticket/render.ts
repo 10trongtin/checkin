@@ -9,16 +9,14 @@ import {
   CUSTOM_CARD_WIDTH,
   CustomInvitationLayout,
   EventInvitationConfig,
+  getSystemTemplateByKey,
+  InvitationTemplateLayout,
   MIN_CUSTOM_QR_PX,
   normalizeCustomInvitationLayout,
+  SystemInvitationTemplateKey,
 } from "@/lib/templates";
 
-export type InvitationTemplateKey =
-  | "navy-sang-trong"
-  | "hien-dai-cyan"
-  | "toi-gian"
-  | "le-hoi"
-  | "custom-image";
+export type InvitationTemplateKey = SystemInvitationTemplateKey | "custom-image";
 
 export interface RenderInvitationParams {
   ticketCode: string;
@@ -32,6 +30,7 @@ export interface RenderInvitationParams {
   timeSlotLabel?: string;
   avatarUrl?: string | null;
   templateKey?: InvitationTemplateKey;
+  templateLayout?: Partial<InvitationTemplateLayout> | null;
   templateMode?: "SYSTEM" | "CUSTOM_IMAGE";
   customBackgroundUrl?: string | null;
   customLayout?: Partial<CustomInvitationLayout> | null;
@@ -484,6 +483,7 @@ export async function renderInvitationCard(
     timeSlotLabel,
     avatarUrl,
     templateKey = "navy-sang-trong",
+    templateLayout,
     templateMode,
     customBackgroundUrl,
     customLayout,
@@ -505,53 +505,93 @@ export async function renderInvitationCard(
   const initials = getInitials(fullName);
   const isCustomImage = templateMode === "CUSTOM_IMAGE" || templateKey === "custom-image";
 
-  // 2. Resolve template styles (§19.2, §19.3)
-  const isDark = templateKey === "navy-sang-trong" || templateKey === "le-hoi";
-  const primaryColor =
-    brandOverride?.primaryColor ||
-    (templateKey === "hien-dai-cyan"
-      ? "#0F172A"
-      : templateKey === "toi-gian"
-      ? "#18181B"
-      : "#0A2969");
-  const accentColor =
-    brandOverride?.secondaryColor ||
-    (templateKey === "hien-dai-cyan"
-      ? "#06B6D4"
-      : templateKey === "toi-gian"
-      ? "#27272A"
-      : templateKey === "le-hoi"
-      ? "#F59E0B"
-      : "#D4AF37");
-  const textColor = isDark ? "#FFFFFF" : primaryColor;
-  const subTextColor = isDark ? "#CBD5E1" : "#475569";
-  const cardBg =
-    templateKey === "le-hoi"
-      ? brandOverride?.primaryColor
-        ? `linear-gradient(145deg, ${brandOverride.primaryColor} 0%, #0F172A 100%)`
-        : "linear-gradient(145deg, #1E3A8A 0%, #0A2969 50%, #061536 100%)"
-      : templateKey === "navy-sang-trong"
-      ? brandOverride?.primaryColor
-        ? `linear-gradient(180deg, ${brandOverride.primaryColor} 0%, #071C49 100%)`
-        : "linear-gradient(180deg, #0A2969 0%, #071C49 100%)"
-      : templateKey === "toi-gian"
-      ? "#FFFFFF"
-      : "linear-gradient(180deg, #F8FAFC 0%, #EDF2F7 100%)";
-  const headerSubtitle =
-    templateKey === "le-hoi"
-      ? "TRÂN TRỌNG KÍNH MỜI • SỰ KIỆN ĐẶC BIỆT"
-      : templateKey === "hien-dai-cyan"
-      ? "E-TICKET • THIỆP MỜI ĐIỆN TỬ"
-      : templateKey === "toi-gian"
-      ? "INVITATION CARD"
-      : "THIỆP MỜI THAM DỰ";
-  const frameBorder =
-    templateKey === "toi-gian"
-      ? `1px solid ${accentColor}`
-      : templateKey === "hien-dai-cyan"
-      ? `4px solid ${accentColor}`
-      : `2px solid ${accentColor}`;
-  const frameRadius = templateKey === "toi-gian" ? "8px" : "24px";
+  // 2. Resolve template styles (§19.2, §19.3, GÓI U2)
+  // Preserve exact legacy styling for the 4 original templates; read data-driven layout for new/premium templates.
+  const isLegacyTemplate =
+    templateKey === "navy-sang-trong" ||
+    templateKey === "hien-dai-cyan" ||
+    templateKey === "toi-gian" ||
+    templateKey === "le-hoi";
+  const resolvedLayout = isLegacyTemplate
+    ? null
+    : templateLayout || getSystemTemplateByKey(templateKey)?.layout || null;
+
+  const isDark = resolvedLayout
+    ? resolvedLayout.isDark !== undefined
+      ? Boolean(resolvedLayout.isDark)
+      : true
+    : templateKey === "navy-sang-trong" || templateKey === "le-hoi";
+  const primaryColor = resolvedLayout
+    ? brandOverride?.primaryColor ||
+      (isDark
+        ? resolvedLayout.backgroundColor || "#0A2969"
+        : resolvedLayout.textColor || "#0F172A")
+    : brandOverride?.primaryColor ||
+      (templateKey === "hien-dai-cyan"
+        ? "#0F172A"
+        : templateKey === "toi-gian"
+        ? "#18181B"
+        : "#0A2969");
+  const accentColor = resolvedLayout
+    ? brandOverride?.secondaryColor || resolvedLayout.accentColor || "#D4AF37"
+    : brandOverride?.secondaryColor ||
+      (templateKey === "hien-dai-cyan"
+        ? "#06B6D4"
+        : templateKey === "toi-gian"
+        ? "#27272A"
+        : templateKey === "le-hoi"
+        ? "#F59E0B"
+        : "#D4AF37");
+  const textColor = resolvedLayout
+    ? isDark
+      ? resolvedLayout.textColor || "#FFFFFF"
+      : primaryColor
+    : isDark
+    ? "#FFFFFF"
+    : primaryColor;
+  const subTextColor = resolvedLayout
+    ? resolvedLayout.secondaryTextColor || (isDark ? "#CBD5E1" : "#475569")
+    : isDark
+    ? "#CBD5E1"
+    : "#475569";
+  const cardBg = resolvedLayout
+    ? isDark && brandOverride?.primaryColor
+      ? `linear-gradient(180deg, ${brandOverride.primaryColor} 0%, ${resolvedLayout.backgroundColor || "#0F172A"} 100%)`
+      : resolvedLayout.backgroundGradient || resolvedLayout.backgroundColor || "#0A2969"
+    : templateKey === "le-hoi"
+    ? brandOverride?.primaryColor
+      ? `linear-gradient(145deg, ${brandOverride.primaryColor} 0%, #0F172A 100%)`
+      : "linear-gradient(145deg, #1E3A8A 0%, #0A2969 50%, #061536 100%)"
+    : templateKey === "navy-sang-trong"
+    ? brandOverride?.primaryColor
+      ? `linear-gradient(180deg, ${brandOverride.primaryColor} 0%, #071C49 100%)`
+      : "linear-gradient(180deg, #0A2969 0%, #071C49 100%)"
+    : templateKey === "toi-gian"
+    ? "#FFFFFF"
+    : "linear-gradient(180deg, #F8FAFC 0%, #EDF2F7 100%)";
+  const headerSubtitle = resolvedLayout
+    ? resolvedLayout.headerSubtitle || "THIỆP MỜI THAM DỰ"
+    : templateKey === "le-hoi"
+    ? "TRÂN TRỌNG KÍNH MỜI • SỰ KIỆN ĐẶC BIỆT"
+    : templateKey === "hien-dai-cyan"
+    ? "E-TICKET • THIỆP MỜI ĐIỆN TỬ"
+    : templateKey === "toi-gian"
+    ? "INVITATION CARD"
+    : "THIỆP MỜI THAM DỰ";
+  const frameBorder = resolvedLayout
+    ? isDark
+      ? `2px solid ${accentColor}`
+      : resolvedLayout.borderStyle || `1px solid ${accentColor}`
+    : templateKey === "toi-gian"
+    ? `1px solid ${accentColor}`
+    : templateKey === "hien-dai-cyan"
+    ? `4px solid ${accentColor}`
+    : `2px solid ${accentColor}`;
+  const frameRadius = resolvedLayout
+    ? resolvedLayout.borderRadius || "24px"
+    : templateKey === "toi-gian"
+    ? "8px"
+    : "24px";
 
   // 3. Construct Satori VNode tree
   // NOTE: Strictly NO phone or email included (§8.2)

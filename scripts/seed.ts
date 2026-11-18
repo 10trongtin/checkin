@@ -196,8 +196,8 @@ async function runSeed() {
     console.log(`  -> Tenant Admin already exists: ${existingAdmin.email} (${existingAdmin.id})`);
   }
 
-  // 3. Exactly 4 System Invitation Templates (§19.2, §22 mục 2)
-  console.log("\n[3/5] Upserting 4 system invitation templates...");
+  // 3. Exactly 9 System Invitation Templates (§19.2, §22 mục 2, GÓI U2)
+  console.log("\n[3/5] Upserting 9 system invitation templates...");
   for (const tpl of SYSTEM_INVITATION_TEMPLATES) {
     const [existing] = await db
       .select()

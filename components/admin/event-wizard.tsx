@@ -22,6 +22,7 @@ import {
   CustomInvitationLayout,
   InvitationTemplateMode,
   DEFAULT_CUSTOM_INVITATION_LAYOUT,
+  getSystemTemplateByKey,
   normalizeCustomInvitationLayout,
 } from "@/lib/templates";
 
@@ -2090,6 +2091,12 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           eventId={eventId}
           eventName={name}
           location={location}
+          eventDateTime={
+            startsAt
+              ? formatVietnamCompactDateTime(fromVietnamDatetimeLocalInput(startsAt))
+              : undefined
+          }
+          hotline={landingFooterContact.trim() || undefined}
           userRole={userRole}
           isTemplateLocked={isTemplateLocked}
           activeRegistrationCount={activeRegistrationCount}
@@ -2645,13 +2652,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
         const templateDisplayName =
           templateMode === "CUSTOM_IMAGE"
             ? "Mẫu thiệp tự tải lên"
-            : selectedTemplateKey === "hien-dai-cyan"
-            ? "Hiện đại Cyan"
-            : selectedTemplateKey === "toi-gian"
-            ? "Tối giản"
-            : selectedTemplateKey === "le-hoi"
-            ? "Lễ hội / Mở bán"
-            : "Navy sang trọng";
+            : getSystemTemplateByKey(selectedTemplateKey)?.name || "Navy sang trọng";
 
         const reminderSummary =
           reminder24h && reminder3h

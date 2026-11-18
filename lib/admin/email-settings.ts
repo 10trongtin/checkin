@@ -10,9 +10,20 @@ import {
   resolveEmailSettings,
   sendEmailWithProvider,
 } from "@/lib/email/service";
+import { buildDefaultMapUrl, composeInvitationEmail, escapeHtml } from "@/lib/email/composer";
+import { renderInvitationCard } from "@/lib/ticket/render";
+import {
+  resolveCardBrandOverride,
+  resolveEventTemplateSelection,
+  resolveImageAsDataUrl,
+} from "@/lib/ticket/render-service";
+import { signTicket } from "@/lib/ticket/crypto";
+import { uploadInvitationCard } from "@/lib/storage";
+import { EventInvitationConfig, normalizeCustomInvitationLayout } from "@/lib/templates";
 import {
   type DnsLookupAdapter,
   extractRootDomain,
+  getEffectiveEventDomainInfo,
   verifyEmailSenderDomainDns,
 } from "@/lib/saas/domains";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
@@ -176,12 +187,12 @@ export async function getTenantEmailSettings(
         fromName: "Ban Tổ Chức Picity",
         fromEmail: "ve-moi@picity.vn",
         replyTo: "hotro@picity.vn",
-        invitationSubject: "Vé mời tham dự sự kiện - [Tên Sự Kiện]",
+        invitationSubject: "Thiệp mời: {{eventName}} — Mã vé {{ticketCode}}",
         invitationBodyHtml:
-          "<p>Kính gửi Quý khách, dưới đây là vé mời tham dự sự kiện của Quý khách.</p>",
-        reminderSubject: "Nhắc lịch tham dự sự kiện - [Tên Sự Kiện]",
+          "<p>Ban tổ chức trân trọng kính mời Quý khách tham dự sự kiện <strong>{{eventName}}</strong>.</p>",
+        reminderSubject: "Nhắc lịch: {{eventName}} — Sắp diễn ra",
         reminderBodyHtml:
-          "<p>Kính gửi Quý khách, sự kiện sẽ diễn ra trong thời gian sắp tới.</p>",
+          "<p>Kính gửi Quý khách, sự kiện <strong>{{eventName}}</strong> sẽ diễn ra trong thời gian sắp tới.</p>",
       })
       .returning();
     record = created;
@@ -652,9 +663,9 @@ export async function testSendEmail(
     fromDomain?: string;
   } = { success: false, errorMessage: "Chưa thực hiện gửi email" };
 
-  const subject = options?.eventName
-    ? `[Kiểm tra] Thư thử nghiệm cấu hình email — ${options.eventName}`
-    : `[Kiểm tra] Thư thử nghiệm cấu hình email Picity Check-in`;
+  let subject = options?.eventName
+    ? `[Kiểm tra] Thiệp mời: ${options.eventName}`
+    : `[Kiểm tra] Thiệp mời kiểm tra cấu hình email Picity Check-in`;
 
   try {
     resolved = await resolveEmailSettings(tenantId, eventDomainId, {
@@ -665,27 +676,149 @@ export async function testSendEmail(
         ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
         : "Mức 1 — Gửi từ địa chỉ mặc định của hệ thống";
 
+    const [tenantRow] = await db
+      .select({
+        contactPhone: schema.tenants.contactPhone,
+        brandConfig: schema.tenants.brandConfig,
+      })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1);
+
+    let eventRow: typeof schema.events.$inferSelect | null = null;
+    if (options?.eventId) {
+      const [foundEvent] = await db
+        .select()
+        .from(schema.events)
+        .where(
+          and(
+            eq(schema.events.id, options.eventId),
+            eq(schema.events.tenantId, tenantId)
+          )
+        )
+        .limit(1);
+      eventRow = foundEvent || null;
+    }
+
+    const effectiveDomain = eventRow
+      ? await getEffectiveEventDomainInfo(eventRow.id, eventRow.slug)
+      : null;
+    const baseUrl =
+      effectiveDomain?.baseUrl ||
+      (process.env.APP_BASE_URL || "https://checkin.picity.vn").replace(/\/+$/, "");
+
+    const sampleTicketCode = `${eventRow?.ticketPrefix || "PCT"}-TEST01`;
+    const sampleSig = signTicket(sampleTicketCode, eventRow?.id || tenantId);
+    const eventName = eventRow?.name || options?.eventName || "Sự kiện Picity Check-in";
+    const eventLocation = eventRow?.location || "Trung tâm Hội nghị Picity";
+    const eventDateTime = new Date(eventRow?.startsAt || Date.now()).toLocaleString("vi-VN", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      hour: "2-digit",
+      minute: "2-digit",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+
+    const invCfg =
+      eventRow?.invitationConfig && typeof eventRow.invitationConfig === "object"
+        ? (eventRow.invitationConfig as EventInvitationConfig)
+        : {};
+    const isCustom = invCfg.templateMode === "CUSTOM_IMAGE";
+
+    const [templateSel, brandOverride, resolvedCustomBg] = await Promise.all([
+      resolveEventTemplateSelection(invCfg),
+      eventRow ? resolveCardBrandOverride(eventRow, tenantRow?.brandConfig) : Promise.resolve(undefined),
+      isCustom && invCfg.customBackgroundUrl
+        ? resolveImageAsDataUrl(invCfg.customBackgroundUrl)
+        : Promise.resolve(null),
+    ]);
+
+    const pngBuffer = await renderInvitationCard({
+      ticketCode: sampleTicketCode,
+      signature: sampleSig,
+      eventName,
+      startsAt: eventRow?.startsAt || new Date(),
+      location: eventLocation,
+      fullName: "Khách mời kiểm tra",
+      agencyName: "Đơn vị kiểm tra",
+      attendeeTypeName: "Khách",
+      templateKey: templateSel.templateKey,
+      templateLayout: templateSel.templateLayout,
+      templateMode: isCustom ? "CUSTOM_IMAGE" : "SYSTEM",
+      customBackgroundUrl: resolvedCustomBg,
+      customLayout: isCustom ? normalizeCustomInvitationLayout(invCfg.customLayout) : undefined,
+      brandOverride,
+      domain: baseUrl,
+    });
+
+    const landingCfg =
+      eventRow?.landingConfig && typeof eventRow.landingConfig === "object"
+        ? (eventRow.landingConfig as Record<string, any>)
+        : {};
+    const explicitMapUrl =
+      typeof landingCfg.mapUrl === "string" && /^https?:\/\//i.test(landingCfg.mapUrl.trim())
+        ? landingCfg.mapUrl.trim()
+        : typeof landingCfg.mapEmbedUrl === "string" &&
+            /^https?:\/\//i.test(landingCfg.mapEmbedUrl.trim()) &&
+            !landingCfg.mapEmbedUrl.includes("/maps/embed")
+          ? landingCfg.mapEmbedUrl.trim()
+          : null;
+    const mapUrl = buildDefaultMapUrl(eventLocation, explicitMapUrl);
+    const hotline =
+      (typeof landingCfg.hotline === "string" && landingCfg.hotline.trim()) ||
+      (typeof landingCfg.footerContact === "string" && landingCfg.footerContact.trim()) ||
+      tenantRow?.contactPhone?.trim() ||
+      resolved.replyTo ||
+      "";
+
+    const testTicketUrl = `${baseUrl}/t/${sampleTicketCode}`;
+    const composed = composeInvitationEmail(
+      {
+        fullName: "Khách mời kiểm tra",
+        eventName,
+        eventDateTime,
+        eventLocation,
+        mapUrl: mapUrl || undefined,
+        hotline: hotline || undefined,
+        ticketCode: sampleTicketCode,
+        ticketUrl: testTicketUrl,
+        agencyName: "Đơn vị kiểm tra",
+        attendeeTypeName: "Khách",
+      },
+      pngBuffer,
+      `[Kiểm tra] Thiệp mời: {{eventName}} — Mã vé {{ticketCode}}`,
+      resolved.invitationBodyHtml || undefined
+    );
+    subject = composed.subject;
+
+    let inlineImageUrl: string | undefined;
+    if (process.env.NODE_ENV !== "test" && eventRow) {
+      const uploadedUrl = await uploadInvitationCard(pngBuffer, {
+        tenantId,
+        eventId: eventRow.id,
+        ticketCode: "TEST-PREVIEW",
+      }).catch(() => "");
+      if (uploadedUrl && uploadedUrl.startsWith("https://")) {
+        inlineImageUrl = uploadedUrl;
+      }
+    }
+
+    const testBannerHtml = `<div style="max-width:600px;margin:0 auto 12px;padding:10px 14px;border-radius:6px;background-color:#eff6ff;border:1px solid #bfdbfe;font-family:Arial,sans-serif;font-size:12px;color:#1e3a8a;">
+      <strong>[EMAIL KIỂM TRA CẤU HÌNH]</strong> Gửi từ <strong>${escapeHtml(resolved.fromName)}</strong> &lt;${escapeHtml(resolved.fromEmail)}&gt; • ${levelLabel}
+    </div>`;
+
     result = await sendEmailWithProvider(
       {
         to: toEmail,
         fromName: resolved.fromName,
         fromEmail: resolved.fromEmail,
         replyTo: resolved.replyTo || undefined,
-        subject,
-        html: `
-        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #0A2969;">
-          <h2>Kiểm tra kết nối email thành công!</h2>
-          <p>Đây là thư thử nghiệm gửi từ hệ thống Picity Check-in theo cấu hình hiện tại của bạn${
-            options?.eventName ? ` cho sự kiện <strong>${options.eventName}</strong>` : ""
-          }.</p>
-          <ul>
-            <li><strong>Người gửi:</strong> ${resolved.fromName} &lt;${resolved.fromEmail}&gt;</li>
-            <li><strong>Mức gửi:</strong> ${levelLabel}</li>
-            <li><strong>Thời gian:</strong> ${new Date().toLocaleString("vi-VN")}</li>
-          </ul>
-        </div>
-      `,
-        text: `Kiểm tra kết nối email thành công! Thư thử nghiệm gửi từ ${resolved.fromName}.`,
+        subject: composed.subject,
+        html: `${testBannerHtml}${composed.html}`,
+        text: `[EMAIL KIỂM TRA CẤU HÌNH - ${resolved.fromName} <${resolved.fromEmail}>]\n\n${composed.text}`,
+        attachments: composed.attachments,
+        inlineImageUrl,
       },
       resolved
     );

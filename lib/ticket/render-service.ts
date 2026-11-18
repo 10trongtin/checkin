@@ -8,13 +8,14 @@ import {
   downloadAvatarImage,
 } from "@/lib/storage";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
-import { EventInvitationConfig } from "@/lib/templates";
+import {
+  EventInvitationConfig,
+  InvitationTemplateLayout,
+  SYSTEM_INVITATION_TEMPLATES,
+} from "@/lib/templates";
 
 const VALID_TEMPLATE_KEYS: ReadonlySet<string> = new Set([
-  "navy-sang-trong",
-  "hien-dai-cyan",
-  "toi-gian",
-  "le-hoi",
+  ...SYSTEM_INVITATION_TEMPLATES.map((t) => t.key),
   "custom-image",
 ]);
 
@@ -43,6 +44,71 @@ export async function resolveImageAsDataUrl(rawUrl?: string | null): Promise<str
   }
 }
 
+export async function resolveEventTemplateSelection(invitationConfig?: any): Promise<{
+  templateKey: InvitationTemplateKey;
+  templateLayout: Partial<InvitationTemplateLayout> | null;
+}> {
+  const cfg = (invitationConfig as EventInvitationConfig) || {};
+
+  if (cfg.templateMode === "CUSTOM_IMAGE") {
+    return { templateKey: "custom-image", templateLayout: null };
+  }
+
+  if (cfg.templateId) {
+    const [tmpl] = await db
+      .select({
+        key: schema.invitationTemplates.key,
+        layout: schema.invitationTemplates.layout,
+      })
+      .from(schema.invitationTemplates)
+      .where(eq(schema.invitationTemplates.id, String(cfg.templateId)))
+      .limit(1);
+    if (tmpl?.key) {
+      return {
+        templateKey: normalizeTemplateKey(tmpl.key),
+        templateLayout:
+          tmpl.layout && typeof tmpl.layout === "object"
+            ? (tmpl.layout as Partial<InvitationTemplateLayout>)
+            : null,
+      };
+    }
+  }
+
+  if (cfg.templateKey) {
+    const normalized = normalizeTemplateKey(cfg.templateKey);
+    const [tmpl] = await db
+      .select({ layout: schema.invitationTemplates.layout })
+      .from(schema.invitationTemplates)
+      .where(eq(schema.invitationTemplates.key, cfg.templateKey))
+      .limit(1);
+    return {
+      templateKey: normalized,
+      templateLayout:
+        tmpl?.layout && typeof tmpl.layout === "object"
+          ? (tmpl.layout as Partial<InvitationTemplateLayout>)
+          : null,
+    };
+  }
+
+  const [defaultTmpl] = await db
+    .select({
+      key: schema.invitationTemplates.key,
+      layout: schema.invitationTemplates.layout,
+    })
+    .from(schema.invitationTemplates)
+    .where(eq(schema.invitationTemplates.isActive, true))
+    .orderBy(asc(schema.invitationTemplates.sortOrder))
+    .limit(1);
+
+  return {
+    templateKey: normalizeTemplateKey(defaultTmpl?.key),
+    templateLayout:
+      defaultTmpl?.layout && typeof defaultTmpl.layout === "object"
+        ? (defaultTmpl.layout as Partial<InvitationTemplateLayout>)
+        : null,
+  };
+}
+
 /**
  * Resolves the active templateKey for an event from events.invitationConfig
  * falling back to the first active system template by sortOrder (§19.2).
@@ -50,35 +116,8 @@ export async function resolveImageAsDataUrl(rawUrl?: string | null): Promise<str
 export async function resolveEventTemplateKey(
   invitationConfig?: any
 ): Promise<InvitationTemplateKey> {
-  const cfg = (invitationConfig as EventInvitationConfig) || {};
-
-  if (cfg.templateMode === "CUSTOM_IMAGE") {
-    return "custom-image";
-  }
-
-  if (cfg.templateId) {
-    const [tmpl] = await db
-      .select({ key: schema.invitationTemplates.key })
-      .from(schema.invitationTemplates)
-      .where(eq(schema.invitationTemplates.id, String(cfg.templateId)))
-      .limit(1);
-    if (tmpl?.key) {
-      return normalizeTemplateKey(tmpl.key);
-    }
-  }
-
-  if (cfg.templateKey) {
-    return normalizeTemplateKey(cfg.templateKey);
-  }
-
-  const [defaultTmpl] = await db
-    .select({ key: schema.invitationTemplates.key })
-    .from(schema.invitationTemplates)
-    .where(eq(schema.invitationTemplates.isActive, true))
-    .orderBy(asc(schema.invitationTemplates.sortOrder))
-    .limit(1);
-
-  return normalizeTemplateKey(defaultTmpl?.key);
+  const { templateKey } = await resolveEventTemplateSelection(invitationConfig);
+  return templateKey;
 }
 
 /**
@@ -209,9 +248,9 @@ export async function renderRegistrationInvitationCard(
     ? event.invitationConfig
     : {}) as EventInvitationConfig;
 
-  const [templateKey, brandOverride, resolvedAvatarDataUrl, resolvedCustomBgDataUrl] =
+  const [templateSel, brandOverride, resolvedAvatarDataUrl, resolvedCustomBgDataUrl] =
     await Promise.all([
-      resolveEventTemplateKey(invCfg),
+      resolveEventTemplateSelection(invCfg),
       resolveCardBrandOverride(event, input.tenantBrandConfig),
       resolveImageAsDataUrl(reg.avatarUrl),
       invCfg.templateMode === "CUSTOM_IMAGE" && invCfg.customBackgroundUrl
@@ -230,7 +269,8 @@ export async function renderRegistrationInvitationCard(
     attendeeTypeName: attendeeTypeName || "Khách",
     timeSlotLabel,
     avatarUrl: resolvedAvatarDataUrl || undefined,
-    templateKey,
+    templateKey: templateSel.templateKey,
+    templateLayout: templateSel.templateLayout,
     templateMode: invCfg.templateMode === "CUSTOM_IMAGE" ? "CUSTOM_IMAGE" : "SYSTEM",
     customBackgroundUrl: resolvedCustomBgDataUrl,
     customLayout: invCfg.customLayout || undefined,
@@ -247,5 +287,5 @@ export async function renderRegistrationInvitationCard(
     });
   }
 
-  return { buffer, templateKey, imageUrl };
+  return { buffer, templateKey: templateSel.templateKey, imageUrl };
 }

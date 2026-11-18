@@ -1,10 +1,18 @@
 /**
- * 4 System Invitation Templates (§19.2, §22)
+ * 9 System Invitation Templates (§19.2, §22, GÓI U2)
  *
- * navy-sang-trong (Navy sang trọng) - default template
- * hien-dai-cyan (Hiện đại Cyan)
- * toi-gian (Tối giản)
- * le-hoi (Lễ hội / Mở bán)
+ * 4 mặc định:
+ * - navy-sang-trong (Navy sang trọng) - default template
+ * - hien-dai-cyan (Hiện đại Cyan)
+ * - toi-gian (Tối giản)
+ * - le-hoi (Lễ hội / Mở bán)
+ *
+ * 5 premium:
+ * - vang-kim (Vàng kim)
+ * - xanh-reu (Xanh rêu)
+ * - trang-toi-gian (Trắng tối giản)
+ * - gradient-hoang-hon (Gradient hoàng hôn)
+ * - hong-pastel (Hồng pastel)
  */
 
 export type InvitationTemplateMode = "SYSTEM" | "CUSTOM_IMAGE";
@@ -121,48 +129,64 @@ export function normalizeCustomInvitationLayout(
   return result;
 }
 
+export type SystemInvitationTemplateKey =
+  | "navy-sang-trong"
+  | "hien-dai-cyan"
+  | "toi-gian"
+  | "le-hoi"
+  | "vang-kim"
+  | "xanh-reu"
+  | "trang-toi-gian"
+  | "gradient-hoang-hon"
+  | "hong-pastel";
+
+export interface InvitationTemplateLayout {
+  theme: string;
+  isDark?: boolean;
+  headerSubtitle?: string;
+  dimensions: { width: number; height: number };
+  backgroundColor: string;
+  backgroundGradient?: string;
+  textColor: string;
+  secondaryTextColor: string;
+  accentColor: string;
+  fontFamily: string;
+  borderStyle?: string;
+  borderRadius?: string;
+  header: {
+    showLogo: boolean;
+    position: "top-center" | "top-left" | "top-right";
+    logoMaxHeight: number;
+  };
+  eventBlock: {
+    showName: boolean;
+    showDate: boolean;
+    showLocation: boolean;
+    fontSizeTitle: number;
+  };
+  guestBlock: {
+    showName: boolean;
+    showAttendeeType: boolean;
+    showAgency: boolean;
+    showTimeSlot: boolean;
+    // Prohibited columns (§8.2, §19.2) - MUST always be false
+    showPhone: false;
+    showEmail: false;
+  };
+  qrBlock: {
+    position: "bottom-center" | "bottom-right" | "center";
+    size: number;
+    backgroundColor: string;
+    color: string;
+  };
+}
+
 export interface InvitationTemplateDefinition {
-  key: "navy-sang-trong" | "hien-dai-cyan" | "toi-gian" | "le-hoi";
+  key: SystemInvitationTemplateKey;
   name: string;
   isSystem: boolean;
   sortOrder: number;
-  layout: {
-    theme: string;
-    dimensions: { width: number; height: number };
-    backgroundColor: string;
-    backgroundGradient?: string;
-    textColor: string;
-    secondaryTextColor: string;
-    accentColor: string;
-    fontFamily: string;
-    borderStyle?: string;
-    header: {
-      showLogo: boolean;
-      position: "top-center" | "top-left" | "top-right";
-      logoMaxHeight: number;
-    };
-    eventBlock: {
-      showName: boolean;
-      showDate: boolean;
-      showLocation: boolean;
-      fontSizeTitle: number;
-    };
-    guestBlock: {
-      showName: boolean;
-      showAttendeeType: boolean;
-      showAgency: boolean;
-      showTimeSlot: boolean;
-      // Prohibited columns (§8.2, §19.2) - MUST always be false
-      showPhone: false;
-      showEmail: false;
-    };
-    qrBlock: {
-      position: "bottom-center" | "bottom-right" | "center";
-      size: number;
-      backgroundColor: string;
-      color: string;
-    };
-  };
+  layout: InvitationTemplateLayout;
 }
 
 export const SYSTEM_INVITATION_TEMPLATES: InvitationTemplateDefinition[] = [
@@ -336,4 +360,240 @@ export const SYSTEM_INVITATION_TEMPLATES: InvitationTemplateDefinition[] = [
       },
     },
   },
+
+  {
+    key: "vang-kim",
+    name: "Vàng kim",
+    isSystem: true,
+    sortOrder: 5,
+    layout: {
+      theme: "royal-gold",
+      isDark: true,
+      headerSubtitle: "THIỆP MỜI VIP • LỄ MỞ BÁN",
+      dimensions: { width: 1080, height: 1350 },
+      backgroundColor: "#071A3E",
+      backgroundGradient: "linear-gradient(180deg, #0A224E 0%, #05122C 100%)",
+      textColor: "#F5D061",
+      secondaryTextColor: "#E2E8F0",
+      accentColor: "#D4AF37",
+      fontFamily: "Be Vietnam Pro, sans-serif",
+      borderStyle: "2px solid #D4AF37",
+      borderRadius: "24px",
+      header: {
+        showLogo: true,
+        position: "top-center",
+        logoMaxHeight: 60,
+      },
+      eventBlock: {
+        showName: true,
+        showDate: true,
+        showLocation: true,
+        fontSizeTitle: 36,
+      },
+      guestBlock: {
+        showName: true,
+        showAttendeeType: true,
+        showAgency: true,
+        showTimeSlot: true,
+        showPhone: false,
+        showEmail: false,
+      },
+      qrBlock: {
+        position: "bottom-center",
+        size: 240,
+        backgroundColor: "#FFFFFF",
+        color: "#071A3E",
+      },
+    },
+  },
+
+  {
+    key: "xanh-reu",
+    name: "Xanh rêu",
+    isSystem: true,
+    sortOrder: 6,
+    layout: {
+      theme: "emerald",
+      isDark: true,
+      headerSubtitle: "TRÂN TRỌNG KÍNH MỜI",
+      dimensions: { width: 1080, height: 1350 },
+      backgroundColor: "#062C22",
+      backgroundGradient: "linear-gradient(180deg, #0B3B2E 0%, #052019 100%)",
+      textColor: "#F8FAFC",
+      secondaryTextColor: "#CBD5E1",
+      accentColor: "#D4AF37",
+      fontFamily: "Be Vietnam Pro, sans-serif",
+      borderStyle: "2px solid #D4AF37",
+      borderRadius: "24px",
+      header: {
+        showLogo: true,
+        position: "top-center",
+        logoMaxHeight: 60,
+      },
+      eventBlock: {
+        showName: true,
+        showDate: true,
+        showLocation: true,
+        fontSizeTitle: 36,
+      },
+      guestBlock: {
+        showName: true,
+        showAttendeeType: true,
+        showAgency: true,
+        showTimeSlot: true,
+        showPhone: false,
+        showEmail: false,
+      },
+      qrBlock: {
+        position: "bottom-center",
+        size: 240,
+        backgroundColor: "#FFFFFF",
+        color: "#062C22",
+      },
+    },
+  },
+
+  {
+    key: "trang-toi-gian",
+    name: "Trắng tối giản",
+    isSystem: true,
+    sortOrder: 7,
+    layout: {
+      theme: "white-minimal",
+      isDark: false,
+      headerSubtitle: "E-INVITATION • THIỆP MỜI",
+      dimensions: { width: 1080, height: 1350 },
+      backgroundColor: "#FFFFFF",
+      textColor: "#0F172A",
+      secondaryTextColor: "#475569",
+      accentColor: "#0A2969",
+      fontFamily: "Be Vietnam Pro, sans-serif",
+      borderStyle: "1px solid #CBD5E1",
+      borderRadius: "12px",
+      header: {
+        showLogo: true,
+        position: "top-center",
+        logoMaxHeight: 52,
+      },
+      eventBlock: {
+        showName: true,
+        showDate: true,
+        showLocation: true,
+        fontSizeTitle: 34,
+      },
+      guestBlock: {
+        showName: true,
+        showAttendeeType: true,
+        showAgency: true,
+        showTimeSlot: true,
+        showPhone: false,
+        showEmail: false,
+      },
+      qrBlock: {
+        position: "bottom-center",
+        size: 240,
+        backgroundColor: "#FFFFFF",
+        color: "#0F172A",
+      },
+    },
+  },
+
+  {
+    key: "gradient-hoang-hon",
+    name: "Gradient hoàng hôn",
+    isSystem: true,
+    sortOrder: 8,
+    layout: {
+      theme: "sunset-gradient",
+      isDark: true,
+      headerSubtitle: "SPECIAL INVITATION",
+      dimensions: { width: 1080, height: 1350 },
+      backgroundColor: "#2E1A47",
+      backgroundGradient: "linear-gradient(160deg, #1E1B4B 0%, #4C1D4F 55%, #7C2D12 100%)",
+      textColor: "#FFFBEB",
+      secondaryTextColor: "#FDE68A",
+      accentColor: "#F59E0B",
+      fontFamily: "Be Vietnam Pro, sans-serif",
+      borderStyle: "2px solid #F59E0B",
+      borderRadius: "24px",
+      header: {
+        showLogo: true,
+        position: "top-center",
+        logoMaxHeight: 60,
+      },
+      eventBlock: {
+        showName: true,
+        showDate: true,
+        showLocation: true,
+        fontSizeTitle: 36,
+      },
+      guestBlock: {
+        showName: true,
+        showAttendeeType: true,
+        showAgency: true,
+        showTimeSlot: true,
+        showPhone: false,
+        showEmail: false,
+      },
+      qrBlock: {
+        position: "bottom-center",
+        size: 240,
+        backgroundColor: "#FFFFFF",
+        color: "#2E1A47",
+      },
+    },
+  },
+
+  {
+    key: "hong-pastel",
+    name: "Hồng pastel",
+    isSystem: true,
+    sortOrder: 9,
+    layout: {
+      theme: "pastel-rose",
+      isDark: false,
+      headerSubtitle: "THIỆP MỜI THAM DỰ",
+      dimensions: { width: 1080, height: 1350 },
+      backgroundColor: "#FFF5F7",
+      backgroundGradient: "linear-gradient(180deg, #FFF5F7 0%, #FCE7F3 100%)",
+      textColor: "#4A1D34",
+      secondaryTextColor: "#702446",
+      accentColor: "#9D4E5A",
+      fontFamily: "Be Vietnam Pro, sans-serif",
+      borderStyle: "1.5px solid #D8A7B1",
+      borderRadius: "24px",
+      header: {
+        showLogo: true,
+        position: "top-center",
+        logoMaxHeight: 56,
+      },
+      eventBlock: {
+        showName: true,
+        showDate: true,
+        showLocation: true,
+        fontSizeTitle: 34,
+      },
+      guestBlock: {
+        showName: true,
+        showAttendeeType: true,
+        showAgency: true,
+        showTimeSlot: true,
+        showPhone: false,
+        showEmail: false,
+      },
+      qrBlock: {
+        position: "bottom-center",
+        size: 240,
+        backgroundColor: "#FFFFFF",
+        color: "#4A1D34",
+      },
+    },
+  },
 ];
+
+export function getSystemTemplateByKey(
+  key?: string | null
+): InvitationTemplateDefinition | undefined {
+  if (!key) return undefined;
+  return SYSTEM_INVITATION_TEMPLATES.find((t) => t.key === key);
+}

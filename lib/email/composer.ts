@@ -5,6 +5,8 @@ export interface TemplateVariables {
   eventName: string;
   eventDateTime: string;
   eventLocation: string;
+  mapUrl?: string;
+  hotline?: string;
   ticketCode?: string;
   ticketUrl?: string;
   agencyName?: string;
@@ -13,6 +15,16 @@ export interface TemplateVariables {
   plannedGuestCount?: number;
   offsetHours?: number;
   rejectionReason?: string;
+}
+
+export function buildDefaultMapUrl(location?: string | null, mapEmbedUrl?: string | null): string {
+  const custom = typeof mapEmbedUrl === "string" ? mapEmbedUrl.trim() : "";
+  if (custom && /^https?:\/\//i.test(custom)) {
+    return custom;
+  }
+  const cleanLocation = typeof location === "string" ? location.trim() : "";
+  if (!cleanLocation) return "";
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cleanLocation)}`;
 }
 
 export function escapeHtml(str: string): string {
@@ -35,9 +47,9 @@ export function renderTemplate(template: string, vars: TemplateVariables): strin
 }
 
 /**
- * Builds HTML and attachments for INVITATION email (§8.4, §19.1).
+ * Builds HTML and attachments for INVITATION email (§8.4, §19.1, GÓI U2.2).
  * MANDATORY: 3 parts (§19.1):
- * 1. Text body (HTML + text)
+ * 1. Text body (HTML + text) with structured "Thông tin sự kiện" table/box
  * 2. Real PNG attachment: Thiep-moi-<ticketCode>.png
  * 3. Inline preview image via CID: cid:invitation-preview
  */
@@ -48,41 +60,120 @@ export function composeInvitationEmail(
   customBodyHtml?: string
 ): { subject: string; html: string; text: string; attachments: EmailAttachment[] } {
   const ticketCode = vars.ticketCode || "PCT-UNKNOWN";
+  const resolvedMapUrl = buildDefaultMapUrl(vars.eventLocation, vars.mapUrl);
+  const resolvedHotline =
+    (typeof vars.hotline === "string" && vars.hotline.trim()) ||
+    "Liên hệ Ban tổ chức tại quầy đón tiếp";
+  const resolvedVars: TemplateVariables = {
+    ...vars,
+    ticketCode,
+    mapUrl: resolvedMapUrl,
+    hotline: resolvedHotline,
+  };
+
   const defaultSubject = `Thiệp mời: {{eventName}} — Mã vé {{ticketCode}}`;
-  const subject = renderTemplate(customSubject || defaultSubject, vars);
+  const subject = renderTemplate(customSubject || defaultSubject, resolvedVars);
+
+  const trimmedCustomBody = typeof customBodyHtml === "string" ? customBodyHtml.trim() : "";
+  const isFullCustomLayout =
+    trimmedCustomBody.includes("cid:invitation-preview") &&
+    trimmedCustomBody.includes("Thông tin sự kiện") &&
+    trimmedCustomBody.includes("<table");
+
+  const greetingBlock = trimmedCustomBody
+    ? `<div style="margin: 12px 0; color: #334155;">${trimmedCustomBody}</div>`
+    : `<p style="margin: 12px 0;">Ban tổ chức trân trọng kính mời Quý khách tham dự sự kiện <strong>{{eventName}}</strong> với các thông tin chi tiết dưới đây:</p>`;
+
+  const eventInfoTableHtml = `
+  <div style="margin: 20px 0; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; background-color: #f8fafc;">
+    <div style="background-color: #0A2969; color: #ffffff; padding: 10px 16px; font-weight: bold; font-size: 14px; letter-spacing: 0.3px;">
+      Thông tin sự kiện
+    </div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse: collapse; width: 100%; font-size: 14px; color: #1e293b;">
+      <tr>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-weight: 600; width: 150px; vertical-align: top;">Tên sự kiện</td>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #0f172a; font-weight: 700;">{{eventName}}</td>
+      </tr>
+      <tr>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-weight: 600; vertical-align: top;">Ngày giờ</td>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #0f172a;">{{eventDateTime}}</td>
+      </tr>
+      ${
+        resolvedVars.timeSlotLabel
+          ? `<tr>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-weight: 600; vertical-align: top;">Khung giờ</td>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #0f172a; font-weight: 600;">{{timeSlotLabel}}</td>
+      </tr>`
+          : ""
+      }
+      <tr>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-weight: 600; vertical-align: top;">Địa điểm</td>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #0f172a;">
+          {{eventLocation}}${
+            resolvedMapUrl
+              ? ` <a href="{{mapUrl}}" target="_blank" rel="noopener noreferrer" style="color: #0A2969; font-weight: 600; text-decoration: underline; white-space: nowrap;">Xem bản đồ →</a>`
+              : ""
+          }
+        </td>
+      </tr>
+      <tr>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-weight: 600; vertical-align: top;">Mã vé</td>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0;"><span style="font-family: monospace; font-size: 16px; font-weight: bold; color: #0A2969; letter-spacing: 1px;">{{ticketCode}}</span></td>
+      </tr>
+      <tr>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-weight: 600; vertical-align: top;">Hotline BTC</td>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #0f172a; font-weight: 600;">{{hotline}}</td>
+      </tr>
+      ${
+        resolvedVars.agencyName
+          ? `<tr>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-weight: 600; vertical-align: top;">Sàn / Đơn vị</td>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #0f172a;">{{agencyName}}</td>
+      </tr>`
+          : ""
+      }
+      ${
+        resolvedVars.plannedGuestCount && resolvedVars.plannedGuestCount > 0
+          ? `<tr>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-weight: 600; vertical-align: top;">Người đi cùng dự kiến</td>
+        <td style="padding: 10px 16px; border-bottom: 1px solid #e2e8f0; color: #0f172a;">{{plannedGuestCount}} người</td>
+      </tr>`
+          : ""
+      }
+      <tr>
+        <td style="padding: 10px 16px; color: #64748b; font-weight: 600; vertical-align: top;">Hướng dẫn check-in</td>
+        <td style="padding: 10px 16px; color: #334155;">Quý khách vui lòng mang thiệp mời (hoặc mở ảnh thiệp đính kèm) và đưa <strong>mã QR</strong> cho lễ tân quét khi check-in tại quầy đón tiếp.</td>
+      </tr>
+    </table>
+  </div>`;
 
   const defaultBody = `
 <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0;">
-  <div style="text-align: center; margin-bottom: 24px;">
+  <div style="text-align: center; margin-bottom: 20px;">
     <h1 style="color: #0A2969; font-size: 24px; margin-bottom: 8px;">Thiệp Mời Tham Dự Sự Kiện</h1>
     <h2 style="color: #334155; font-size: 18px; font-weight: normal; margin-top: 0;">{{eventName}}</h2>
   </div>
 
   <p>Kính gửi <strong>{{fullName}}</strong>,</p>
-  <p>Ban tổ chức trân trọng kính mời Quý khách tham dự sự kiện <strong>{{eventName}}</strong> với các thông tin chi tiết sau:</p>
+  ${greetingBlock}
 
-  <div style="background-color: #f8fafc; padding: 16px; border-radius: 6px; margin: 20px 0; border-left: 4px solid #0A2969;">
-    <p style="margin: 6px 0;"><strong>Thời gian:</strong> {{eventDateTime}}</p>
-    <p style="margin: 6px 0;"><strong>Địa điểm:</strong> {{eventLocation}}</p>
-    <p style="margin: 6px 0;"><strong>Mã vé cá nhân:</strong> <span style="font-family: monospace; font-size: 16px; font-weight: bold; color: #0A2969;">{{ticketCode}}</span></p>
-    ${vars.timeSlotLabel ? `<p style="margin: 6px 0;"><strong>Khung giờ:</strong> {{timeSlotLabel}}</p>` : ""}
-    ${vars.agencyName ? `<p style="margin: 6px 0;"><strong>Sàn / Đơn vị:</strong> {{agencyName}}</p>` : ""}
-    ${vars.plannedGuestCount && vars.plannedGuestCount > 0 ? `<p style="margin: 6px 0;"><strong>Số người đi cùng dự kiến:</strong> {{plannedGuestCount}}</p>` : ""}
-  </div>
-
-  <p><strong>Hướng dẫn check-in:</strong> Vui lòng xuất trình mã QR trên thiệp mời bên dưới khi đến bàn đón tiếp tại sự kiện để được hỗ trợ thủ tục nhanh chóng nhất.</p>
+  ${eventInfoTableHtml}
 
   <!-- Inline Preview Image (§19.1 item 3) -->
   <div style="text-align: center; margin: 24px 0;">
     <img src="cid:invitation-preview" alt="Thiệp mời điện tử" style="max-width: 100%; height: auto; border-radius: 8px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); border: 1px solid #cbd5e1;" />
   </div>
 
-  <div style="text-align: center; margin: 24px 0;">
-    <a href="{{ticketUrl}}" target="_blank" style="display: inline-block; background-color: #0A2969; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">Xem thiệp mời trực tuyến</a>
-  </div>
+  ${
+    resolvedVars.ticketUrl
+      ? `<div style="text-align: center; margin: 24px 0;">
+    <a href="{{ticketUrl}}" target="_blank" style="display: inline-block; background-color: #0A2969; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">Xem thiệp mời</a>
+  </div>`
+      : ""
+  }
 
   <p style="font-size: 13px; color: #64748b; background-color: #f1f5f9; padding: 12px; border-radius: 6px;">
-    <strong>Lưu ý:</strong> File thiệp mời gốc độ phân giải cao đã được đính kèm trực tiếp trong email này với tên file <code>Thiep-moi-{{ticketCode}}.png</code>. Quý khách có thể tải về điện thoại hoặc in ra giấy để sử dụng ngay cả khi không có kết nối Internet tại quầy lễ tân.
+    <strong>Lưu ý:</strong> File thiệp mời gốc độ phân giải cao đã được đính kèm trực tiếp trong email này với tên file <code>Thiep-moi-{{ticketCode}}.png</code>. Quý khách có thể tải về điện thoại hoặc in ra giấy để đưa mã QR khi check-in ngay cả khi không có kết nối Internet tại quầy lễ tân.
   </p>
 
   <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
@@ -90,7 +181,7 @@ export function composeInvitationEmail(
 </div>
 `;
 
-  const html = renderTemplate(customBodyHtml || defaultBody, vars);
+  const html = renderTemplate(isFullCustomLayout ? trimmedCustomBody : defaultBody, resolvedVars);
 
   const text = `
 Kính gửi ${vars.fullName},
@@ -98,14 +189,15 @@ Kính gửi ${vars.fullName},
 Ban tổ chức trân trọng kính mời Quý khách tham dự sự kiện ${vars.eventName}.
 
 THÔNG TIN SỰ KIỆN:
-- Thời gian: ${vars.eventDateTime}
-- Địa điểm: ${vars.eventLocation}
+- Tên sự kiện: ${vars.eventName}
+- Ngày giờ: ${vars.eventDateTime}
+${vars.timeSlotLabel ? `- Khung giờ: ${vars.timeSlotLabel}\n` : ""}- Địa điểm: ${vars.eventLocation}${resolvedMapUrl ? ` (Bản đồ: ${resolvedMapUrl})` : ""}
 - Mã vé cá nhân: ${ticketCode}
-${vars.timeSlotLabel ? `- Khung giờ: ${vars.timeSlotLabel}\n` : ""}${vars.agencyName ? `- Sàn / Đơn vị: ${vars.agencyName}\n` : ""}${vars.plannedGuestCount ? `- Người đi cùng: ${vars.plannedGuestCount}\n` : ""}
-Link xem thiệp trực tuyến: ${vars.ticketUrl || ""}
+- Hotline BTC: ${resolvedHotline}
+${vars.agencyName ? `- Sàn / Đơn vị: ${vars.agencyName}\n` : ""}${vars.plannedGuestCount ? `- Người đi cùng dự kiến: ${vars.plannedGuestCount}\n` : ""}- Hướng dẫn check-in: Vui lòng xuất trình mã QR trên thiệp tại quầy lễ tân khi tham dự.
+${vars.ticketUrl ? `\nLink xem thiệp trực tuyến: ${vars.ticketUrl}` : ""}
 
 File thiệp mời PNG đã được đính kèm trong thư: Thiep-moi-${ticketCode}.png.
-Vui lòng xuất trình mã QR trên thiệp khi đến bàn lễ tân.
 `.trim();
 
   // 2 attachments: (1) inline CID preview, (2) actual attached PNG file

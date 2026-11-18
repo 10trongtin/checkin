@@ -5,16 +5,19 @@ import Link from "next/link";
 import {
   CustomInvitationLayout,
   EventInvitationConfig,
+  InvitationTemplateLayout,
   InvitationTemplateMode,
   normalizeCustomInvitationLayout,
+  SystemInvitationTemplateKey,
 } from "@/lib/templates";
 import { CustomInvitationEditor } from "./custom-invitation-editor";
 import { WizardExampleBar, FieldHelpButton } from "./wizard-example-bar";
 
 export interface WizardTemplateItem {
   id: string;
-  key: "navy-sang-trong" | "hien-dai-cyan" | "toi-gian" | "le-hoi";
+  key: SystemInvitationTemplateKey | string;
   name: string;
+  layout?: Partial<InvitationTemplateLayout>;
   previewImageUrl: string | null;
   width: number;
   height: number;
@@ -24,6 +27,8 @@ interface WizardStep3TemplatesProps {
   eventId: string;
   eventName: string;
   location: string;
+  eventDateTime?: string;
+  hotline?: string;
   userRole: string;
   isTemplateLocked: boolean;
   activeRegistrationCount: number;
@@ -56,19 +61,31 @@ interface WizardStep3TemplatesProps {
 
 const TEMPLATE_VISUALS: Record<
   string,
-  { bg: string; text: string; accent: string; subtitle: string; desc: string }
+  {
+    bg: string;
+    text: string;
+    accent: string;
+    border?: string;
+    label: string;
+    subtitle: string;
+    desc: string;
+  }
 > = {
   "navy-sang-trong": {
     bg: "linear-gradient(180deg, #0A2969 0%, #071C49 100%)",
     text: "#FFFFFF",
     accent: "#D4AF37",
+    border: "#D4AF37",
+    label: "Navy sang trọng",
     subtitle: "THIỆP MỜI THAM DỰ",
-    desc: "Nền Navy Picity sang trọng, viền vàng kim",
+    desc: "Nền Navy Picity sang trọng, viền vàng kim (Mặc định)",
   },
   "hien-dai-cyan": {
     bg: "linear-gradient(180deg, #F8FAFC 0%, #EDF2F7 100%)",
     text: "#0F172A",
     accent: "#06B6D4",
+    border: "#06B6D4",
+    label: "Hiện đại Cyan",
     subtitle: "E-TICKET • THIỆP ĐIỆN TỬ",
     desc: "Nền sáng hiện đại, điểm nhấn Cyan trẻ trung",
   },
@@ -76,6 +93,8 @@ const TEMPLATE_VISUALS: Record<
     bg: "#FFFFFF",
     text: "#18181B",
     accent: "#27272A",
+    border: "#27272A",
+    label: "Tối giản",
     subtitle: "INVITATION CARD",
     desc: "Trắng tối giản, tập trung vào tên khách & QR",
   },
@@ -83,8 +102,55 @@ const TEMPLATE_VISUALS: Record<
     bg: "linear-gradient(145deg, #1E3A8A 0%, #0A2969 55%, #061536 100%)",
     text: "#FFFFFF",
     accent: "#F59E0B",
+    border: "#F59E0B",
+    label: "Lễ hội / Mở bán",
     subtitle: "TRÂN TRỌNG KÍNH MỜI",
     desc: "Không khí lễ hội mở bán, điểm nhấn hổ phách",
+  },
+  "vang-kim": {
+    bg: "linear-gradient(180deg, #0A224E 0%, #05122C 100%)",
+    text: "#F5D061",
+    accent: "#D4AF37",
+    border: "#D4AF37",
+    label: "Vàng kim",
+    subtitle: "THIỆP MỜI VIP • LỄ MỞ BÁN",
+    desc: "Nền navy đậm & chữ vàng kim, hợp lễ mở bán cao cấp",
+  },
+  "xanh-reu": {
+    bg: "linear-gradient(180deg, #0B3B2E 0%, #052019 100%)",
+    text: "#F8FAFC",
+    accent: "#D4AF37",
+    border: "#D4AF37",
+    label: "Xanh rêu",
+    subtitle: "TRÂN TRỌNG KÍNH MỜI",
+    desc: "Xanh rêu Emerald trầm ấm, điểm nhấn vàng đồng",
+  },
+  "trang-toi-gian": {
+    bg: "#FFFFFF",
+    text: "#0F172A",
+    accent: "#0A2969",
+    border: "#CBD5E1",
+    label: "Trắng tối giản",
+    subtitle: "E-INVITATION • THIỆP MỜI",
+    desc: "Trắng tối giản viền mảnh, thanh lịch và hiện đại",
+  },
+  "gradient-hoang-hon": {
+    bg: "linear-gradient(160deg, #1E1B4B 0%, #4C1D4F 55%, #7C2D12 100%)",
+    text: "#FFFBEB",
+    accent: "#F59E0B",
+    border: "#F59E0B",
+    label: "Gradient hoàng hôn",
+    subtitle: "SPECIAL INVITATION",
+    desc: "Chuyển sắc hoàng hôn ấm áp, phong cách trẻ trung",
+  },
+  "hong-pastel": {
+    bg: "linear-gradient(180deg, #FFF5F7 0%, #FCE7F3 100%)",
+    text: "#4A1D34",
+    accent: "#9D4E5A",
+    border: "#D8A7B1",
+    label: "Hồng pastel",
+    subtitle: "THIỆP MỜI THAM DỰ",
+    desc: "Hồng phấn nhẹ nhàng, tinh tế và trang nhã",
   },
 };
 
@@ -104,7 +170,7 @@ function MiniCardPreview({
       style={{
         background: vis.bg,
         color: vis.text,
-        border: `2px solid ${vis.accent}`,
+        border: `2px solid ${vis.border || vis.accent}`,
         minHeight: "152px",
       }}
     >
@@ -122,7 +188,7 @@ function MiniCardPreview({
 
       <div className="my-2">
         <div className="text-xs font-extrabold">Nguyễn Văn A (Mẫu)</div>
-        <div className="text-[9px] opacity-80">{location || "Địa điểm sự kiện"}</div>
+        <div className="text-[9px] opacity-80 line-clamp-1">{location || "Địa điểm sự kiện"}</div>
       </div>
 
       <div className="px-2 py-1 rounded bg-white text-[9px] font-mono font-bold text-slate-900">
@@ -136,6 +202,8 @@ export function WizardStep3Templates({
   eventId,
   eventName,
   location,
+  eventDateTime,
+  hotline,
   userRole,
   isTemplateLocked,
   activeRegistrationCount,
@@ -577,7 +645,7 @@ function doPost(e) {
             : Object.keys(TEMPLATE_VISUALS).map((k) => ({
                 id: k,
                 key: k as any,
-                name: TEMPLATE_VISUALS[k].subtitle,
+                name: TEMPLATE_VISUALS[k].label,
                 previewImageUrl: null,
                 width: 1080,
                 height: 1350,
@@ -871,21 +939,61 @@ function doPost(e) {
         <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
           <div className="border-b border-slate-100 pb-2 space-y-1 text-[11px] text-slate-600">
             <div>
-              <strong>Tiêu đề:</strong> Thiệp mời tham dự {eventName || "Sự kiện"} — Mã vé PCT-8888
+              <strong>Tiêu đề:</strong> Thiệp mời: {eventName || "Sự kiện"} — Mã vé PCT-8888
             </div>
             <div>
               <strong>Người nhận mẫu:</strong> Nguyễn Văn A (Mẫu) &lt;khach.mau@example.com&gt;
             </div>
           </div>
-          <div className="space-y-2 text-slate-700 leading-relaxed text-[11px]">
+          <div className="space-y-3 text-slate-700 leading-relaxed text-[11px]">
             <p>
-              Kính gửi <strong>Nguyễn Văn A (Mẫu)</strong>,
+              Kính gửi <strong>Nguyễn Văn A (Mẫu)</strong>, Ban tổ chức trân trọng kính mời Quý khách tham dự sự kiện:
             </p>
-            <p>
-              Ban tổ chức trân trọng kính mời Quý khách tham dự{" "}
-              <strong>{eventName || "Sự kiện"}</strong> tại{" "}
-              <strong>{location || "Địa điểm sự kiện"}</strong>. Vui lòng xuất trình thiệp mời đính kèm khi check-in.
-            </p>
+            <div className="rounded-xl border border-slate-200 bg-slate-50/80 overflow-hidden">
+              <div
+                className="px-3 py-1.5 text-[11px] font-bold text-white"
+                style={{ backgroundColor: "#0A2969" }}
+              >
+                Thông tin sự kiện
+              </div>
+              <table className="w-full text-[11px]">
+                <tbody>
+                  <tr className="border-b border-slate-200/70">
+                    <td className="px-3 py-1.5 font-semibold text-slate-500 w-28">Sự kiện</td>
+                    <td className="px-3 py-1.5 font-bold text-slate-900">{eventName || "Sự kiện"}</td>
+                  </tr>
+                  <tr className="border-b border-slate-200/70">
+                    <td className="px-3 py-1.5 font-semibold text-slate-500">Ngày giờ</td>
+                    <td className="px-3 py-1.5 text-slate-900">
+                      {eventDateTime || "09:00 — Theo lịch sự kiện"}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-slate-200/70">
+                    <td className="px-3 py-1.5 font-semibold text-slate-500">Địa điểm</td>
+                    <td className="px-3 py-1.5 text-slate-900">
+                      {location || "Địa điểm sự kiện"}{" "}
+                      <span className="text-blue-800 underline font-semibold ml-1">Xem bản đồ →</span>
+                    </td>
+                  </tr>
+                  <tr className="border-b border-slate-200/70">
+                    <td className="px-3 py-1.5 font-semibold text-slate-500">Mã vé</td>
+                    <td className="px-3 py-1.5 font-mono font-bold text-[#0A2969]">PCT-8888</td>
+                  </tr>
+                  <tr className="border-b border-slate-200/70">
+                    <td className="px-3 py-1.5 font-semibold text-slate-500">Hotline BTC</td>
+                    <td className="px-3 py-1.5 text-slate-900">
+                      {hotline || "Liên hệ Ban tổ chức tại quầy đón tiếp"}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="px-3 py-1.5 font-semibold text-slate-500">Check-in</td>
+                    <td className="px-3 py-1.5 text-slate-700">
+                      Đưa mã QR trên thiệp tại quầy lễ tân khi đến tham dự
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
             <div className="max-w-[200px] pt-1">
               <MiniCardPreview
                 templateKey={selectedTemplateKey}
@@ -894,7 +1002,7 @@ function doPost(e) {
               />
             </div>
             <div className="text-[10px] text-slate-500">
-              📎 Đính kèm: <code>thiep-moi-PCT-8888.png</code>
+              📎 Đính kèm: <code>Thiep-moi-PCT-8888.png</code> (file ảnh gốc để lưu máy / in ra)
             </div>
           </div>
         </div>

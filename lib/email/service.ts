@@ -11,6 +11,7 @@ import {
   SendEmailResult,
 } from "./types";
 import {
+  buildDefaultMapUrl,
   composeInvitationEmail,
   composeReminderEmail,
   composeRejectionEmail,
@@ -532,6 +533,33 @@ export async function sendRegistrationEmail(params: {
     effectiveDomain.activePrimaryDomainId
   );
 
+  const landingCfg =
+    event.landingConfig && typeof event.landingConfig === "object"
+      ? (event.landingConfig as Record<string, any>)
+      : {};
+  const explicitMapUrl =
+    typeof landingCfg.mapUrl === "string" && /^https?:\/\//i.test(landingCfg.mapUrl.trim())
+      ? landingCfg.mapUrl.trim()
+      : typeof landingCfg.mapEmbedUrl === "string" &&
+          /^https?:\/\//i.test(landingCfg.mapEmbedUrl.trim()) &&
+          !landingCfg.mapEmbedUrl.includes("/maps/embed")
+        ? landingCfg.mapEmbedUrl.trim()
+        : null;
+  const mapUrl = buildDefaultMapUrl(event.location, explicitMapUrl);
+
+  let hotline =
+    (typeof landingCfg.hotline === "string" && landingCfg.hotline.trim()) ||
+    (typeof landingCfg.footerContact === "string" && landingCfg.footerContact.trim()) ||
+    "";
+  if (!hotline) {
+    const [tenantContact] = await db
+      .select({ contactPhone: schema.tenants.contactPhone })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, reg.tenantId))
+      .limit(1);
+    hotline = tenantContact?.contactPhone?.trim() || emailSettings.replyTo || "";
+  }
+
   // Template variables
   const ticketUrl = `${effectiveDomain.baseUrl}/t/${reg.ticketCode || ""}`;
   const startDate = new Date(event.startsAt);
@@ -549,6 +577,8 @@ export async function sendRegistrationEmail(params: {
     eventName: event.name,
     eventDateTime,
     eventLocation: event.location,
+    mapUrl: mapUrl || undefined,
+    hotline: hotline || undefined,
     ticketCode: reg.ticketCode || "",
     ticketUrl,
     agencyName,
