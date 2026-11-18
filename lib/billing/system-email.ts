@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { nowIso } from "./clock";
 import { planDisplayName } from "./plan-catalog";
-import { formatVnd, formatVietnamDateTime, renderOrderReceiptPdfBuffer } from "./receipt";
+import { formatVnd, formatVietnamDateTime, buildOrderReceiptPdfFromRecords } from "./receipt";
 import { trackServerEvent } from "./tracking";
 import { escapeHtml } from "@/lib/email/composer";
 import { resolveEmailSettings, sendEmailWithProvider } from "@/lib/email/service";
@@ -14,7 +14,20 @@ import type { EmailAttachment, EmailSettingsResolved, SendEmailOptions, SendEmai
 export type SystemBillingEmailTemplate =
   | "PAYMENT_RECEIPT"
   | "HELD_FUNDS_NOTICE"
-  | "LATE_PAYMENT_NOTICE";
+  | "LATE_PAYMENT_NOTICE"
+  | "TRIAL_REMINDER_4D"
+  | "TRIAL_REMINDER_1D"
+  | "TRIAL_REMINDER_LAST"
+  | "TRIAL_EXPIRED_FREE"
+  | "PLAN_EXPIRY_7D"
+  | "PLAN_EXPIRY_1D"
+  | "GRACE_DAY_0"
+  | "GRACE_DAY_5"
+  | "GRACE_DAY_7"
+  | "EVENT_REMINDER_3D"
+  | "EVENT_SHORT_REPORT"
+  | "REFUND_COMPLETED"
+  | "FEATURE_GRANT_REVOKED";
 
 export interface SystemEmailSenderAdapter {
   sendEmail(settings: EmailSettingsResolved, options: SendEmailOptions): Promise<SendEmailResult>;
@@ -260,40 +273,20 @@ export async function processSystemBillingJob(rawPayload: Record<string, any>): 
         ? `Gói lẻ 1 sự kiện${eventName ? ` — ${eventName}` : ""}`
         : `Gói ${planDisplayName(order.plan)} (${order.cycle === "YEARLY" ? "1 năm" : "1 tháng"})`;
 
-    const methodLabel =
-      latestPayment?.kind === "PROMO_FREE"
-        ? "Miễn phí 100% (mã khuyến mãi)"
-        : order.status === "PAID_MANUAL"
-          ? "Xác nhận thanh toán thủ công"
-          : "payOS — Chuyển khoản QR";
-
-    const paidAtIso = order.paidAt || latestPayment?.paidAt || nowIso();
-    const pdfBuffer = await renderOrderReceiptPdfBuffer({
-      orderDisplayCode: order.orderDisplayCode,
-      kind: order.kind as "SUBSCRIPTION" | "EVENT",
-      plan: order.plan,
-      cycle: order.cycle,
+    const receiptPdf = await buildOrderReceiptPdfFromRecords({
+      order,
+      tenant,
       eventName,
-      validFrom: subRow?.startedAt || tenant.planStartedAt || paidAtIso,
-      validUntil:
-        order.kind === "EVENT"
-          ? order.validUntil
-          : subRow?.expiresAt || tenant.planExpiresAt || paidAtIso,
-      tenantName: tenant.name,
-      tenantEmail: toEmail || tenant.contactEmail,
-      originalAmountVnd: order.originalAmountVnd,
-      upgradeCreditVnd: order.upgradeCreditVnd,
-      discountAmountVnd: order.discountAmountVnd,
-      amountVnd: order.amountVnd,
-      paidAmount: order.paidAmount,
-      paidAt: paidAtIso,
-      paymentMethodLabel: methodLabel,
-      bankRef: rawPayload.bankRef || latestPayment?.bankRef || null,
+      latestPayment,
+      subscription: subRow || null,
+      toEmail,
+      bankRefOverride: rawPayload.bankRef || latestPayment?.bankRef || null,
     });
+    const paidAtIso = receiptPdf.paidAtIso;
 
     attachments.push({
-      filename: `bien-nhan-${order.orderDisplayCode}.pdf`,
-      content: pdfBuffer,
+      filename: receiptPdf.filename,
+      content: receiptPdf.buffer,
       contentType: "application/pdf",
       disposition: "attachment",
     });
@@ -311,7 +304,7 @@ export async function processSystemBillingJob(rawPayload: Record<string, any>): 
     text = content.text;
   } else {
     const content = buildHeldOrLateFundsHtml({
-      template,
+      template: template as "HELD_FUNDS_NOTICE" | "LATE_PAYMENT_NOTICE",
       tenantName: tenant.name,
       orderDisplayCode: order.orderDisplayCode,
       receivedAmountVnd: Number(rawPayload.paidAmountVnd ?? order.paidAmount ?? 0),
@@ -322,17 +315,53 @@ export async function processSystemBillingJob(rawPayload: Record<string, any>): 
     text = content.text;
   }
 
-  // Always resolve SYSTEM SMTP/transport (never tenant SMTP, §11)
-  const settings = await resolveEmailSettings(null);
-  const sendOpts: SendEmailOptions = {
-    to: toEmail,
-    fromName: settings.fromName,
-    fromEmail: settings.fromEmail,
-    replyTo: settings.replyTo || undefined,
+  return await deliverAndLogSystemEmail({
+    template,
+    tenantId,
+    entityType: "order",
+    entityId: orderId,
+    toEmail,
     subject,
     html,
     text,
-    attachments: attachments.length > 0 ? attachments : undefined,
+    attachments,
+    idempotencyKey,
+  });
+}
+
+async function deliverAndLogSystemEmail(params: {
+  template: SystemBillingEmailTemplate;
+  tenantId: string | null;
+  entityType: string;
+  entityId: string;
+  toEmail: string;
+  subject: string;
+  html: string;
+  text: string;
+  attachments?: EmailAttachment[];
+  idempotencyKey: string;
+}): Promise<{ status: "SUCCEEDED" | "FAILED"; skipped?: boolean; error?: string }> {
+  const [existingLog] = await db
+    .select({ id: schema.systemEmailLogs.id, status: schema.systemEmailLogs.status })
+    .from(schema.systemEmailLogs)
+    .where(eq(schema.systemEmailLogs.idempotencyKey, params.idempotencyKey))
+    .limit(1);
+
+  if (existingLog && existingLog.status === "SENT") {
+    return { status: "SUCCEEDED", skipped: true };
+  }
+
+  // Always resolve SYSTEM SMTP/transport (never tenant SMTP, §11)
+  const settings = await resolveEmailSettings(null);
+  const sendOpts: SendEmailOptions = {
+    to: params.toEmail,
+    fromName: settings.fromName,
+    fromEmail: settings.fromEmail,
+    replyTo: settings.replyTo || undefined,
+    subject: params.subject,
+    html: params.html,
+    text: params.text,
+    attachments: params.attachments && params.attachments.length > 0 ? params.attachments : undefined,
   };
 
   let sendResult: SendEmailResult;
@@ -356,12 +385,12 @@ export async function processSystemBillingJob(rawPayload: Record<string, any>): 
     .insert(schema.systemEmailLogs)
     .values({
       scope: "SYSTEM",
-      template,
-      toEmail,
+      template: params.template,
+      toEmail: params.toEmail,
       status,
       sentAt: sendResult.success ? timestampIso : null,
       error: sendResult.success ? null : sendResult.errorMessage || "Lỗi gửi email",
-      idempotencyKey,
+      idempotencyKey: params.idempotencyKey,
       createdAt: timestampIso,
     })
     .onConflictDoUpdate({
@@ -375,13 +404,13 @@ export async function processSystemBillingJob(rawPayload: Record<string, any>): 
 
   if (!sendResult.success) {
     await logAudit({
-      tenantId,
+      tenantId: params.tenantId,
       action: "billing.system_email_failed",
-      entityType: "order",
-      entityId: orderId,
+      entityType: params.entityType,
+      entityId: params.entityId,
       detail: {
-        template,
-        idempotencyKey,
+        template: params.template,
+        idempotencyKey: params.idempotencyKey,
         error: sendResult.errorMessage || "Send failed",
       },
     });
@@ -389,4 +418,210 @@ export async function processSystemBillingJob(rawPayload: Record<string, any>): 
   }
 
   return { status: "SUCCEEDED" };
+}
+
+function wrapSystemEmailShell(title: string, bodyHtml: string): string {
+  return `
+    <div style="font-family:'Be Vietnam Pro',Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a;line-height:1.6;">
+      <div style="background:#0A2969;color:#ffffff;padding:20px 24px;border-radius:12px 12px 0 0;">
+        <h2 style="margin:0;font-size:18px;">${escapeHtml(title)}</h2>
+      </div>
+      <div style="border:1px solid #e2e8f0;border-top:none;padding:24px;border-radius:0 0 12px 12px;background:#ffffff;">
+        ${bodyHtml}
+        <p style="margin-top:20px;color:#475569;font-size:13px;">Trân trọng,<br/>Đội ngũ Picity Check-in</p>
+      </div>
+    </div>
+  `.trim();
+}
+
+export interface SendSystemBillingNotificationInput {
+  template: Exclude<
+    SystemBillingEmailTemplate,
+    "PAYMENT_RECEIPT" | "HELD_FUNDS_NOTICE" | "LATE_PAYMENT_NOTICE"
+  >;
+  tenantId: string;
+  toEmail: string;
+  tenantName: string;
+  idempotencyKey: string;
+  entityType?: string;
+  entityId?: string;
+  daysRemaining?: number;
+  planDisplayLabel?: string;
+  expiresAtIso?: string | null;
+  eventName?: string | null;
+  registeredCount?: number;
+  checkedInCount?: number;
+  attendanceRatePct?: number | null;
+  orderDisplayCode?: string | null;
+  amountVnd?: number;
+  refundRef?: string | null;
+  completedAtIso?: string | null;
+  featureLabel?: string | null;
+  revokeReason?: string | null;
+  upgradeUrl?: string;
+}
+
+/**
+ * Renders and sends SYSTEM-scope lifecycle, reminder, post-event report, refund, or grant-revoke notifications (§5.6, §7.2, §7.6, §11).
+ * Logged strictly to `system_email_logs` with idempotency dedupe.
+ */
+export async function sendSystemBillingNotification(
+  input: SendSystemBillingNotificationInput
+): Promise<{ status: "SUCCEEDED" | "FAILED"; skipped?: boolean; error?: string }> {
+  const safeTenant = escapeHtml(input.tenantName);
+  const safePlan = escapeHtml(input.planDisplayLabel || "Gói dịch vụ");
+  const safeUpgradeUrl = escapeHtml(input.upgradeUrl || "/checkout");
+  const days = Math.max(0, Math.round(input.daysRemaining ?? 0));
+  const expLabel = escapeHtml(formatVietnamDateTime(input.expiresAtIso));
+
+  let subject = "[Picity Check-in] Thông báo tài khoản";
+  let title = "Thông báo từ Picity Check-in";
+  let bodyHtml = "";
+  let text = "";
+
+  switch (input.template) {
+    case "TRIAL_REMINDER_4D":
+    case "TRIAL_REMINDER_1D":
+    case "TRIAL_REMINDER_LAST": {
+      const timeDesc =
+        input.template === "TRIAL_REMINDER_LAST"
+          ? "hôm nay là ngày cuối cùng"
+          : `còn ${days} ngày`;
+      subject = `[Picity Check-in] Gói dùng thử của bạn ${timeDesc}`;
+      title = "Nhắc gia hạn dùng thử";
+      bodyHtml = `
+        <p>Kính gửi <strong>${safeTenant}</strong>,</p>
+        <p>Thời gian dùng thử miễn phí của tổ chức <strong>${safeTenant}</strong> ${escapeHtml(timeDesc)} (hết hạn lúc ${expLabel}).</p>
+        <p>Khi hết dùng thử, tài khoản sẽ chuyển về gói <strong>Miễn phí</strong> (dữ liệu sự kiện đã tạo vẫn được giữ nguyên). Bạn có thể nâng cấp gói tháng hoặc gói lẻ sự kiện bất kỳ lúc nào tại <a href="${safeUpgradeUrl}">trang thanh toán</a>.</p>
+      `;
+      text = `Gói dùng thử của ${input.tenantName} ${timeDesc} (${formatVietnamDateTime(input.expiresAtIso)}).`;
+      break;
+    }
+    case "TRIAL_EXPIRED_FREE": {
+      subject = "[Picity Check-in] Tài khoản của bạn đã chuyển sang gói Miễn phí";
+      title = "Thông báo kết thúc thời gian dùng thử";
+      bodyHtml = `
+        <p>Kính gửi <strong>${safeTenant}</strong>,</p>
+        <p>Gói dùng thử miễn phí đã kết thúc và tài khoản đã tự động chuyển về gói <strong>Miễn phí</strong>.</p>
+        <p>Toàn bộ dữ liệu sự kiện và danh sách khách của bạn vẫn an toàn. Nâng cấp ngay khi bạn cần tổ chức thêm sự kiện lớn hoặc mở rộng số lượng khách.</p>
+      `;
+      text = `Gói dùng thử của ${input.tenantName} đã chuyển về gói Miễn phí.`;
+      break;
+    }
+    case "PLAN_EXPIRY_7D":
+    case "PLAN_EXPIRY_1D": {
+      subject = `[Picity Check-in] ${input.planDisplayLabel || "Gói dịch vụ"} sắp hết hạn (còn ${days} ngày)`;
+      title = "Nhắc gia hạn gói dịch vụ";
+      bodyHtml = `
+        <p>Kính gửi <strong>${safeTenant}</strong>,</p>
+        <p><strong>${safePlan}</strong> của Quý khách sẽ hết hạn vào lúc ${expLabel} (còn ${days} ngày).</p>
+        <p>Quý khách có thể gia hạn sớm ngay bây giờ — toàn bộ số ngày còn lại của kỳ hiện tại sẽ được cộng dồn vào chu kỳ mới.</p>
+      `;
+      text = `${input.planDisplayLabel || "Gói dịch vụ"} của ${input.tenantName} hết hạn sau ${days} ngày (${formatVietnamDateTime(input.expiresAtIso)}).`;
+      break;
+    }
+    case "GRACE_DAY_0":
+    case "GRACE_DAY_5": {
+      const graceNote =
+        input.template === "GRACE_DAY_5"
+          ? "chỉ còn khoảng 2 ngày gia hạn thêm"
+          : "đã bước vào thời gian ân hạn 7 ngày";
+      subject = `[Picity Check-in] Gói dịch vụ đã hết hạn — ${input.template === "GRACE_DAY_5" ? "sắp kết thúc ân hạn" : "đang trong thời gian ân hạn"}`;
+      title = "Thông báo gia hạn gói dịch vụ";
+      bodyHtml = `
+        <p>Kính gửi <strong>${safeTenant}</strong>,</p>
+        <p><strong>${safePlan}</strong> đã hết hạn (${expLabel}) và hiện ${escapeHtml(graceNote)}.</p>
+        <p>Các sự kiện đang mở và hoạt động check-in vẫn diễn ra bình thường. Quý khách vui lòng gia hạn để không gián đoạn việc tạo mới sự kiện khi hết ân hạn.</p>
+      `;
+      text = `${input.planDisplayLabel || "Gói dịch vụ"} của ${input.tenantName} ${graceNote}.`;
+      break;
+    }
+    case "GRACE_DAY_7": {
+      subject = "[Picity Check-in] Tài khoản đã chuyển sang gói Miễn phí";
+      title = "Kết thúc thời gian ân hạn gói dịch vụ";
+      bodyHtml = `
+        <p>Kính gửi <strong>${safeTenant}</strong>,</p>
+        <p>Thời gian ân hạn 7 ngày của <strong>${safePlan}</strong> đã kết thúc. Tài khoản hiện chuyển sang gói <strong>Miễn phí</strong>.</p>
+        <p>Toàn bộ dữ liệu sự kiện, khách mời và cấu hình cũ vẫn được lưu trữ nguyên vẹn. Quý khách có thể nâng cấp lại bất kỳ lúc nào để mở lại đầy đủ quyền.</p>
+      `;
+      text = `Tài khoản ${input.tenantName} đã chuyển sang gói Miễn phí sau 7 ngày ân hạn.`;
+      break;
+    }
+    case "EVENT_REMINDER_3D": {
+      const safeEv = escapeHtml(input.eventName || "Sự kiện");
+      subject = `[Picity Check-in] Gói lẻ sự kiện "${input.eventName || "Sự kiện"}" sắp hết hiệu lực`;
+      title = "Nhắc hiệu lực gói lẻ sự kiện";
+      bodyHtml = `
+        <p>Kính gửi <strong>${safeTenant}</strong>,</p>
+        <p>Hiệu lực mở rộng của gói lẻ cho sự kiện <strong>${safeEv}</strong> sẽ kết thúc lúc ${expLabel}.</p>
+        <p>Dữ liệu khách và báo cáo vẫn có thể xem và xuất file bình thường sau ngày này.</p>
+      `;
+      text = `Gói lẻ cho sự kiện ${input.eventName || "Sự kiện"} hết hiệu lực lúc ${formatVietnamDateTime(input.expiresAtIso)}.`;
+      break;
+    }
+    case "EVENT_SHORT_REPORT": {
+      const safeEv = escapeHtml(input.eventName || "Sự kiện");
+      const reg = input.registeredCount ?? 0;
+      const checked = input.checkedInCount ?? 0;
+      const pct = input.attendanceRatePct != null ? `${input.attendanceRatePct}%` : "—";
+      subject = `[Picity Check-in] Tổng kết nhanh sự kiện "${input.eventName || "Sự kiện"}"`;
+      title = "Báo cáo tổng kết nhanh sau sự kiện";
+      bodyHtml = `
+        <p>Kính gửi <strong>${safeTenant}</strong>,</p>
+        <p>Sự kiện <strong>${safeEv}</strong> vừa kết thúc với các số liệu nổi bật:</p>
+        <ul style="padding-left:18px;">
+          <li>Khách đã đăng ký: <strong>${reg}</strong></li>
+          <li>Khách đã check-in thực tế: <strong>${checked}</strong></li>
+          <li>Tỉ lệ tham dự: <strong>${escapeHtml(pct)}</strong></li>
+        </ul>
+        <p>Nâng cấp để quản lý nhiều sự kiện hơn, nhận thêm khách và tùy chỉnh thương hiệu riêng cho doanh nghiệp.</p>
+      `;
+      text = `Tổng kết ${input.eventName || "Sự kiện"}: ${reg} đăng ký, ${checked} check-in (${pct}).`;
+      break;
+    }
+    case "REFUND_COMPLETED": {
+      const safeCode = escapeHtml(input.orderDisplayCode || "Giao dịch");
+      const safeAmt = escapeHtml(formatVnd(input.amountVnd || 0));
+      const safeRef = escapeHtml(input.refundRef || "—");
+      const doneAt = escapeHtml(formatVietnamDateTime(input.completedAtIso || nowIso()));
+      subject = `[Picity Check-in] Đã hoàn tất hoàn tiền cho ${input.orderDisplayCode || "giao dịch"}`;
+      title = "Xác nhận đã hoàn tiền";
+      bodyHtml = `
+        <p>Kính gửi <strong>${safeTenant}</strong>,</p>
+        <p>Chúng tôi đã hoàn tất chuyển hoàn khoản tiền cho yêu cầu liên quan tới <strong>${safeCode}</strong>:</p>
+        <ul style="padding-left:18px;">
+          <li>Số tiền đã hoàn: <strong>${safeAmt}</strong></li>
+          <li>Mã tham chiếu giao dịch hoàn: <strong>${safeRef}</strong></li>
+          <li>Thời điểm hoàn tất: ${doneAt}</li>
+        </ul>
+      `;
+      text = `Đã hoàn tất hoàn tiền ${formatVnd(input.amountVnd || 0)} (${input.refundRef || "—"}).`;
+      break;
+    }
+    case "FEATURE_GRANT_REVOKED": {
+      const safeFeat = escapeHtml(input.featureLabel || "Tính năng nâng cao");
+      const safeWhy = escapeHtml(input.revokeReason || "Hết thời hạn cấp bổ sung");
+      subject = `[Picity Check-in] Thông báo thu hồi quyền dùng bổ sung: ${input.featureLabel || "Tính năng"}`;
+      title = "Cập nhật quyền tính năng tài khoản";
+      bodyHtml = `
+        <p>Kính gửi <strong>${safeTenant}</strong>,</p>
+        <p>Quyền sử dụng bổ sung tính năng <strong>${safeFeat}</strong> cho tài khoản đã được thu hồi (lý do: ${safeWhy}).</p>
+        <p>Các cấu hình đã tạo vẫn được lưu giữ; Quý khách có thể nâng cấp gói dịch vụ phù hợp để tiếp tục bật tính năng này.</p>
+      `;
+      text = `Quyền bổ sung tính năng ${input.featureLabel || "Tính năng"} đã thu hồi: ${input.revokeReason || ""}`;
+      break;
+    }
+  }
+
+  return await deliverAndLogSystemEmail({
+    template: input.template,
+    tenantId: input.tenantId,
+    entityType: input.entityType || "tenant",
+    entityId: input.entityId || input.tenantId,
+    toEmail: input.toEmail,
+    subject,
+    html: wrapSystemEmailShell(title, bodyHtml),
+    text,
+    idempotencyKey: input.idempotencyKey,
+  });
 }

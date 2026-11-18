@@ -1,5 +1,6 @@
 import { eq, and, sql, desc, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { resolvePoweredByBranding } from "@/lib/billing/branding";
 import * as schema from "@/db/schema";
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { getSignedAvatarUrl } from "@/lib/storage";
@@ -42,6 +43,10 @@ export interface LcdStateResponse {
     checkedInAt: string;
   }>;
   activeWelcome: LcdWelcomeMessage | null;
+  poweredBy?: {
+    visible: boolean;
+    text: string;
+  };
   realtime?: {
     url: string;
     anonKey: string;
@@ -255,6 +260,8 @@ export async function getLcdState(
   const showStandbyStats = lcdConfig.showStandbyStats !== false;
   const showRecentCheckins = lcdConfig.showRecentCheckins !== false;
 
+  const poweredBy = await resolvePoweredByBranding(event.tenantId, event.id);
+
   return {
     event: {
       id: event.id,
@@ -271,6 +278,10 @@ export async function getLcdState(
     stats,
     recentCheckins,
     activeWelcome,
+    poweredBy: {
+      visible: poweredBy.visible,
+      text: poweredBy.text,
+    },
     realtime:
       supabaseUrl && supabaseAnonKey
         ? { url: supabaseUrl, anonKey: supabaseAnonKey, channel: `lcd:${eventId}` }

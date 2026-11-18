@@ -7,6 +7,7 @@ import { dispatchDataPush } from "@/lib/integrations/push";
 import { logAudit } from "@/lib/audit/log";
 import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
+import { can, loadCanContext } from "@/lib/billing/can";
 
 /**
  * API #30: POST /api/admin/events/[id]/integration/test (§9.3, §25.8)
@@ -22,10 +23,31 @@ export async function POST(
     requireRole(ctx, ["ADMIN"]);
     await requireEventAccess(ctx, id, ["ADMIN"]);
 
-    const [systemDataPushEnabled, planInfo] = await Promise.all([
+    const [systemDataPushEnabled, planInfo, canCtx] = await Promise.all([
       isSystemDataPushEnabled(),
       getTenantPlanLimits(ctx.tenantId),
+      loadCanContext(ctx.tenantId, id),
     ]);
+    const pushDecision = can(canCtx.tenant, canCtx.event, "use_data_push", {
+      systemDataPushEnabled,
+      configuredTierLimits: canCtx.configuredTierLimits,
+      catalogLimits: canCtx.catalogLimits,
+      activeGrants: canCtx.activeGrants,
+      intent: "configure",
+    });
+    if (!pushDecision.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: {
+            code: pushDecision.code || "PLAN_FEATURE_LOCKED",
+            message: pushDecision.message || "Tính năng đẩy dữ liệu chưa được mở cho gói hiện tại.",
+            upgradeUrl: "/checkout",
+          },
+        },
+        { status: pushDecision.statusCode || 403 }
+      );
+    }
     const dataPushEnabled = systemDataPushEnabled && planInfo.featureFlags.integrationsEnabled;
     if (!dataPushEnabled) {
       return NextResponse.json(

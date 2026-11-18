@@ -182,6 +182,14 @@ export async function getPlatformOverview() {
       pendingInvitesCount: securityAgg?.pendingInvites ?? 0,
       loginLockedEvents24h: loginLockAgg?.lockedEvents24h ?? 0,
       cronHealth: sysSettings.cronHealth || {},
+      billingAlerts: await import("./billing")
+        .then((m) => m.getSuperBillingAlertCounts())
+        .catch(() => ({
+          unmatchedCount: 0,
+          staleOrdersCount: 0,
+          pendingRefundsCount: 0,
+          expiringPromosCount: 0,
+        })),
     },
   };
 }

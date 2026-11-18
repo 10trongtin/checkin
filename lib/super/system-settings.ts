@@ -42,6 +42,24 @@ export interface SystemOperationalDefaults {
   planPrices: Record<string, number>;
   eventTierPrices: EventTierPriceConfig[];
   refundApprovalThreshold: number;
+  tierLimits?: Record<
+    string,
+    {
+      maxOpenEvents?: number;
+      maxRegistrationsPerEvent?: number;
+      maxCustomDomainsPerEvent?: number;
+      maxUsers?: number;
+    }
+  >;
+  sellerInfo?: {
+    legalName?: string | null;
+    taxCode?: string | null;
+    address?: string | null;
+    contactEmail?: string | null;
+    contactPhone?: string | null;
+    disclaimer?: string | null;
+  } | null;
+  disposableEmailDomains?: string[];
 }
 
 export interface SystemBrandingDefaults {
@@ -49,6 +67,7 @@ export interface SystemBrandingDefaults {
   secondaryColor: string;
   fontKey: string;
   logoUrl: string | null;
+  poweredByText: string;
 }
 
 export interface SystemSettingsView {
@@ -94,6 +113,9 @@ const DEFAULT_OPERATIONAL_DEFAULTS: SystemOperationalDefaults = {
   planPrices: {},
   eventTierPrices: [],
   refundApprovalThreshold: 500000,
+  tierLimits: {},
+  sellerInfo: null,
+  disposableEmailDomains: [],
 };
 
 const DEFAULT_SYSTEM_BRANDING: SystemBrandingDefaults = {
@@ -101,6 +123,7 @@ const DEFAULT_SYSTEM_BRANDING: SystemBrandingDefaults = {
   secondaryColor: "#00D2D3",
   fontKey: "be-vietnam-pro",
   logoUrl: null,
+  poweredByText: "Check-in bởi Picity",
 };
 
 const SETTINGS_CACHE_TTL_MS = 15_000;
@@ -263,10 +286,24 @@ function normalizeStoredState(row: {
         Math.floor(
           Number(
             ops.refundApprovalThreshold ??
+              (ops as Record<string, any>).refundApprovalThresholdVnd ??
               DEFAULT_OPERATIONAL_DEFAULTS.refundApprovalThreshold
           )
         )
       ),
+      tierLimits:
+        ops.tierLimits && typeof ops.tierLimits === "object"
+          ? ops.tierLimits
+          : {},
+      sellerInfo:
+        ops.sellerInfo && typeof ops.sellerInfo === "object"
+          ? ops.sellerInfo
+          : null,
+      disposableEmailDomains: Array.isArray(ops.disposableEmailDomains)
+        ? ops.disposableEmailDomains
+            .map((d) => String(d).trim().toLowerCase())
+            .filter(Boolean)
+        : [],
     },
     systemEmailTemplates:
       row.systemEmailTemplates && typeof row.systemEmailTemplates === "object"
@@ -286,6 +323,10 @@ function normalizeStoredState(row: {
           ? brand.fontKey.trim()
           : DEFAULT_SYSTEM_BRANDING.fontKey,
       logoUrl: typeof brand.logoUrl === "string" && brand.logoUrl.trim() ? brand.logoUrl.trim() : null,
+      poweredByText:
+        typeof brand.poweredByText === "string" && brand.poweredByText.trim()
+          ? brand.poweredByText.trim()
+          : DEFAULT_SYSTEM_BRANDING.poweredByText,
     },
     cronHealth:
       row.cronHealth && typeof row.cronHealth === "object" ? (row.cronHealth as Record<string, any>) : {},
@@ -588,6 +629,22 @@ export async function updateSystemSettings(
       input.operational?.refundApprovalThreshold !== undefined
         ? Math.max(0, Math.floor(Number(input.operational.refundApprovalThreshold)))
         : before.operational.refundApprovalThreshold,
+    tierLimits:
+      input.operational?.tierLimits !== undefined &&
+      typeof input.operational.tierLimits === "object"
+        ? input.operational.tierLimits
+        : before.operational.tierLimits || {},
+    sellerInfo:
+      input.operational?.sellerInfo !== undefined
+        ? input.operational.sellerInfo
+        : before.operational.sellerInfo ?? null,
+    disposableEmailDomains:
+      input.operational?.disposableEmailDomains !== undefined &&
+      Array.isArray(input.operational.disposableEmailDomains)
+        ? input.operational.disposableEmailDomains
+            .map((d) => String(d).trim().toLowerCase())
+            .filter(Boolean)
+        : before.operational.disposableEmailDomains || [],
   };
 
   const nextTemplates =
@@ -614,6 +671,11 @@ export async function updateSystemSettings(
       input.systemBranding?.logoUrl !== undefined
         ? input.systemBranding.logoUrl?.trim() || null
         : before.systemBranding.logoUrl,
+    poweredByText:
+      typeof input.systemBranding?.poweredByText === "string" &&
+      input.systemBranding.poweredByText.trim()
+        ? input.systemBranding.poweredByText.trim()
+        : before.systemBranding.poweredByText,
   };
 
   const snapshot = {

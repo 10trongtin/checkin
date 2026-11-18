@@ -1,5 +1,7 @@
 import { eq, and, sql, desc, inArray, notInArray } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { isSelfServeTenant } from "@/lib/billing/plan-catalog";
+import { trackServerEvent } from "@/lib/billing/tracking";
 import * as schema from "@/db/schema";
 import { verifyTicketSignature, signTicket } from "@/lib/ticket/crypto";
 import { generateTicketCode } from "@/lib/ticket/code";
@@ -303,6 +305,9 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
   }).catch((err: any) => {
     console.error("Failed to push CHECKED_IN integration:", err);
   });
+
+  // 9b. GA4 first_checkin once per SELF_SERVE tenant (non-blocking, §5.5, P2-30)
+  void triggerFirstCheckinAnalytics(reg.tenantId, reg.eventId);
 
   return {
     result: "SUCCESS",
@@ -615,7 +620,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     const activeStatuses = ["PENDING_APPROVAL", "REGISTERED", "CHECKED_IN"] as const;
 
     // Tier 1: Overall Event Capacity
-    const effectiveCap = await getEffectiveEventCapacity(event.tenantId, event.capacity);
+    const effectiveCap = await getEffectiveEventCapacity(event.tenantId, event.capacity, eventId);
     if (effectiveCap !== null && effectiveCap !== undefined) {
       const currentEventGuests = await db
         .select({
@@ -899,6 +904,8 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       console.error("Failed to push CHECKED_IN integration for walk-in:", err);
     });
 
+    void triggerFirstCheckinAnalytics(reg.tenantId, reg.eventId);
+
     checkinResult = {
       result: "SUCCESS",
       message: "Đăng ký tại quầy và check-in thành công",
@@ -1028,4 +1035,50 @@ export async function getOfflineFallbackList(
     groupedBy: groupBy,
     groups,
   };
+}
+
+/**
+ * Fires GA4 Measurement Protocol `first_checkin` once per SELF_SERVE tenant (non-blocking, §5.5, P2-30).
+ */
+async function triggerFirstCheckinAnalytics(tenantId: string, eventId: string): Promise<void> {
+  try {
+    const [[tenantRow], [checkedRow], [eventRow]] = await Promise.all([
+      db
+        .select({
+          plan: schema.tenants.plan,
+          registrationSource: schema.tenants.registrationSource,
+        })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, tenantId))
+        .limit(1),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(schema.registrations)
+        .where(
+          and(
+            eq(schema.registrations.tenantId, tenantId),
+            eq(schema.registrations.status, "CHECKED_IN")
+          )
+        ),
+      db
+        .select({ presetKey: schema.events.presetKey })
+        .from(schema.events)
+        .where(eq(schema.events.id, eventId))
+        .limit(1),
+    ]);
+
+    if (
+      tenantRow &&
+      isSelfServeTenant({ ...tenantRow, hasPaidSubscription: false }) &&
+      Number(checkedRow?.count ?? 0) === 1
+    ) {
+      await trackServerEvent({
+        name: "first_checkin",
+        clientId: tenantId,
+        params: { event_kind: eventRow?.presetKey || "EVENT" },
+      });
+    }
+  } catch {
+    // Non-fatal analytics hook
+  }
 }

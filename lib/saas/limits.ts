@@ -1,9 +1,15 @@
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq, and, sql, not } from "drizzle-orm";
+import { eq, and, gt, inArray, isNull, not, notInArray, or, sql } from "drizzle-orm";
+import { now, nowIso } from "@/lib/billing/clock";
+import { isBillingEnabled } from "@/lib/billing/config";
+import { safeDbQuery } from "@/lib/billing/safe-query";
+import { can, loadCanContext, type GrantableFeature } from "@/lib/billing/can";
 import {
+  getBillingStatus,
   getDefaultLimitsForPlan,
   getEffectiveLimits,
+  type BillingStatus,
   type PlanLimits,
 } from "@/lib/billing/plan-catalog";
 
@@ -55,12 +61,39 @@ export function resolveFeatureFlags(raw: unknown): TenantFeatureFlags {
   };
 }
 
+async function getActiveCoveredEventIds(tenantId: string): Promise<string[]> {
+  if (!isBillingEnabled()) return [];
+  try {
+    const currentIso = nowIso();
+    const rows = await db
+      .select({ eventId: schema.orders.eventId })
+      .from(schema.orders)
+      .where(
+        and(
+          eq(schema.orders.tenantId, tenantId),
+          eq(schema.orders.kind, "EVENT"),
+          inArray(schema.orders.status, ["PAID", "PAID_MANUAL"]),
+          gt(schema.orders.validUntil, currentIso)
+        )
+      );
+    return rows.map((r) => r.eventId).filter((id): id is string => Boolean(id));
+  } catch {
+    return [];
+  }
+}
+
 /**
- * Resolves plan limits for a tenant via `getEffectiveLimits` (§2.2, §17.9).
+ * Resolves plan limits, billing status, and active grants for a tenant via `getEffectiveLimits` (§2.2, §3.1, §17.9).
  */
-export async function getTenantPlanLimits(
-  tenantId: string
-): Promise<{ plan: string; planKey: string; limits: PlanLimits; featureFlags: TenantFeatureFlags }> {
+export async function getTenantPlanLimits(tenantId: string): Promise<{
+  plan: string;
+  planKey: string;
+  limits: PlanLimits;
+  featureFlags: TenantFeatureFlags;
+  billingStatus: BillingStatus;
+  hasPaidSubscription: boolean;
+  activeGrants: GrantableFeature[];
+}> {
   const [t] = await db
     .select({
       id: schema.tenants.id,
@@ -83,6 +116,9 @@ export async function getTenantPlanLimits(
       planKey: "INTERNAL",
       limits: getDefaultLimitsForPlan("INTERNAL"),
       featureFlags: DEFAULT_FEATURE_FLAGS,
+      billingStatus: "ACTIVE",
+      hasPaidSubscription: true,
+      activeGrants: [],
     };
   }
 
@@ -127,35 +163,71 @@ export async function getTenantPlanLimits(
     }
   }
 
+  const [subRows, grantRows] = await Promise.all([
+    safeDbQuery(
+      db
+        .select({ id: schema.subscriptions.id })
+        .from(schema.subscriptions)
+        .where(
+          and(
+            eq(schema.subscriptions.tenantId, tenantId),
+            eq(schema.subscriptions.status, "ACTIVE")
+          )
+        )
+        .limit(1),
+      [] as Array<{ id: string }>
+    ),
+    safeDbQuery(
+      db
+        .select({ feature: schema.tenantFeatureGrants.feature })
+        .from(schema.tenantFeatureGrants)
+        .where(
+          and(
+            eq(schema.tenantFeatureGrants.tenantId, tenantId),
+            isNull(schema.tenantFeatureGrants.revokedAt)
+          )
+        ),
+      [] as Array<{ feature: string }>
+    ),
+  ]);
+
+  const hasPaidSubscription = subRows.length > 0;
   const custom = (t.planLimits as Partial<PlanLimits>) || null;
   const featureFlags = resolveFeatureFlags(t.featureFlags);
-  const limits = getEffectiveLimits(
-    {
-      plan: t.plan,
-      planLimits: custom,
-      planExpiresAt: t.planExpiresAt,
-      registrationSource: t.registrationSource,
-      allowCustomDomains: t.allowCustomDomains,
-      maxCustomDomainsPerEvent: t.maxCustomDomainsPerEvent,
-    },
-    {
-      catalogLimits,
-      configuredTierLimits,
-      customDomainsFeatureEnabled: featureFlags.customDomainsEnabled,
-    }
-  );
+
+  const tenantInput = {
+    plan: t.plan,
+    planLimits: custom,
+    planExpiresAt: t.planExpiresAt,
+    registrationSource: t.registrationSource,
+    hasPaidSubscription,
+    allowCustomDomains: t.allowCustomDomains,
+    maxCustomDomainsPerEvent: t.maxCustomDomainsPerEvent,
+  };
+
+  const billingStatus = getBillingStatus(tenantInput, now());
+  const limits = getEffectiveLimits(tenantInput, {
+    catalogLimits,
+    configuredTierLimits,
+    customDomainsFeatureEnabled: featureFlags.customDomainsEnabled,
+  });
 
   return {
     plan: t.plan,
     planKey: effectivePlanKey,
     limits,
     featureFlags,
+    billingStatus,
+    hasPaidSubscription,
+    activeGrants: grantRows
+      .map((g) => g.feature)
+      .filter((f): f is GrantableFeature => f === "WEBHOOK" || f === "EMBED"),
   };
 }
 
 /**
- * Checks whether tenant can open/create another OPEN event (§17.9).
- * Returns { allowed: boolean, current: number, max: number }.
+ * Checks whether tenant can open/create another OPEN event (§3.6, §17.9).
+ * Excludes events currently covered by an active paid EVENT order (§2.6, §3.6).
  */
 export async function checkOpenEventsLimit(
   tenantId: string,
@@ -166,6 +238,11 @@ export async function checkOpenEventsLimit(
     return { allowed: true, current: 0, max: Infinity };
   }
 
+  const coveredEventIds = await getActiveCoveredEventIds(tenantId);
+  if (excludeEventId && coveredEventIds.includes(excludeEventId)) {
+    return { allowed: true, current: 0, max: limits.maxOpenEvents };
+  }
+
   const conditions = [
     eq(schema.events.tenantId, tenantId),
     eq(schema.events.status, "OPEN"),
@@ -174,6 +251,9 @@ export async function checkOpenEventsLimit(
 
   if (excludeEventId) {
     conditions.push(not(eq(schema.events.id, excludeEventId)));
+  }
+  if (coveredEventIds.length > 0) {
+    conditions.push(notInArray(schema.events.id, coveredEventIds));
   }
 
   const [countResult] = await db
@@ -190,7 +270,8 @@ export async function checkOpenEventsLimit(
 }
 
 /**
- * Checks whether tenant can add another active internal user (§17.9).
+ * Checks whether tenant can add another internal user (§3.6, §17.9).
+ * Counts active users PLUS unexpired PENDING invites so invite-spam cannot bypass seat cap (§3.6).
  */
 export async function checkUserLimit(
   tenantId: string
@@ -200,10 +281,25 @@ export async function checkUserLimit(
     return { allowed: true, current: 0, max: Infinity };
   }
 
+  const currentIso = nowIso();
   const [countResult] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(schema.users)
-    .where(and(eq(schema.users.tenantId, tenantId), eq(schema.users.isActive, true)));
+    .where(
+      and(
+        eq(schema.users.tenantId, tenantId),
+        or(
+          eq(schema.users.isActive, true),
+          and(
+            eq(schema.users.inviteState, "PENDING"),
+            or(
+              isNull(schema.users.inviteExpiresAt),
+              gt(schema.users.inviteExpiresAt, currentIso)
+            )
+          )
+        )
+      )
+    );
 
   const current = countResult?.count ?? 0;
   return {
@@ -214,17 +310,13 @@ export async function checkUserLimit(
 }
 
 /**
- * Checks whether an event can add another custom domain (§17.9).
+ * Checks whether an event can add another custom domain (§3.5, §3.6, §17.9).
  */
 export async function checkCustomDomainLimit(
   tenantId: string,
   eventId: string
-): Promise<{ allowed: boolean; current: number; max: number }> {
-  const { limits } = await getTenantPlanLimits(tenantId);
-  if (limits.maxCustomDomainsPerEvent === Infinity) {
-    return { allowed: true, current: 0, max: Infinity };
-  }
-
+): Promise<{ allowed: boolean; current: number; max: number; code?: string; statusCode?: number }> {
+  const ctx = await loadCanContext(tenantId, eventId);
   const [countResult] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(schema.eventDomains)
@@ -237,10 +329,19 @@ export async function checkCustomDomainLimit(
     );
 
   const current = countResult?.count ?? 0;
+  const decision = can(ctx.tenant, ctx.event, "manage_domain", {
+    configuredTierLimits: ctx.configuredTierLimits,
+    catalogLimits: ctx.catalogLimits,
+    activeGrants: ctx.activeGrants,
+    usage: { eventDomainsCount: current },
+  });
+
   return {
-    allowed: current < limits.maxCustomDomainsPerEvent,
+    allowed: decision.allowed,
     current,
-    max: limits.maxCustomDomainsPerEvent,
+    max: decision.effectiveLimits.maxCustomDomainsPerEvent,
+    code: decision.code,
+    statusCode: decision.statusCode,
   };
 }
 
@@ -268,40 +369,75 @@ export function computeEffectiveEventCapacity(
 }
 
 /**
- * Calculates effective event registration capacity based on event configuration and plan limit (§17.9).
+ * Calculates effective event registration capacity using live billing status + active EVENT order coverage (§2.6, §3.1, §17.9).
  */
 export async function getEffectiveEventCapacity(
   tenantId: string,
-  eventCapacity: number | null
+  eventCapacity: number | null,
+  eventId?: string | null
 ): Promise<number | null> {
-  const { plan, limits } = await getTenantPlanLimits(tenantId);
-  return computeEffectiveEventCapacity(plan, limits, eventCapacity);
+  const ctx = await loadCanContext(tenantId, eventId || null);
+  const decision = can(
+    ctx.tenant,
+    {
+      ...(ctx.event || { id: eventId || "event-preview" }),
+      capacity: eventCapacity,
+    },
+    "add_registration",
+    {
+      configuredTierLimits: ctx.configuredTierLimits,
+      catalogLimits: ctx.catalogLimits,
+      activeGrants: ctx.activeGrants,
+    }
+  );
+  return decision.eventCapacity;
 }
 
 /**
- * Summarizes tenant plan limits & current usage for Admin UI (§17.9).
+ * Summarizes tenant plan limits & current usage for Admin UI (§17.9, B2-07).
  */
 export async function getTenantPlanUsageSummary(tenantId: string) {
-  const { plan, limits } = await getTenantPlanLimits(tenantId);
+  const { plan, limits, billingStatus } = await getTenantPlanLimits(tenantId);
+  const coveredEventIds = await getActiveCoveredEventIds(tenantId);
+  const currentIso = nowIso();
 
-  const [eventRow] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(schema.events)
-    .where(
-      and(
-        eq(schema.events.tenantId, tenantId),
-        eq(schema.events.status, "OPEN"),
-        sql`COALESCE((${schema.events.formConfig}->>'isSample')::boolean, false) = false`
-      )
-    );
+  const eventConds = [
+    eq(schema.events.tenantId, tenantId),
+    eq(schema.events.status, "OPEN"),
+    sql`COALESCE((${schema.events.formConfig}->>'isSample')::boolean, false) = false`,
+  ];
+  if (coveredEventIds.length > 0) {
+    eventConds.push(notInArray(schema.events.id, coveredEventIds));
+  }
 
-  const [userRow] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(schema.users)
-    .where(and(eq(schema.users.tenantId, tenantId), eq(schema.users.isActive, true)));
+  const [eventRow, userRow] = await Promise.all([
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.events)
+      .where(and(...eventConds)),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.users)
+      .where(
+        and(
+          eq(schema.users.tenantId, tenantId),
+          or(
+            eq(schema.users.isActive, true),
+            and(
+              eq(schema.users.inviteState, "PENDING"),
+              or(
+                isNull(schema.users.inviteExpiresAt),
+                gt(schema.users.inviteExpiresAt, currentIso)
+              )
+            )
+          )
+        )
+      ),
+  ]);
 
   return {
     plan,
+    billingStatus,
     limits: {
       maxOpenEvents: Number.isFinite(limits.maxOpenEvents) ? limits.maxOpenEvents : null,
       maxRegistrationsPerEvent: Number.isFinite(limits.maxRegistrationsPerEvent)
@@ -313,8 +449,8 @@ export async function getTenantPlanUsageSummary(tenantId: string) {
       maxUsers: Number.isFinite(limits.maxUsers) ? limits.maxUsers : null,
     },
     usage: {
-      openEvents: eventRow?.count ?? 0,
-      activeUsers: userRow?.count ?? 0,
+      openEvents: eventRow[0]?.count ?? 0,
+      activeUsers: userRow[0]?.count ?? 0,
     },
   };
 }

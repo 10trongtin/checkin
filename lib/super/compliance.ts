@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import * as XLSX from "xlsx";
 import { db } from "@/lib/db";
+import { recordTrialAbuseForDeletedTenant } from "@/lib/billing/trial-abuse";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
 import { revokeAllTenantSessions } from "@/lib/auth/sessions";
@@ -359,6 +360,26 @@ export async function eraseTenantOperationalData(
   }
 
   await revokeAllTenantSessions(tenantId, "PDPL_ERASURE");
+
+  // Record permanent anonymized anti-abuse hashes BEFORE deleting tenant operational data (§12, P2-54)
+  const [[tenantInfo], tenantUserEmails] = await Promise.all([
+    db
+      .select({ contactEmail: schema.tenants.contactEmail, contactPhone: schema.tenants.contactPhone })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1),
+    db
+      .select({ email: schema.users.email })
+      .from(schema.users)
+      .where(eq(schema.users.tenantId, tenantId)),
+  ]);
+  await recordTrialAbuseForDeletedTenant({
+    tenantId,
+    contactEmail: tenantInfo?.contactEmail,
+    contactPhone: tenantInfo?.contactPhone,
+    adminEmails: tenantUserEmails.map((u) => u.email),
+    reason: reason.trim(),
+  }).catch(() => {});
 
   const stats = await db.transaction(async (tx) => {
     const delConsents = await tx

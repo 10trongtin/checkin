@@ -225,7 +225,7 @@ export async function allocateOrderDisplayCode(
 /**
  * Transitions an expired PARTIALLY_PAID order to EXPIRED and logs held funds into `unmatched_payments` (§6.3, P2-31).
  */
-async function expireOrderAndHoldPartialFundsInTx(
+export async function expireOrderAndHoldPartialFundsInTx(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   order: typeof schema.orders.$inferSelect,
   currentIso: string
@@ -292,7 +292,7 @@ async function expireOrderAndHoldPartialFundsInTx(
   return { heldFundsEmailPayload: null };
 }
 
-async function resolveOrderRecipientEmailInTx(
+export async function resolveOrderRecipientEmailInTx(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   tenantId: string,
   preferredUserId?: string | null
@@ -325,7 +325,7 @@ async function resolveOrderRecipientEmailInTx(
   return adminUser?.email?.trim() || null;
 }
 
-async function dispatchSystemEmailAndConversionAfterCommit(params: {
+export async function dispatchSystemEmailAndConversionAfterCommit(params: {
   emailPayload?: Parameters<typeof enqueueSystemBillingEmail>[0] | null;
   ga4Order?: {
     orderId: string;

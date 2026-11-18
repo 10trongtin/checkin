@@ -94,7 +94,12 @@ export function isSelfServeTenant(tenant: BillingTenantInput): boolean {
   const plan = String(tenant.plan || "INTERNAL").toUpperCase();
   if (plan === "INTERNAL") return false;
   const source = String(tenant.registrationSource || "MANUAL").toUpperCase();
-  return source === "TRIAL" || source === "SELF" || Boolean(tenant.hasPaidSubscription);
+  return (
+    source === "TRIAL" ||
+    source === "SELF" ||
+    source === "SELF_SERVE" ||
+    Boolean(tenant.hasPaidSubscription)
+  );
 }
 
 /**

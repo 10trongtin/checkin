@@ -40,6 +40,7 @@ export const ADMIN_NAV_ITEMS: readonly NavMainItem[] = [
     children: [
       { href: "/admin/settings/brand", label: "Thương hiệu" },
       { href: "/admin/settings/email", label: "Tích hợp Email" },
+      { href: "/admin/billing", label: "Gói & Nâng cấp" },
       { href: "/admin/audit-logs", label: "Nhật ký hoạt động" },
       { href: "/admin/guide", label: "Hướng dẫn nhanh" },
       { href: "/admin/settings#domains", label: "Tên miền riêng" },
@@ -314,6 +315,7 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
     if (item.key === "settings") {
       return (
         pathname.startsWith("/admin/settings") ||
+        pathname.startsWith("/admin/billing") ||
         pathname.startsWith("/admin/audit-logs") ||
         pathname.startsWith("/admin/guide") ||
         pathname.includes("/domains") ||
@@ -388,6 +390,11 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
     if (pathname.startsWith("/admin/settings/email")) {
       items.push({ label: "Cài đặt", href: "/admin/settings" });
       items.push({ label: "Tích hợp Email", href: "/admin/settings/email" });
+      return items;
+    }
+    if (pathname.startsWith("/admin/billing")) {
+      items.push({ label: "Cài đặt", href: "/admin/settings" });
+      items.push({ label: "Gói & Nâng cấp", href: "/admin/billing" });
       return items;
     }
     if (pathname.startsWith("/admin/audit-logs")) {
@@ -751,17 +758,37 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
         {/* Page Content */}
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 md:pb-8 min-w-0">
           {trialBanner?.show && (
-            <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <span className="font-semibold text-blue-950">
-                Đang dùng thử miễn phí — Còn{" "}
-                <strong className="font-extrabold">{trialBanner.daysRemaining} ngày</strong>
+            <div
+              data-testid="tenant-billing-banner"
+              className={`mb-4 rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs ${
+                (trialBanner as any).status === "GRACE"
+                  ? "border-amber-300 bg-amber-50 text-amber-950"
+                  : (trialBanner as any).status === "FREE"
+                    ? "border-slate-300 bg-slate-100 text-slate-800"
+                    : "border-blue-200 bg-blue-50 text-blue-950"
+              }`}
+            >
+              <span className="font-semibold">
+                {(trialBanner as any).status === "GRACE" ? (
+                  <>
+                    Gói dịch vụ đã hết hạn — Đang trong thời gian ân hạn (còn{" "}
+                    <strong className="font-extrabold">{trialBanner.daysRemaining} ngày</strong>)
+                  </>
+                ) : (trialBanner as any).status === "FREE" ? (
+                  <>Đang sử dụng gói Miễn phí — Nâng cấp để mở thêm sự kiện và tính năng nâng cao</>
+                ) : (
+                  <>
+                    Đang dùng thử miễn phí — Còn{" "}
+                    <strong className="font-extrabold">{trialBanner.daysRemaining} ngày</strong>
+                  </>
+                )}
               </span>
               <Link
-                href="/pricing"
+                href={(trialBanner as any).status === "TRIAL" ? "/checkout" : "/admin/billing"}
                 className="px-3 py-1.5 rounded-lg font-bold text-white shrink-0"
                 style={{ backgroundColor: "#0A2969" }}
               >
-                Nâng cấp
+                {(trialBanner as any).status === "GRACE" ? "Gia hạn ngay" : "Nâng cấp"}
               </Link>
             </div>
           )}

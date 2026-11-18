@@ -7,6 +7,7 @@ import { encryptString } from "@/lib/crypto/encryption";
 import { dispatchDataPush } from "@/lib/integrations/push";
 import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
+import { can, loadCanContext } from "@/lib/billing/can";
 
 /**
  * API #30: GET & PATCH & TEST /api/admin/events/[id]/integration (§9.3, §25.8)
@@ -21,7 +22,7 @@ export async function GET(
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
     await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER", "VIEWER"]);
 
-    const [integrationList, systemDataPushEnabled, planInfo] = await Promise.all([
+    const [integrationList, systemDataPushEnabled, planInfo, canCtx] = await Promise.all([
       db
         .select()
         .from(schema.eventIntegrations)
@@ -34,15 +35,27 @@ export async function GET(
         .limit(1),
       isSystemDataPushEnabled(),
       getTenantPlanLimits(ctx.tenantId),
+      loadCanContext(ctx.tenantId, id),
     ]);
 
+    const webhookDecision = can(canCtx.tenant, canCtx.event, "use_data_push", {
+      systemDataPushEnabled,
+      configuredTierLimits: canCtx.configuredTierLimits,
+      catalogLimits: canCtx.catalogLimits,
+      activeGrants: canCtx.activeGrants,
+      intent: "configure",
+    });
+
     const dataPushEnabled = systemDataPushEnabled && planInfo.featureFlags.integrationsEnabled;
+    const featureLocked = !webhookDecision.allowed && dataPushEnabled;
     const integration = integrationList[0] || null;
 
     return NextResponse.json({
       dataPushEnabled,
       systemDataPushEnabled,
       integrationsEnabled: planInfo.featureFlags.integrationsEnabled,
+      featureLocked,
+      upgradeUrl: featureLocked ? "/checkout" : null,
       integration: integration
         ? {
             id: integration.id,
@@ -94,10 +107,30 @@ export async function PATCH(
     const enabled = Boolean(body.enabled);
     const events = Array.isArray(body.events) ? body.events : [];
 
-    const [systemDataPushEnabled, planInfo] = await Promise.all([
+    const [systemDataPushEnabled, planInfo, canCtx] = await Promise.all([
       isSystemDataPushEnabled(),
       getTenantPlanLimits(ctx.tenantId),
+      loadCanContext(ctx.tenantId, id),
     ]);
+    const pushDecision = can(canCtx.tenant, canCtx.event, "use_data_push", {
+      systemDataPushEnabled,
+      configuredTierLimits: canCtx.configuredTierLimits,
+      catalogLimits: canCtx.catalogLimits,
+      activeGrants: canCtx.activeGrants,
+      intent: "configure",
+    });
+    if (!pushDecision.allowed && enabled) {
+      return NextResponse.json(
+        {
+          error: {
+            code: pushDecision.code || "PLAN_FEATURE_LOCKED",
+            message: pushDecision.message || "Tính năng đẩy dữ liệu chưa được mở cho gói hiện tại.",
+            upgradeUrl: "/checkout",
+          },
+        },
+        { status: pushDecision.statusCode || 403 }
+      );
+    }
     const dataPushEnabled = systemDataPushEnabled && planInfo.featureFlags.integrationsEnabled;
     if (!dataPushEnabled && enabled) {
       return NextResponse.json(

@@ -113,6 +113,40 @@ export default function AdminQuickGuidePage() {
           </li>
         ))}
       </ol>
+
+      <section
+        data-testid="guide-reception-troubleshooting"
+        className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4"
+      >
+        <div>
+          <h2 className="text-sm font-bold text-slate-900">
+            Xử lý nhanh sự cố tại quầy lễ tân (tại sự kiện)
+          </h2>
+          <p className="text-xs text-slate-500 mt-1">
+            Hướng dẫn ứng phó 3 tình huống phổ biến để không làm ùn tắc khách ở cổng check-in.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+            <div className="font-bold text-slate-900">1. QR mờ hoặc không quét được</div>
+            <p className="text-slate-600 leading-relaxed">
+              Chuyển sang tab <span className="font-semibold">Tìm kiếm</span> trên màn hình lễ tân, gõ tên hoặc 4 số cuối điện thoại để xác nhận check-in thủ công ngay lập tức.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+            <div className="font-bold text-slate-900">2. Mất mạng Wi-Fi / 4G đột xuất</div>
+            <p className="text-slate-600 leading-relaxed">
+              Mở <span className="font-semibold">Danh sách dự phòng đã in / PDF</span> đã tải trước sự kiện để đối chiếu tay và đánh dấu lại lên hệ thống ngay khi có mạng.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+            <div className="font-bold text-slate-900">3. Lỗi máy quét / hết pin thiết bị</div>
+            <p className="text-slate-600 leading-relaxed">
+              Đăng nhập cùng tài khoản lễ tân trên điện thoại dự phòng và dùng camera web check-in trực tiếp mà không cần cài ứng dụng.
+            </p>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

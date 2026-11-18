@@ -331,4 +331,108 @@ export async function deleteFileFromStorage(
   }
 }
 
+const MAX_REFUND_EVIDENCE_SIZE = 10 * 1024 * 1024; // 10 MB (§7.6)
+
+export interface RefundEvidenceValidation {
+  valid: boolean;
+  mimeType: "image/jpeg" | "image/png" | "application/pdf" | null;
+  extension: "jpg" | "png" | "pdf" | null;
+  error?: string;
+}
+
+/**
+ * Validates refund proof buffer by magic bytes & 10 MB limit (JPG, PNG, PDF — §7.6).
+ */
+export function validateRefundEvidenceBuffer(buffer: Buffer): RefundEvidenceValidation {
+  if (!buffer || buffer.length === 0) {
+    return { valid: false, mimeType: null, extension: null, error: "Tệp bằng chứng hoàn tiền rỗng." };
+  }
+  if (buffer.length > MAX_REFUND_EVIDENCE_SIZE) {
+    return {
+      valid: false,
+      mimeType: null,
+      extension: null,
+      error: "Tệp bằng chứng vượt quá dung lượng tối đa 10 MB.",
+    };
+  }
+  // JPEG: FF D8 FF
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { valid: true, mimeType: "image/jpeg", extension: "jpg" };
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    return { valid: true, mimeType: "image/png", extension: "png" };
+  }
+  // PDF: %PDF-
+  if (
+    buffer.length >= 5 &&
+    buffer[0] === 0x25 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x44 &&
+    buffer[3] === 0x46 &&
+    buffer[4] === 0x2d
+  ) {
+    return { valid: true, mimeType: "application/pdf", extension: "pdf" };
+  }
+  return {
+    valid: false,
+    mimeType: null,
+    extension: null,
+    error: "Định dạng bằng chứng chỉ hỗ trợ JPG, PNG hoặc PDF.",
+  };
+}
+
+/**
+ * Uploads refund transfer proof into private bucket `refund-evidence` (§7.6).
+ */
+export async function uploadRefundEvidence(
+  buffer: Buffer,
+  params: { refundId: string; mimeType: "image/jpeg" | "image/png" | "application/pdf"; extension: "jpg" | "png" | "pdf" }
+): Promise<string> {
+  const filePath = `refunds/${params.refundId}/${crypto.randomUUID()}.${params.extension}`;
+  const supabase = getSupabaseServerClient();
+
+  if (supabase) {
+    const { data, error } = await supabase.storage
+      .from("refund-evidence")
+      .upload(filePath, buffer, {
+        contentType: params.mimeType,
+        upsert: false,
+      });
+
+    if (error || !data?.path) {
+      throw new Error("Không thể tải tệp bằng chứng hoàn tiền lên kho lưu trữ.");
+    }
+    return data.path;
+  }
+
+  // Fallback path reference in environments without Supabase Storage (unit tests)
+  return `local://refund-evidence/${filePath}`;
+}
+
+export async function getSignedRefundEvidenceUrl(
+  storagePath: string | null | undefined,
+  expiresInSeconds = 300
+): Promise<string | null> {
+  if (!storagePath || storagePath.startsWith("local://")) return storagePath || null;
+  const supabase = getSupabaseServerClient();
+  if (!supabase) return null;
+
+  try {
+    const { data, error } = await supabase.storage
+      .from("refund-evidence")
+      .createSignedUrl(storagePath, expiresInSeconds);
+    if (error || !data?.signedUrl) return null;
+    return data.signedUrl;
+  } catch {
+    return null;
+  }
+}
+
 

@@ -98,6 +98,10 @@ export interface PublicEventData {
     enabled: boolean;
     allowedOrigins: string[];
   };
+  poweredBy?: {
+    visible: boolean;
+    text: string;
+  };
 }
 
 export type RegistrationOutcome = "REGISTERED" | "PENDING_APPROVAL";

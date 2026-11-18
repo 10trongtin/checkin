@@ -111,6 +111,18 @@ export default function AdminSettingsHubPage() {
               <span className="text-xs font-bold text-blue-900">{c.cta} →</span>
             </Link>
           ))}
+          <Link
+            href="/admin/billing"
+            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-blue-900 transition-colors flex flex-col justify-between gap-4"
+          >
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Gói &amp; Nâng cấp</h3>
+              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                Xem gói dịch vụ hiện tại, hạn mức đang dùng, lịch sử đơn hàng và tải biên nhận PDF.
+              </p>
+            </div>
+            <span className="text-xs font-bold text-blue-900">Quản lý gói →</span>
+          </Link>
         </div>
       </section>
 

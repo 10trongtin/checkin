@@ -9,7 +9,7 @@ import {
 } from "@/lib/presets";
 import { resolveBranding } from "@/lib/registration/service";
 import { validateAndNormalizeBrandConfig } from "@/lib/admin/brand-settings";
-import { checkOpenEventsLimit, getTenantPlanLimits, resolveFeatureFlags } from "@/lib/saas/limits";
+import { checkOpenEventsLimit, getEffectiveEventCapacity, getTenantPlanLimits, resolveFeatureFlags } from "@/lib/saas/limits";
 import { invalidateHostCache } from "@/lib/saas/host";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { logAudit } from "@/lib/audit/log";
@@ -29,6 +29,10 @@ import {
   suggestNonReservedSlug,
 } from "@/lib/saas/config";
 import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
+import { resolvePoweredByBranding } from "@/lib/billing/branding";
+import { getEventRejectionCount } from "@/lib/billing/rejection-counts";
+import { isSelfServeTenant } from "@/lib/billing/plan-catalog";
+import { trackServerEvent } from "@/lib/billing/tracking";
 
 export interface CreateEventInput {
   name: string;
@@ -355,7 +359,10 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     )
     .limit(1);
 
-  const effectiveUrls = await getEffectiveEventDomainInfo(event.id, event.slug);
+  const [effectiveUrls, poweredBy] = await Promise.all([
+    getEffectiveEventDomainInfo(event.id, event.slug),
+    resolvePoweredByBranding(tenantId, event.id),
+  ]);
   const featureFlags = resolveFeatureFlags(tenant?.featureFlags);
   const dataPushEnabled = (await isSystemDataPushEnabled()) && featureFlags.integrationsEnabled;
 
@@ -392,6 +399,10 @@ export async function getAdminEvent(tenantId: string, eventId: string) {
     attendeeTypes: attendeeTypeList,
     timeSlots: slotList,
     effectiveUrls,
+    poweredBy: {
+      visible: poweredBy.visible,
+      text: poweredBy.text,
+    },
     assignedStaff: assignedStaffRows,
     assignedReceptionistsCount,
     registrationCounts: {
@@ -676,6 +687,44 @@ export async function createAdminEvent(
   });
 
   invalidateHostCache(createdEvent.slug);
+
+  // Fire GA4 event_created once for the tenant's very first event (SELF_SERVE only, non-blocking §5.5)
+  void (async () => {
+    try {
+      const [[tenantRow], [evCountRow]] = await Promise.all([
+        db
+          .select({
+            plan: schema.tenants.plan,
+            registrationSource: schema.tenants.registrationSource,
+          })
+          .from(schema.tenants)
+          .where(eq(schema.tenants.id, tenantId))
+          .limit(1),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.events)
+          .where(
+            and(
+              eq(schema.events.tenantId, tenantId),
+              sql`${schema.events.deletedAt} is null`
+            )
+          ),
+      ]);
+      if (
+        tenantRow &&
+        isSelfServeTenant({ ...tenantRow, hasPaidSubscription: false }) &&
+        Number(evCountRow?.count ?? 0) === 1
+      ) {
+        await trackServerEvent({
+          name: "event_created",
+          clientId: tenantId,
+          params: { event_kind: createdEvent.presetKey },
+        });
+      }
+    } catch {
+      // Non-fatal analytics hook
+    }
+  })();
 
   return createdEvent;
 }
@@ -1817,8 +1866,15 @@ export async function getAdminEventStats(
     items: deliveryItems,
   };
 
-  // 9. Operational readiness for 1-day-before Dashboard banner (§18.15)
-  const [assignedRecepRow, fallbackDownloadRow, effectiveUrls] = await Promise.all([
+  // 9. Operational readiness for 1-day-before Dashboard banner (§18.15) + §5.6 capacity/branding chiêu bán
+  const [
+    assignedRecepRow,
+    fallbackDownloadRow,
+    effectiveUrls,
+    effectiveCap,
+    rejectionStats,
+    poweredBy,
+  ] = await Promise.all([
     db
       .select({ count: sql<number>`count(*)::int` })
       .from(schema.eventAssignments)
@@ -1846,7 +1902,15 @@ export async function getAdminEventStats(
         )
       ),
     getEffectiveEventDomainInfo(event.id, event.slug),
+    getEffectiveEventCapacity(tenantId, event.capacity, eventId),
+    getEventRejectionCount(eventId),
+    resolvePoweredByBranding(tenantId, eventId),
   ]);
+
+  const capacityPct =
+    effectiveCap && effectiveCap > 0
+      ? Math.min(100, Math.round((registeredPeople / effectiveCap) * 100))
+      : null;
 
   return {
     registered,
@@ -1865,6 +1929,17 @@ export async function getAdminEventStats(
     checkinTimeline,
     integrationDeliveries,
     featureFlags: planInfo.featureFlags,
+    capacityUsage: {
+      effectiveCap,
+      bookedPeople: registeredPeople,
+      pct: capacityPct,
+      rejectedCount: rejectionStats.rejectedCount,
+      lastRejectedAt: rejectionStats.lastRejectedAt,
+    },
+    poweredBy: {
+      visible: poweredBy.visible,
+      text: poweredBy.text,
+    },
     operationalReadiness: {
       assignedReceptionistsCount: Number(assignedRecepRow[0]?.count || 0),
       fallbackListDownloaded: Number(fallbackDownloadRow[0]?.count || 0) > 0,

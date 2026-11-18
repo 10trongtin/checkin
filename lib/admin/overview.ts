@@ -2,6 +2,7 @@ import { and, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { isBillingEnabled } from "@/lib/billing/config";
+import { safeDbQuery } from "@/lib/billing/safe-query";
 import { now as billingNow, parseBillingDate } from "@/lib/billing/clock";
 import { getBillingStatus, isSelfServeTenant } from "@/lib/billing/plan-catalog";
 
@@ -46,6 +47,7 @@ export interface TenantAdminOverview {
   recentEvents: TenantOverviewEventSummary[];
   trialBanner?: {
     show: boolean;
+    status?: "TRIAL" | "GRACE" | "FREE";
     daysRemaining: number;
     planExpiresAt: string;
   } | null;
@@ -53,34 +55,55 @@ export interface TenantAdminOverview {
 
 async function resolveTrialBanner(tenantId: string): Promise<TenantAdminOverview["trialBanner"]> {
   if (!isBillingEnabled()) return null;
-  const [tenant] = await db
-    .select({
-      plan: schema.tenants.plan,
-      planExpiresAt: schema.tenants.planExpiresAt,
-      registrationSource: schema.tenants.registrationSource,
-    })
-    .from(schema.tenants)
-    .where(eq(schema.tenants.id, tenantId))
-    .limit(1);
+  const [[tenant], paidSubRows] = await Promise.all([
+    db
+      .select({
+        plan: schema.tenants.plan,
+        planExpiresAt: schema.tenants.planExpiresAt,
+        registrationSource: schema.tenants.registrationSource,
+      })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1),
+    safeDbQuery(
+      db
+        .select({ id: schema.subscriptions.id })
+        .from(schema.subscriptions)
+        .where(
+          and(
+            eq(schema.subscriptions.tenantId, tenantId),
+            eq(schema.subscriptions.status, "ACTIVE")
+          )
+        )
+        .limit(1),
+      [] as Array<{ id: string }>
+    ),
+  ]);
 
-  if (!tenant || !isSelfServeTenant({ ...tenant, hasPaidSubscription: false })) {
+  const billingTenant = tenant
+    ? { ...tenant, hasPaidSubscription: paidSubRows.length > 0 }
+    : null;
+  if (!billingTenant || !isSelfServeTenant(billingTenant)) {
     return null;
   }
   const current = billingNow();
-  const status = getBillingStatus({ ...tenant, hasPaidSubscription: false }, current);
-  if (status !== "TRIAL" || !tenant.planExpiresAt) {
+  const status = getBillingStatus(billingTenant, current);
+  if (status !== "TRIAL" && status !== "GRACE" && status !== "FREE") {
     return null;
   }
-  const expDate = parseBillingDate(tenant.planExpiresAt);
-  if (!expDate) return null;
-  const daysRemaining = Math.max(
-    0,
-    Math.ceil((expDate.getTime() - current.getTime()) / (24 * 60 * 60 * 1000))
-  );
+  const expDate = parseBillingDate(tenant?.planExpiresAt);
+  const targetMs =
+    status === "GRACE" && expDate
+      ? expDate.getTime() + 7 * 24 * 60 * 60 * 1000
+      : expDate?.getTime() ?? current.getTime();
+  const daysRemaining = expDate
+    ? Math.max(0, Math.ceil((targetMs - current.getTime()) / (24 * 60 * 60 * 1000)))
+    : 0;
   return {
     show: true,
+    status,
     daysRemaining,
-    planExpiresAt: tenant.planExpiresAt,
+    planExpiresAt: tenant?.planExpiresAt || "",
   };
 }
 

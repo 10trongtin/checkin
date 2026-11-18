@@ -5,10 +5,11 @@ import { generateTicketCode } from "@/lib/ticket/code";
 import { signTicket } from "@/lib/ticket/crypto";
 import { resolveEventTemplateKey } from "@/lib/ticket/render-service";
 import {
-  computeEffectiveEventCapacity,
   getEffectiveEventCapacity,
   resolveFeatureFlags,
 } from "@/lib/saas/limits";
+import { resolvePoweredByBranding } from "@/lib/billing/branding";
+import { incrementEventRejectionCount } from "@/lib/billing/rejection-counts";
 import {
   RegistrationInput,
   PublicEventData,
@@ -128,7 +129,8 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
   let capacityLeft: number | null = null;
   const effectiveCapacity = await getEffectiveEventCapacity(
     event.tenantId,
-    event.capacity
+    event.capacity,
+    event.id
   );
   if (effectiveCapacity !== null && effectiveCapacity !== undefined && Number.isFinite(effectiveCapacity)) {
     const bookedQuery = await db
@@ -224,6 +226,8 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
 
   const invitationTemplateKey = await resolveEventTemplateKey(event.invitationConfig);
 
+  const poweredBy = await resolvePoweredByBranding(event.tenantId, event.id);
+
   return {
     tenantId: event.tenantId,
     tenantStatus: (tenant?.status as "ACTIVE" | "SUSPENDED") || "ACTIVE",
@@ -254,6 +258,10 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
     branding,
     invitationTemplateKey,
     embedConfig,
+    poweredBy: {
+      visible: poweredBy.visible,
+      text: poweredBy.text,
+    },
   };
 }
 
@@ -806,14 +814,14 @@ export async function registerAttendee(
   const normalizedPhone = phoneValidation.normalized;
   const normalizedEmail = emailValidation.valid ? emailValidation.normalized : (input.email || "");
 
-  // Resolve effective plan capacity synchronously (already fetched via events LEFT JOIN tenants)
+  // Resolve effective capacity dynamically using billing status + active EVENT order (§2.6, §3.1, §17.9)
   const effectiveCap =
     options?.effectiveCap !== undefined
       ? options.effectiveCap
-      : computeEffectiveEventCapacity(
-          initialEvent.tenantPlan,
-          initialEvent.tenantPlanLimits as any,
-          initialEvent.capacity
+      : await getEffectiveEventCapacity(
+          tenantId,
+          initialEvent.capacity,
+          initialEvent.id
         );
 
   // Pre-generate 2 candidate ticket codes before acquiring DB lock
@@ -1080,6 +1088,9 @@ export async function registerAttendee(
 
     if (effectiveCap !== null && effectiveCap !== undefined) {
       if (stats.event_people + partySize > effectiveCap) {
+        if (!options?.isTest) {
+          await incrementEventRejectionCount(initialEvent.id);
+        }
         return {
           success: false,
           statusCode: 409,

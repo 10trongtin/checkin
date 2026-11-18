@@ -40,6 +40,7 @@ export interface RenderInvitationParams {
     secondaryColor?: string;
   };
   domain?: string;
+  poweredByText?: string | null;
 }
 
 export function getInvitationFilename(ticketCode: string): string {
@@ -114,6 +115,7 @@ function buildCustomImageVnode(params: {
   qrDataUrl: string;
   accentColor: string;
   initials: string;
+  poweredByText?: string | null;
 }) {
   const layout = normalizeCustomInvitationLayout(params.customLayout);
   const toPxX = (pct: number) => Math.round((pct / 100) * CUSTOM_CARD_WIDTH);
@@ -446,6 +448,39 @@ function buildCustomImageVnode(params: {
     });
   }
 
+  if (params.poweredByText?.trim()) {
+    children.push({
+      type: "div",
+      props: {
+        style: {
+          position: "absolute",
+          bottom: "14px",
+          left: "0px",
+          width: `${CUSTOM_CARD_WIDTH}px`,
+          display: "flex",
+          justifyContent: "center",
+        },
+        children: [
+          {
+            type: "div",
+            props: {
+              style: {
+                padding: "4px 12px",
+                borderRadius: "9999px",
+                backgroundColor: "rgba(255, 255, 255, 0.88)",
+                border: "1px solid rgba(148, 163, 184, 0.35)",
+                fontSize: "12px",
+                fontWeight: 600,
+                color: "#64748B",
+              },
+              children: params.poweredByText.trim(),
+            },
+          },
+        ],
+      },
+    });
+  }
+
   return {
     type: "div",
     props: {
@@ -489,6 +524,7 @@ export async function renderInvitationCard(
     customLayout,
     brandOverride,
     domain,
+    poweredByText,
   } = params;
 
   const { fontRegularBuffer, fontBoldBuffer } = loadFonts();
@@ -607,6 +643,7 @@ export async function renderInvitationCard(
         qrDataUrl,
         accentColor: brandOverride?.secondaryColor || "#00D2D3",
         initials,
+        poweredByText: params.poweredByText,
       })
     : {
     type: "div",
@@ -923,6 +960,21 @@ export async function renderInvitationCard(
                         children: "Vui lòng xuất trình mã này tại quầy lễ tân để check-in",
                       },
                     },
+                    poweredByText
+                      ? {
+                          type: "span",
+                          props: {
+                            style: {
+                              marginTop: "6px",
+                              fontSize: "14px",
+                              fontWeight: 600,
+                              color: subTextColor,
+                              opacity: 0.85,
+                            },
+                            children: poweredByText,
+                          },
+                        }
+                      : null,
                   ],
                 },
               },

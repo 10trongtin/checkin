@@ -5,6 +5,7 @@ import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
+import { can, loadCanContext } from "@/lib/billing/can";
 import { logAudit } from "@/lib/audit/log";
 
 export const MAX_EMBED_ORIGINS = 10;
@@ -82,7 +83,8 @@ async function buildEmbedResponsePayload(
   embedConfig: { enabled: boolean; allowedOrigins: string[] },
   request: NextRequest,
   canEdit: boolean,
-  embedFormEnabled = true
+  embedFormEnabled = true,
+  featureLocked = false
 ) {
   const host =
     request.headers.get("x-forwarded-host") ||
@@ -117,8 +119,10 @@ async function buildEmbedResponsePayload(
       slug: event.slug,
       name: event.name,
     },
-    canEdit: canEdit && embedFormEnabled,
+    canEdit: canEdit && embedFormEnabled && !featureLocked,
     embedFormEnabled,
+    featureLocked,
+    upgradeUrl: featureLocked ? "/checkout" : null,
     embedConfig,
     embedUrl,
     embedOrigin,
@@ -144,13 +148,14 @@ export async function GET(
     requireRole(ctx, ["ADMIN", "EVENT_MANAGER"]);
     await requireEventAccess(ctx, id, ["ADMIN", "EVENT_MANAGER"]);
 
-    const [eventList, planInfo] = await Promise.all([
+    const [eventList, planInfo, canCtx] = await Promise.all([
       db
         .select()
         .from(schema.events)
         .where(and(eq(schema.events.id, id), eq(schema.events.tenantId, ctx.tenantId)))
         .limit(1),
       getTenantPlanLimits(ctx.tenantId),
+      loadCanContext(ctx.tenantId, id),
     ]);
 
     if (eventList.length === 0) {
@@ -159,6 +164,13 @@ export async function GET(
         { status: 404 }
       );
     }
+
+    const embedDecision = can(canCtx.tenant, canCtx.event, "use_embed", {
+      configuredTierLimits: canCtx.configuredTierLimits,
+      catalogLimits: canCtx.catalogLimits,
+      activeGrants: canCtx.activeGrants,
+      intent: "configure",
+    });
 
     const event = eventList[0];
     const rawConfig = (event.embedConfig as any) || {};
@@ -173,7 +185,8 @@ export async function GET(
         embedConfig,
         request,
         ctx.role === "ADMIN",
-        planInfo.featureFlags.embedFormEnabled
+        planInfo.featureFlags.embedFormEnabled,
+        !embedDecision.allowed
       )
     );
   } catch (error: any) {
@@ -200,12 +213,35 @@ export async function PATCH(
     requireRole(ctx, ["ADMIN"]);
     await requireEventAccess(ctx, id, ["ADMIN"]);
 
-    const { featureFlags } = await getTenantPlanLimits(ctx.tenantId);
+    const [{ featureFlags }, canCtx] = await Promise.all([
+      getTenantPlanLimits(ctx.tenantId),
+      loadCanContext(ctx.tenantId, id),
+    ]);
+    const embedDecision = can(canCtx.tenant, canCtx.event, "use_embed", {
+      configuredTierLimits: canCtx.configuredTierLimits,
+      catalogLimits: canCtx.catalogLimits,
+      activeGrants: canCtx.activeGrants,
+      intent: "configure",
+    });
+    if (!embedDecision.allowed) {
+      return NextResponse.json(
+        {
+          error: {
+            code: embedDecision.code || "PLAN_FEATURE_LOCKED",
+            message:
+              embedDecision.message ||
+              "Tính năng nhúng form vào website dành cho gói Nâng cao. Vui lòng nâng cấp để sử dụng.",
+            upgradeUrl: "/checkout",
+          },
+        },
+        { status: embedDecision.statusCode || 403 }
+      );
+    }
     if (!featureFlags.embedFormEnabled) {
       return NextResponse.json(
         {
           error: {
-            code: "FEATURE_DISABLED",
+            code: "PLAN_FEATURE_LOCKED",
             message:
               "Tính năng nhúng biểu mẫu đang tắt cho tổ chức này bởi Quản trị nền tảng.",
           },

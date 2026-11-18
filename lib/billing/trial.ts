@@ -6,6 +6,7 @@ import { addDays, addHours, now, nowIso, parseBillingDate } from "./clock";
 import { checkBillingRateLimit, peekBillingRateLimit } from "./rate-limit";
 import { verifyTrialCaptcha } from "./captcha";
 import { trackServerEvent } from "./tracking";
+import { assessTrialSignupRisk } from "./trial-abuse";
 import {
   normalizeAndValidateEmail,
   normalizePhone,
@@ -423,6 +424,29 @@ export async function submitTrialSignup(input: SubmitTrialSignupInput): Promise<
       502,
       "EMAIL_SEND_FAILED"
     );
+  }
+
+  const risk = await assessTrialSignupRisk({
+    email: emailCheck.email,
+    normalizedEmail: emailCheck.normalizedEmail,
+    normalizedPhone: phoneCheck.normalized,
+    ipHash,
+  });
+
+  if (risk.flags.length > 0) {
+    await logAudit({
+      tenantId: null,
+      action: "billing.trial_signup_flagged",
+      entityType: "trial_signup",
+      entityId: created.id,
+      detail: {
+        riskScore: risk.score,
+        riskLevel: risk.level,
+        flags: risk.flags,
+        ipCount24h: risk.ipCount24h,
+        needsIpReview: risk.needsIpReview,
+      },
+    }).catch(() => {});
   }
 
   void trackServerEvent({

@@ -876,18 +876,33 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     >
       {/* Closed or Full Capacity State */}
       {isClosed && !resultState && (
-        <div className="text-center py-10 px-5 bg-amber-50 border border-amber-200 rounded-2xl text-amber-950">
-          <div className="w-12 h-12 mx-auto mb-3 rounded-full bg-amber-100 flex items-center justify-center text-amber-700 font-bold text-xl">
+        <div
+          data-testid={isFullCapacity ? "event-full-notice" : "event-closed-notice"}
+          className="text-center py-10 px-5 bg-amber-50 border border-amber-200 rounded-2xl text-amber-950 space-y-3"
+        >
+          <div className="w-12 h-12 mx-auto rounded-full bg-amber-100 flex items-center justify-center text-amber-700 font-bold text-xl">
             !
           </div>
-          <h3 className="text-xl font-bold mb-2">
-            {isFullCapacity ? "Sự kiện đã hết chỗ" : "Đăng ký đã đóng"}
+          <h3 className="text-xl font-bold">
+            {isFullCapacity ? "Sự kiện đã đủ chỗ" : "Đăng ký đã đóng"}
           </h3>
-          <p className="text-sm text-amber-800 leading-relaxed">
+          <p className="text-sm text-amber-800 leading-relaxed max-w-md mx-auto">
             {isFullCapacity
-              ? "Sự kiện đã nhận đủ số lượng khách tham dự. Cảm ơn bạn đã quan tâm."
+              ? "Sự kiện đã nhận đủ số lượng khách tham dự theo giới hạn hiện tại. Cảm ơn bạn đã quan tâm."
               : "Sự kiện hiện đã kết thúc thời gian nhận đăng ký trực tuyến."}
           </p>
+          {isFullCapacity && (
+            <div className="pt-2">
+              <a
+                href="/checkout"
+                data-testid="event-full-upgrade-cta"
+                className="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-semibold text-white transition-colors"
+                style={{ backgroundColor: "#0A2969" }}
+              >
+                Nâng cấp để nhận thêm khách →
+              </a>
+            </div>
+          )}
         </div>
       )}
 

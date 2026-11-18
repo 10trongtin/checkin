@@ -1473,3 +1473,91 @@ export const systemEmailLogs = pgTable(
     index("system_email_logs_template_idx").on(table.template),
   ]
 );
+
+// 48. tenant_feature_grants (Phase 2 Batch 2 §3.5, §9.1 — Tương thích ngược & cấp/thu hồi tính năng)
+export const tenantFeatureGrants = pgTable(
+  "tenant_feature_grants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    feature: text("feature").notNull(), // "WEBHOOK" | "EMBED"
+    grantedAt: timestamp("grantedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+    grantedBy: text("grantedBy").notNull(), // userId hoặc "SYSTEM_BACKFILL"
+    reason: text("reason").notNull().default(""),
+    revokedAt: timestamp("revokedAt", { withTimezone: true, mode: "string" }),
+    revokedBy: uuid("revokedBy").references(() => users.id, { onDelete: "set null" }),
+    revokeReason: text("revokeReason"),
+  },
+  (table) => [
+    index("tenant_feature_grants_tenant_id_idx").on(table.tenantId),
+    index("tenant_feature_grants_feature_idx").on(table.feature),
+  ]
+);
+
+// 49. refunds (Phase 2 Batch 2 §7.6, §9.1 — Append-only quy trình hoàn tiền 4 bước)
+export const refunds = pgTable(
+  "refunds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("orderId").references(() => orders.id, { onDelete: "restrict" }),
+    unmatchedPaymentId: uuid("unmatchedPaymentId").references(() => unmatchedPayments.id, {
+      onDelete: "restrict",
+    }),
+    amountVnd: integer("amountVnd").notNull(),
+    reason: text("reason").notNull(),
+    status: text("status").notNull().default("REQUESTED"), // "REQUESTED" | "APPROVED" | "REJECTED" | "COMPLETED"
+    requestedBy: uuid("requestedBy")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    requestedAt: timestamp("requestedAt", { withTimezone: true, mode: "string" })
+      .notNull()
+      .defaultNow(),
+    approvedBy: uuid("approvedBy").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: timestamp("approvedAt", { withTimezone: true, mode: "string" }),
+    rejectedReason: text("rejectedReason"),
+    completedBy: uuid("completedBy").references(() => users.id, { onDelete: "set null" }),
+    completedAt: timestamp("completedAt", { withTimezone: true, mode: "string" }),
+    refundRef: text("refundRef"),
+    evidenceUrl: text("evidenceUrl"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("refunds_order_id_idx").on(table.orderId),
+    index("refunds_unmatched_payment_id_idx").on(table.unmatchedPaymentId),
+    index("refunds_status_idx").on(table.status),
+    index("refunds_requested_by_idx").on(table.requestedBy),
+  ]
+);
+
+// 50. event_rejection_counts (Phase 2 Batch 2 §3.6, §5.6, §9.1 — Chỉ đếm số lượt từ chối hết chỗ, không PII)
+export const eventRejectionCounts = pgTable("event_rejection_counts", {
+  eventId: uuid("eventId")
+    .primaryKey()
+    .references(() => events.id, { onDelete: "cascade" }),
+  rejectedCount: integer("rejectedCount").notNull().default(0),
+  lastRejectedAt: timestamp("lastRejectedAt", { withTimezone: true, mode: "string" })
+    .notNull()
+    .defaultNow(),
+});
+
+// 51. trial_abuse_records (Phase 2 Batch 2 §9.1, §12 — Ghi nhớ vĩnh viễn hash email/SĐT/IP khi xoá tenant)
+export const trialAbuseRecords = pgTable(
+  "trial_abuse_records",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    emailHash: text("emailHash").notNull(),
+    phoneHash: text("phoneHash"),
+    ipHash: text("ipHash"),
+    tenantId: uuid("tenantId"),
+    reason: text("reason").notNull(),
+    recordedAt: timestamp("recordedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("trial_abuse_records_email_hash_idx").on(table.emailHash),
+    index("trial_abuse_records_phone_hash_idx").on(table.phoneHash),
+    index("trial_abuse_records_ip_hash_idx").on(table.ipHash),
+    index("trial_abuse_records_tenant_id_idx").on(table.tenantId),
+  ]
+);

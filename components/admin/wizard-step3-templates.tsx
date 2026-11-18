@@ -48,6 +48,7 @@ interface WizardStep3TemplatesProps {
   setReminder3h: (val: boolean) => void;
   bulkRemindersEnabled?: boolean;
   dataPushEnabled?: boolean;
+  poweredBy?: { visible: boolean; text: string } | null;
   integrationEnabled: boolean;
   setIntegrationEnabled: (val: boolean) => void;
   destinationUrl: string;
@@ -199,10 +200,12 @@ function MiniCardPreview({
   templateKey,
   eventName,
   location,
+  poweredBy,
 }: {
   templateKey: string;
   eventName: string;
   location: string;
+  poweredBy?: { visible: boolean; text: string } | null;
 }) {
   const vis = TEMPLATE_VISUALS[templateKey] || TEMPLATE_VISUALS["navy-sang-trong"];
   return (
@@ -235,6 +238,11 @@ function MiniCardPreview({
       <div className="px-2.5 py-1 rounded bg-white text-[10px] font-mono font-bold text-slate-900">
         [QR] PCT-8888
       </div>
+      {poweredBy?.visible && poweredBy.text && (
+        <div className="text-[8px] opacity-75 font-semibold tracking-wide pt-0.5">
+          {poweredBy.text}
+        </div>
+      )}
     </div>
   );
 }
@@ -264,6 +272,7 @@ export function WizardStep3Templates({
   setReminder3h,
   bulkRemindersEnabled = true,
   dataPushEnabled = true,
+  poweredBy = null,
   integrationEnabled,
   setIntegrationEnabled,
   destinationUrl,
@@ -793,7 +802,12 @@ function doPost(e) {
                     isTemplateLocked ? "cursor-not-allowed" : "cursor-pointer"
                   }`}
                 >
-                  <MiniCardPreview templateKey={tmpl.key} eventName={eventName} location={location} />
+                  <MiniCardPreview
+                    templateKey={tmpl.key}
+                    eventName={eventName}
+                    location={location}
+                    poweredBy={poweredBy}
+                  />
                   <div>
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-xs font-bold text-slate-900">{tmpl.name}</span>
@@ -1268,6 +1282,7 @@ function doPost(e) {
                 templateKey={selectedTemplateKey}
                 eventName={eventName}
                 location={location}
+                poweredBy={poweredBy}
               />
             </div>
             <div className="text-[10px] text-slate-500">
@@ -1423,6 +1438,14 @@ function doPost(e) {
                     </div>
                     <div className="font-mono text-xs font-bold text-[#0A2969]">PCT-8888</div>
                   </div>
+                  {poweredBy?.visible && poweredBy.text && (
+                    <div
+                      data-testid="wizard-preview-powered-by"
+                      className="text-[10px] font-semibold opacity-75 pt-1"
+                    >
+                      {poweredBy.text}
+                    </div>
+                  )}
                 </div>
               );
             })()}

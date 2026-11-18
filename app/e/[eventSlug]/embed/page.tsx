@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { getPublicEventData } from "@/lib/registration/service";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
+import { isBillingEnabled } from "@/lib/billing/config";
+import { can, loadCanContext } from "@/lib/billing/can";
 import { SuspendedView } from "@/components/suspended-view";
 import { RegistrationForm } from "@/components/registration-form";
 import { formatVietnamCompactDateTime } from "@/lib/format/datetime";
@@ -50,9 +52,23 @@ export default async function EmbedFormPage({ params }: PageProps) {
     return <SuspendedView />;
   }
 
-  // Check if embed is allowed (§26.1, §26.3)
+  // Check if embed is allowed (§3.5, §26.1, §26.3)
+  let embedFeatureAllowed = true;
+  if (isBillingEnabled() && eventData.tenantId) {
+    const canCtx = await loadCanContext(eventData.tenantId, eventData.event.id);
+    const embedDecision = can(canCtx.tenant, canCtx.event, "use_embed", {
+      configuredTierLimits: canCtx.configuredTierLimits,
+      catalogLimits: canCtx.catalogLimits,
+      activeGrants: canCtx.activeGrants,
+      intent: "execute",
+    });
+    embedFeatureAllowed = embedDecision.allowed;
+  }
+
   const isEmbedEnabled =
-    eventData.embedConfig.enabled && eventData.embedConfig.allowedOrigins.length > 0;
+    embedFeatureAllowed &&
+    eventData.embedConfig.enabled &&
+    eventData.embedConfig.allowedOrigins.length > 0;
 
   if (!isEmbedEnabled) {
     return (

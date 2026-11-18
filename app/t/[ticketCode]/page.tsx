@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
+import { resolvePoweredByBranding, formatPoweredByLabel } from "@/lib/billing/branding";
 import { SuspendedView } from "@/components/suspended-view";
 import { TicketClientView } from "./ticket-client-view";
 
@@ -101,6 +102,8 @@ export default async function TicketPage({ params }: PageProps) {
       ? `${emailParts[0].slice(0, 1)}***@${emailParts[1]}`
       : "***@***";
 
+  const poweredBy = await resolvePoweredByBranding(event.tenantId, event.id);
+
   const ticketData = {
     ticketCode: reg.ticketCode!,
     fullName: reg.fullName,
@@ -117,6 +120,10 @@ export default async function TicketPage({ params }: PageProps) {
     eventStartsAt: event?.startsAt || new Date().toISOString(),
     invitationImageUrl: `/api/public/tickets/${reg.ticketCode}/image`,
     downloadImageUrl: `/api/public/tickets/${reg.ticketCode}/image?download=true`,
+    poweredBy: {
+      visible: poweredBy.visible,
+      text: formatPoweredByLabel(poweredBy.text),
+    },
   };
 
   return <TicketClientView ticketData={ticketData} />;

@@ -5,6 +5,8 @@ import * as schema from "@/db/schema";
 import { getPublicEventData } from "@/lib/registration/service";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
 import { isSystemLockdownEnabled } from "@/lib/super/system-settings";
+import { isBillingEnabled } from "@/lib/billing/config";
+import { can, loadCanContext } from "@/lib/billing/can";
 
 export async function GET(
   request: NextRequest,
@@ -71,12 +73,27 @@ export async function GET(
       }
 
       const rawEmbed = (row.embedConfig as any) || {};
+      let effectiveEmbedEnabled = Boolean(rawEmbed.enabled);
+      if (effectiveEmbedEnabled && isBillingEnabled()) {
+        const canCtx = await loadCanContext(row.tenantId, row.eventId);
+        const embedDecision = can(canCtx.tenant, canCtx.event, "use_embed", {
+          configuredTierLimits: canCtx.configuredTierLimits,
+          catalogLimits: canCtx.catalogLimits,
+          activeGrants: canCtx.activeGrants,
+          intent: "execute",
+        });
+        if (!embedDecision.allowed) {
+          effectiveEmbedEnabled = false;
+        }
+      }
       return NextResponse.json(
         {
           slug: row.eventSlug,
           embedConfig: {
-            enabled: Boolean(rawEmbed.enabled),
-            allowedOrigins: Array.isArray(rawEmbed.allowedOrigins) ? rawEmbed.allowedOrigins : [],
+            enabled: effectiveEmbedEnabled,
+            allowedOrigins: effectiveEmbedEnabled && Array.isArray(rawEmbed.allowedOrigins)
+              ? rawEmbed.allowedOrigins
+              : [],
           },
         },
         {

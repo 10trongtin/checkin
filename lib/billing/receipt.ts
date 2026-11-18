@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb } from "pdf-lib";
-import { parseBillingDate } from "./clock";
+import { nowIso, parseBillingDate } from "./clock";
 import { planDisplayName } from "./plan-catalog";
 import { getSystemSettings } from "@/lib/super/system-settings";
 
@@ -328,4 +328,82 @@ export async function renderOrderReceiptPdfBuffer(
 
   const pdfBytes = await pdfDoc.save();
   return Buffer.from(pdfBytes);
+}
+
+/**
+ * Shared receipt PDF builder given order + tenant + payment + optional event/sub details.
+ * Reused by both PAYMENT_RECEIPT emails and `GET /api/billing/receipts/[orderId]` (§8, B2-10).
+ */
+export async function buildOrderReceiptPdfFromRecords(params: {
+  order: {
+    id: string;
+    orderDisplayCode: string;
+    kind: string;
+    plan: string | null;
+    cycle: string | null;
+    status?: string;
+    validUntil: string | null;
+    originalAmountVnd: number;
+    upgradeCreditVnd: number;
+    discountAmountVnd: number;
+    amountVnd: number;
+    paidAmount: number;
+    paidAt: string | null;
+  };
+  tenant: {
+    name: string;
+    contactEmail: string | null;
+    planStartedAt: string | null;
+    planExpiresAt: string | null;
+  };
+  eventName?: string | null;
+  latestPayment?: {
+    kind: string;
+    bankRef: string | null;
+    paidAt: string | null;
+  } | null;
+  subscription?: {
+    startedAt: string;
+    expiresAt: string;
+  } | null;
+  toEmail?: string | null;
+  bankRefOverride?: string | null;
+}): Promise<{ buffer: Buffer; filename: string; paidAtIso: string }> {
+  const { order, tenant, latestPayment, subscription } = params;
+  const methodLabel =
+    latestPayment?.kind === "PROMO_FREE"
+      ? "Miễn phí 100% (mã khuyến mãi)"
+      : "status" in order && (order as any).status === "PAID_MANUAL"
+        ? "Xác nhận thanh toán thủ công"
+        : "payOS — Chuyển khoản QR";
+
+  const paidAtIso = order.paidAt || latestPayment?.paidAt || nowIso();
+  const buffer = await renderOrderReceiptPdfBuffer({
+    orderDisplayCode: order.orderDisplayCode,
+    kind: order.kind as "SUBSCRIPTION" | "EVENT",
+    plan: order.plan,
+    cycle: order.cycle,
+    eventName: params.eventName || null,
+    validFrom: subscription?.startedAt || tenant.planStartedAt || paidAtIso,
+    validUntil:
+      order.kind === "EVENT"
+        ? order.validUntil
+        : subscription?.expiresAt || tenant.planExpiresAt || paidAtIso,
+    tenantName: tenant.name,
+    tenantEmail: params.toEmail || tenant.contactEmail,
+    originalAmountVnd: order.originalAmountVnd,
+    upgradeCreditVnd: order.upgradeCreditVnd,
+    discountAmountVnd: order.discountAmountVnd,
+    amountVnd: order.amountVnd,
+    paidAmount: order.paidAmount,
+    paidAt: paidAtIso,
+    paymentMethodLabel: methodLabel,
+    bankRef: params.bankRefOverride ?? latestPayment?.bankRef ?? null,
+  });
+
+  return {
+    buffer,
+    filename: `bien-nhan-${order.orderDisplayCode}.pdf`,
+    paidAtIso,
+  };
 }

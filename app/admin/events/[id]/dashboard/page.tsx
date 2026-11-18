@@ -102,6 +102,17 @@ interface DashboardStats {
     bulkRemindersEnabled?: boolean;
     customEmailServerEnabled?: boolean;
   };
+  capacityUsage?: {
+    effectiveCap: number | null;
+    bookedPeople: number;
+    pct: number | null;
+    rejectedCount: number;
+    lastRejectedAt: string | null;
+  };
+  poweredBy?: {
+    visible: boolean;
+    text: string;
+  };
   updatedAt: string;
 }
 
@@ -366,6 +377,43 @@ export default function EventDashboardPage() {
           </a>
         </div>
       </div>
+
+      {/* §5.6 CAPACITY 80%/100% & LOST-OPPORTUNITY BANNER */}
+      {stats.capacityUsage &&
+        stats.capacityUsage.effectiveCap != null &&
+        ((stats.capacityUsage.pct ?? 0) >= 80 || stats.capacityUsage.rejectedCount > 0) && (
+          <div
+            data-testid="event-capacity-upgrade-banner"
+            role="status"
+            className={`rounded-2xl border px-5 py-4 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+              (stats.capacityUsage.pct ?? 0) >= 100 || stats.capacityUsage.rejectedCount > 0
+                ? "bg-rose-50 border-rose-300 text-rose-950"
+                : "bg-amber-50 border-amber-300 text-amber-950"
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="font-bold">
+                {(stats.capacityUsage.pct ?? 0) >= 100
+                  ? `Sự kiện đã đạt 100% sức chứa (${stats.capacityUsage.bookedPeople}/${stats.capacityUsage.effectiveCap} khách)`
+                  : `Sắp đạt giới hạn sức chứa: đã sử dụng ${stats.capacityUsage.pct}% (${stats.capacityUsage.bookedPeople}/${stats.capacityUsage.effectiveCap} khách)`}
+              </div>
+              {stats.capacityUsage.rejectedCount > 0 && (
+                <p data-testid="event-rejected-opportunities" className="text-[11px] font-semibold">
+                  Cơ hội đã mất: đã có{" "}
+                  <strong>{stats.capacityUsage.rejectedCount} lượt đăng ký</strong> bị từ chối vì sự kiện
+                  đủ chỗ.
+                </p>
+              )}
+            </div>
+            <Link
+              href="/checkout"
+              className="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-bold text-white shrink-0"
+              style={{ backgroundColor: "#0A2969" }}
+            >
+              Nâng cấp để nhận thêm khách →
+            </Link>
+          </div>
+        )}
 
       {/* 1-DAY-BEFORE OPERATIONAL CHECKLIST BANNER (§18.15) */}
       {showPreEventBanner && (

@@ -11,6 +11,7 @@ import { ProactiveAlertsBell, ProactiveAlertRulesPanel } from "./proactive-alert
 import { CommsSection, BreakGlassSection } from "./comms-breakglass-sections";
 import { SystemTemplatesSection } from "./templates-branding-section";
 import { EventsSection } from "./events-section";
+import { BillingSalesSection } from "./billing-sales-section";
 import {
   buildSuperBellAlerts,
   computeSuperSidebarAlertCounts,
@@ -19,6 +20,11 @@ import {
   SUPER_READ_ALERTS_STORAGE_KEY,
   type SuperBellAlertItem,
 } from "@/lib/super/bell-alerts";
+import {
+  buildSuperSalesBellAlerts,
+  type SalesSubTabKey,
+  type SuperSalesAlertItem,
+} from "@/lib/super/sales-alerts";
 
 interface TenantItem {
   id: string;
@@ -175,6 +181,7 @@ export function SuperConsole({
   // Compact Menu (§18.17 + §10.9): Sidebar, Accounts Sub-view, Ctrl+K Search, Help Modal, Mobile Drawer
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [accountsSubTab, setAccountsSubTab] = useState<"users" | "admins">("users");
+  const [salesSubTab, setSalesSubTab] = useState<SalesSubTabKey>("orders");
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [alertsDropdownOpen, setAlertsDropdownOpen] = useState(false);
@@ -661,8 +668,12 @@ export function SuperConsole({
     }
   }
 
-  const bellAlerts = buildSuperBellAlerts(overview);
-  const alertCounts = computeSuperSidebarAlertCounts(bellAlerts);
+  const bellAlerts: SuperSalesAlertItem[] = [
+    ...buildSuperSalesBellAlerts(overview),
+    ...buildSuperBellAlerts(overview),
+  ];
+  const baseAlertCounts = computeSuperSidebarAlertCounts(bellAlerts);
+  const alertCounts = { ...baseAlertCounts, sales: buildSuperSalesBellAlerts(overview).length };
   const unreadBellCount = bellAlerts.filter((item) => !readAlertIds.includes(item.id)).length;
 
   function persistReadAlertIds(nextIds: string[]) {
@@ -674,12 +685,15 @@ export function SuperConsole({
     }
   }
 
-  function handleMarkAlertRead(item: SuperBellAlertItem) {
+  function handleMarkAlertRead(item: SuperSalesAlertItem) {
     persistReadAlertIds(markAlertAsRead(readAlertIds, item.id));
     setAlertsDropdownOpen(false);
     if (item.action.kind === "tab") {
       if (item.action.tab === "accounts") {
         setAccountsSubTab("users");
+      }
+      if (item.salesSubTab) {
+        setSalesSubTab(item.salesSubTab);
       }
       setActiveTab(item.action.tab);
     }
@@ -716,9 +730,11 @@ export function SuperConsole({
         };
       case "accounts":
         return {
-          group: "Tài khoản",
+          group: "Khách thuê",
           current: accountsSubTab === "admins" ? "Tài khoản Super Admin" : "Người dùng theo tổ chức",
         };
+      case "sales":
+        return { group: "Bán hàng", current: "11. Bán hàng & Thu tiền" };
       case "settings":
         return { group: "Hệ thống", current: "Cấu hình nền tảng (6 nhóm)" };
       case "ops":
@@ -735,15 +751,15 @@ export function SuperConsole({
   }
   const breadcrumb = getBreadcrumbTrail();
 
-  const activeGroup: "overview" | "tenants" | "events" | "accounts" | "system" =
+  const activeGroup: "overview" | "tenants" | "events" | "sales" | "system" =
     activeTab === "overview"
       ? "overview"
-      : activeTab === "tenants" || activeTab === "plans"
+      : activeTab === "tenants" || activeTab === "plans" || activeTab === "accounts"
         ? "tenants"
         : activeTab === "events"
           ? "events"
-          : activeTab === "accounts"
-            ? "accounts"
+          : activeTab === "sales"
+            ? "sales"
             : "system";
 
   return (
@@ -813,9 +829,9 @@ export function SuperConsole({
                   <span aria-hidden>🏢</span>
                   {!sidebarCollapsed && <span>Khách thuê</span>}
                 </span>
-                {!sidebarCollapsed && alertCounts.tenants > 0 && (
+                {!sidebarCollapsed && alertCounts.tenants + alertCounts.accounts > 0 && (
                   <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
-                    {alertCounts.tenants}
+                    {alertCounts.tenants + alertCounts.accounts}
                   </span>
                 )}
               </button>
@@ -838,6 +854,34 @@ export function SuperConsole({
                     }`}
                   >
                     Gói dịch vụ (4 gói)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("accounts");
+                      setAccountsSubTab("users");
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      activeTab === "accounts" && accountsSubTab === "users"
+                        ? "bg-blue-50 text-blue-900"
+                        : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Người dùng theo tổ chức
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("accounts");
+                      setAccountsSubTab("admins");
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      activeTab === "accounts" && accountsSubTab === "admins"
+                        ? "bg-blue-50 text-blue-900"
+                        : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Tài khoản Super Admin
                   </button>
                 </div>
               )}
@@ -894,55 +938,55 @@ export function SuperConsole({
               )}
             </div>
 
-            {/* 4. Tài khoản */}
+            {/* 4. Bán hàng (Nhóm 11 — Phase 2 Batch 2 §7) */}
             <div className="space-y-1">
               <button
                 type="button"
-                onClick={() => setActiveTab("accounts")}
+                onClick={() => setActiveTab("sales")}
                 className={`w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl font-bold cursor-pointer transition-colors ${
-                  activeGroup === "accounts"
+                  activeGroup === "sales"
                     ? "text-white"
                     : "text-slate-700 hover:bg-slate-100"
                 }`}
-                style={activeGroup === "accounts" ? { backgroundColor: "#0A2969" } : undefined}
-                title="Tài khoản"
+                style={activeGroup === "sales" ? { backgroundColor: "#0A2969" } : undefined}
+                title="Bán hàng"
               >
                 <span className="flex items-center gap-2 truncate">
-                  <span aria-hidden>👥</span>
-                  {!sidebarCollapsed && <span>Tài khoản</span>}
+                  <span aria-hidden>💳</span>
+                  {!sidebarCollapsed && <span>Bán hàng</span>}
                 </span>
-                {!sidebarCollapsed && alertCounts.accounts > 0 && (
+                {!sidebarCollapsed && alertCounts.sales > 0 && (
                   <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
-                    {alertCounts.accounts}
+                    {alertCounts.sales}
                   </span>
                 )}
               </button>
-              {!sidebarCollapsed && activeGroup === "accounts" && (
+              {!sidebarCollapsed && activeGroup === "sales" && (
                 <div className="pl-6 space-y-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("accounts");
-                      setAccountsSubTab("users");
-                    }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                      accountsSubTab === "users" ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    Người dùng theo tổ chức
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("accounts");
-                      setAccountsSubTab("admins");
-                    }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                      accountsSubTab === "admins" ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    Tài khoản Super Admin
-                  </button>
+                  {(
+                    [
+                      { key: "orders", label: "Đơn hàng & Doanh thu" },
+                      { key: "unmatched", label: "Chờ đối soát" },
+                      { key: "refunds", label: "Hoàn tiền 4 bước" },
+                      { key: "promos", label: "Khuyến mãi" },
+                      { key: "trials", label: "Dùng thử & Quyền" },
+                      { key: "settings", label: "Giá & Chính sách" },
+                    ] as const
+                  ).map((sub) => (
+                    <button
+                      key={sub.key}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("sales");
+                        setSalesSubTab(sub.key);
+                      }}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                        salesSubTab === sub.key ? "bg-blue-50 text-blue-900" : "text-slate-600 hover:bg-slate-50"
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
@@ -2581,6 +2625,16 @@ export function SuperConsole({
         </div>
       )}
 
+      {/* TAB 11: BÁN HÀNG & THU TIỀN (Group 11 — Phase 2 Batch 2 §7) */}
+      {activeTab === "sales" && (
+        <BillingSalesSection
+          initialSubTab={salesSubTab}
+          tenants={tenants.map((t) => ({ id: t.id, name: t.name, slug: t.slug }))}
+          onFeedback={setFeedback}
+          onRefreshOverview={() => void loadOverview()}
+        />
+      )}
+
       {/* TAB 6: MONITORING & OPS (Group 6 — §10.8) */}
       {activeTab === "ops" && <OpsSection onFeedback={setFeedback} />}
 
@@ -2734,13 +2788,13 @@ export function SuperConsole({
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab("accounts")}
+          onClick={() => setActiveTab("sales")}
           className={`py-2.5 flex flex-col items-center gap-0.5 cursor-pointer ${
-            activeGroup === "accounts" ? "text-blue-900" : "text-slate-600"
+            activeGroup === "sales" ? "text-blue-900" : "text-slate-600"
           }`}
         >
-          <span>👥</span>
-          <span>Tài khoản</span>
+          <span>💳</span>
+          <span>Bán hàng</span>
         </button>
         <button
           type="button"
@@ -2771,6 +2825,8 @@ export function SuperConsole({
             <div className="grid grid-cols-2 gap-2">
               {[
                 { tab: "plans" as SuperTabKey, label: "Gói dịch vụ (4 gói)" },
+                { tab: "accounts" as SuperTabKey, label: "Tài khoản & Super Admin" },
+                { tab: "sales" as SuperTabKey, label: "Bán hàng & Thu tiền" },
                 { tab: "events" as SuperTabKey, label: "Sự kiện đã xoá 30d", deleted: true },
                 { tab: "settings" as SuperTabKey, label: "Cấu hình hệ thống" },
                 { tab: "ops" as SuperTabKey, label: "Giám sát & Queue" },

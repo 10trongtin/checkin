@@ -19,6 +19,10 @@ interface TicketData {
   eventStartsAt: string;
   invitationImageUrl: string;
   downloadImageUrl: string;
+  poweredBy?: {
+    visible: boolean;
+    text: string;
+  };
 }
 
 export function TicketClientView({ ticketData }: { ticketData: TicketData }) {
@@ -164,8 +168,13 @@ export function TicketClientView({ ticketData }: { ticketData: TicketData }) {
           <p aria-live="polite" className="mt-3 text-center text-xs font-medium text-cyan-300">{emailStatus}</p>
         )}
 
-        <div className="mt-6 text-center text-[11px] text-slate-500">
-          Vui lòng xuất trình mã QR trên thiệp này tại quầy tiếp đón khi đến sự kiện.
+        <div className="mt-6 text-center text-[11px] text-slate-500 space-y-1.5">
+          <p>Vui lòng xuất trình mã QR trên thiệp này tại quầy tiếp đón khi đến sự kiện.</p>
+          {ticketData.poweredBy?.visible && (
+            <p data-testid="powered-by-branding" className="text-slate-400 font-medium">
+              {ticketData.poweredBy.text}
+            </p>
+          )}
         </div>
       </div>
     </div>

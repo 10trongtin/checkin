@@ -8,6 +8,7 @@ import {
   downloadAvatarImage,
 } from "@/lib/storage";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
+import { resolvePoweredByBranding, formatPoweredByLabel } from "@/lib/billing/branding";
 import {
   EventInvitationConfig,
   InvitationTemplateLayout,
@@ -248,7 +249,7 @@ export async function renderRegistrationInvitationCard(
     ? event.invitationConfig
     : {}) as EventInvitationConfig;
 
-  const [templateSel, brandOverride, resolvedAvatarDataUrl, resolvedCustomBgDataUrl] =
+  const [templateSel, brandOverride, resolvedAvatarDataUrl, resolvedCustomBgDataUrl, poweredBy] =
     await Promise.all([
       resolveEventTemplateSelection(invCfg),
       resolveCardBrandOverride(event, input.tenantBrandConfig),
@@ -256,6 +257,7 @@ export async function renderRegistrationInvitationCard(
       invCfg.templateMode === "CUSTOM_IMAGE" && invCfg.customBackgroundUrl
         ? resolveImageAsDataUrl(invCfg.customBackgroundUrl)
         : Promise.resolve(null),
+      resolvePoweredByBranding(event.tenantId, event.id),
     ]);
 
   const buffer = await renderInvitationCard({
@@ -276,6 +278,7 @@ export async function renderRegistrationInvitationCard(
     customLayout: invCfg.customLayout || undefined,
     brandOverride,
     domain: effectiveBaseUrl,
+    poweredByText: poweredBy.visible ? formatPoweredByLabel(poweredBy.text) : null,
   });
 
   let imageUrl: string | undefined;

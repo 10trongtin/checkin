@@ -12,6 +12,8 @@ interface EmbedResponse {
   };
   canEdit: boolean;
   embedFormEnabled?: boolean;
+  featureLocked?: boolean;
+  upgradeUrl?: string | null;
   embedConfig: {
     enabled: boolean;
     allowedOrigins: string[];
@@ -212,6 +214,30 @@ export default function EventEmbedPage() {
           {savedEnabled ? "Đang bật nhúng" : "Đang tắt nhúng"}
         </span>
       </div>
+
+      {data.featureLocked && (
+        <div
+          data-testid="embed-plan-locked-banner"
+          role="alert"
+          className="bg-amber-50 border border-amber-300 text-amber-950 px-5 py-4 rounded-2xl text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+        >
+          <div className="space-y-1">
+            <div className="font-bold">
+              Tính năng Nhúng form vào website dành cho gói Nâng cao
+            </div>
+            <p className="text-[11px] text-amber-900">
+              Cấu hình đã lưu (nếu có) vẫn được giữ nguyên. Nâng cấp gói để bật hoặc chỉnh sửa danh sách website được phép nhúng.
+            </p>
+          </div>
+          <Link
+            href={data.upgradeUrl || "/checkout"}
+            className="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-bold text-white shrink-0"
+            style={{ backgroundColor: "#0A2969" }}
+          >
+            Nâng cấp để dùng →
+          </Link>
+        </div>
+      )}
 
       {data.embedFormEnabled === false && (
         <div

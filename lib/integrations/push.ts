@@ -5,6 +5,7 @@ import * as schema from "@/db/schema";
 import { decryptSecret } from "@/lib/crypto/encryption";
 import { isSystemDataPushEnabled } from "@/lib/super/system-settings";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
+import { can, loadCanContext } from "@/lib/billing/can";
 
 export interface DataPushPayload {
   eventKind: "REGISTRATION_CREATED" | "REGISTRATION_APPROVED" | "CHECKED_IN" | "TEST";
@@ -49,14 +50,24 @@ export async function dispatchDataPush(params: {
 }> {
   const { eventId, tenantId, registrationId, eventKind, dedupeKey } = params;
 
-  // 0. Check Super Admin master switch & tenant feature flag (§25.8, §10.8)
-  const [systemDataPushEnabled, planInfo] = await Promise.all([
+  // 0. Check Super Admin master switch, tenant feature flag & billing gate (§3.5, §25.8, §10.8)
+  const [systemDataPushEnabled, planInfo, canCtx] = await Promise.all([
     isSystemDataPushEnabled(),
     getTenantPlanLimits(tenantId),
+    loadCanContext(tenantId, eventId),
   ]);
-  const dataPushEnabled = systemDataPushEnabled && planInfo.featureFlags.integrationsEnabled;
+  const pushDecision = can(canCtx.tenant, canCtx.event, "use_data_push", {
+    systemDataPushEnabled,
+    configuredTierLimits: canCtx.configuredTierLimits,
+    catalogLimits: canCtx.catalogLimits,
+    activeGrants: canCtx.activeGrants,
+    intent: "execute",
+  });
+  const dataPushEnabled =
+    pushDecision.allowed && systemDataPushEnabled && planInfo.featureFlags.integrationsEnabled;
   if (!dataPushEnabled) {
-    const disabledMsg = "Tính năng đẩy dữ liệu đang tắt bởi Super Admin";
+    const disabledMsg =
+      pushDecision.message || "Tính năng đẩy dữ liệu đang tắt hoặc gói hiện tại chưa bao gồm.";
     await db
       .update(schema.integrationDeliveries)
       .set({
@@ -75,7 +86,7 @@ export async function dispatchDataPush(params: {
       success: false,
       deliveryId: "",
       error: disabledMsg,
-      disabledBySuperAdmin: true,
+      disabledBySuperAdmin: !systemDataPushEnabled || !planInfo.featureFlags.integrationsEnabled,
     };
   }
 

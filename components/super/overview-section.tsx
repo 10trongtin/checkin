@@ -10,6 +10,7 @@ export type SuperTabKey =
   | "tenants"
   | "plans"
   | "accounts"
+  | "sales"
   | "settings"
   | "ops"
   | "compliance"

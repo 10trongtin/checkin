@@ -116,6 +116,7 @@ export default function LcdDisplayPage() {
   const [loading, setLoading] = useState(true);
 
   const [eventInfo, setEventInfo] = useState<LcdEventInfo | null>(null);
+  const [poweredBy, setPoweredBy] = useState<{ visible: boolean; text: string } | null>(null);
   const [lcdStats, setLcdStats] = useState<LcdStatsInfo | null>(null);
   const [recentCheckins, setRecentCheckins] = useState<LcdRecentCheckinItem[]>([]);
   const [clockText, setClockText] = useState<string>(() => formatLiveClockVietnam(Date.now()));
@@ -232,6 +233,12 @@ export default function LcdDisplayPage() {
         }
         const data = await res.json();
         setEventInfo(data.event);
+        if (data.poweredBy && typeof data.poweredBy.text === "string") {
+          setPoweredBy({
+            visible: Boolean(data.poweredBy.visible),
+            text: data.poweredBy.text,
+          });
+        }
         if (data.stats) setLcdStats(data.stats);
         if (Array.isArray(data.recentCheckins)) {
           setRecentCheckins(data.recentCheckins);
@@ -989,6 +996,32 @@ export default function LcdDisplayPage() {
               </div>
             )}
           </div>
+        )}
+        {poweredBy?.visible && poweredBy.text && (
+          <footer
+            data-testid="lcd-powered-by"
+            style={{
+              marginTop: "auto",
+              paddingTop: "10px",
+              display: "flex",
+              justifyContent: "center",
+            }}
+          >
+            <span
+              style={{
+                fontSize: "12px",
+                fontWeight: 600,
+                color: "rgba(226, 232, 240, 0.85)",
+                background: "rgba(15, 23, 42, 0.45)",
+                border: "1px solid rgba(255, 255, 255, 0.16)",
+                borderRadius: "9999px",
+                padding: "4px 12px",
+                letterSpacing: "0.02em",
+              }}
+            >
+              {poweredBy.text}
+            </span>
+          </footer>
         )}
       </main>
     </div>

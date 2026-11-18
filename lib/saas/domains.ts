@@ -789,10 +789,10 @@ export async function addEventDomain(
   if (!limitCheck.allowed) {
     throw createDomainError(
       limitCheck.max <= 0
-        ? "Gói dịch vụ hiện tại chưa hỗ trợ tính năng Tên miền riêng cho sự kiện. Vui lòng liên hệ quản trị nền tảng để được mở quyền."
+        ? "Gói dịch vụ hiện tại chưa hỗ trợ tính năng Tên miền riêng cho sự kiện. Vui lòng nâng cấp gói dịch vụ."
         : `Sự kiện này đã đạt giới hạn tối đa ${limitCheck.max} tên miền riêng theo gói hiện tại.`,
-      422,
-      "PLAN_DOMAIN_LIMIT"
+      limitCheck.statusCode || (limitCheck.max <= 0 ? 403 : 422),
+      limitCheck.code || (limitCheck.max <= 0 ? "PLAN_FEATURE_LOCKED" : "PLAN_DOMAIN_LIMIT")
     );
   }
 
