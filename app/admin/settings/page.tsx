@@ -50,6 +50,12 @@ export default function AdminSettingsHubPage() {
       href: "/admin/guide",
       cta: "Mở hướng dẫn",
     },
+    {
+      title: "Dữ liệu của tôi & Khôi phục",
+      desc: "Xem bản sao lưu gần nhất, khôi phục mục trong thùng rác và gửi yêu cầu khôi phục dữ liệu.",
+      href: "/admin/settings/data",
+      cta: "Mở Dữ liệu của tôi",
+    },
   ];
 
   const eventCards = [

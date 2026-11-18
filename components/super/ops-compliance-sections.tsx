@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
+import { SystemHealthPanel } from "@/components/super/system-health-panel";
+import { ComplianceU7Panels } from "@/components/super/compliance-u7-panels";
 
 export function OpsSection({
   onFeedback,
@@ -96,6 +98,7 @@ export function OpsSection({
 
   return (
     <div className="space-y-6 text-xs">
+      <SystemHealthPanel />
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-lg font-bold text-slate-900">6. Giám sát &amp; Vận hành hệ thống</h2>
@@ -524,6 +527,7 @@ export function ComplianceSection({
 
   return (
     <div className="space-y-6 text-xs">
+      <ComplianceU7Panels />
       {/* U6-6: Nút Khoá khẩn cấp toàn hệ thống (API #52) + Quy trình 6 bước xử lý sự cố */}
       <div
         data-testid="super-lockdown-panel"

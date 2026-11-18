@@ -7,6 +7,8 @@ import {
 import { runBackgroundDomainHealthChecks } from "@/lib/saas/domains";
 import { recordCronHealth } from "@/lib/super/system-settings";
 import { pruneOldLoginHistory } from "@/lib/super/compliance";
+import { runAutoSnapshotsAndCleanup } from "@/lib/super/snapshots";
+import { runProactiveAlertCheckCron } from "@/lib/super/proactive-alerts";
 
 export async function POST(request: NextRequest) {
   return handleCron(request);
@@ -79,9 +81,16 @@ async function handleCron(request: NextRequest) {
       lastError: null,
     });
 
+    const [u7Snapshots, u7Alerts] = await Promise.all([
+      runAutoSnapshotsAndCleanup().catch(() => null),
+      runProactiveAlertCheckCron().catch(() => null),
+    ]);
+
     return NextResponse.json({
       success: true,
       timestamp: new Date().toISOString(),
+      u7Snapshots,
+      u7Alerts,
       expiredPendingApprovals,
       reminders: reminderResult,
       worker: workerResult,

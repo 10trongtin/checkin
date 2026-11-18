@@ -1097,3 +1097,93 @@ export const totpBackupCodes = pgTable(
   },
   (table) => [index("totp_backup_codes_user_id_idx").on(table.userId)]
 );
+
+// --- U7 Enums (§28.10, §28.11, §28.13) ---
+export const snapshotTypeEnum = pgEnum("snapshot_type", ["AUTO", "MANUAL"]);
+export const restoreScopeEnum = pgEnum("restore_scope", ["TENANT", "EVENT"]);
+export const restoreRequestStatusEnum = pgEnum("restore_request_status", [
+  "PENDING",
+  "APPROVED",
+  "REJECTED",
+  "DONE",
+]);
+export const dsrTypeEnum = pgEnum("dsr_type", ["DELETE", "CORRECT", "EXPORT"]);
+export const dsrStatusEnum = pgEnum("dsr_status", [
+  "PENDING",
+  "IN_PROGRESS",
+  "DONE",
+  "REJECTED",
+]);
+
+// 33. data_snapshots (§28.10, §28.13)
+export const dataSnapshots = pgTable(
+  "data_snapshots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    type: snapshotTypeEnum("type").notNull().default("AUTO"),
+    storagePath: text("storagePath").notNull(),
+    sizeBytes: integer("sizeBytes").notNull().default(0),
+    registrationCount: integer("registrationCount").notNull().default(0),
+    eventCount: integer("eventCount").notNull().default(0),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("data_snapshots_tenant_id_idx").on(table.tenantId),
+    index("data_snapshots_created_at_idx").on(table.createdAt),
+  ]
+);
+
+// 34. restore_requests (§28.10, §28.13, §28.14)
+export const restoreRequests = pgTable(
+  "restore_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    requestedBy: uuid("requestedBy").references(() => users.id, { onDelete: "set null" }),
+    scope: restoreScopeEnum("scope").notNull().default("TENANT"),
+    eventId: uuid("eventId").references(() => events.id, { onDelete: "set null" }),
+    snapshotId: uuid("snapshotId").references(() => dataSnapshots.id, { onDelete: "set null" }),
+    reason: text("reason").notNull(),
+    status: restoreRequestStatusEnum("status").notNull().default("PENDING"),
+    handledBy: uuid("handledBy").references(() => users.id, { onDelete: "set null" }),
+    handledAt: timestamp("handledAt", { withTimezone: true, mode: "string" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("restore_requests_tenant_id_idx").on(table.tenantId),
+    index("restore_requests_requested_by_idx").on(table.requestedBy),
+    index("restore_requests_handled_by_idx").on(table.handledBy),
+  ]
+);
+
+// 35. data_subject_requests (§28.11, §28.13, §28.14)
+export const dataSubjectRequests = pgTable(
+  "data_subject_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    registrationId: uuid("registrationId").references(() => registrations.id, { onDelete: "set null" }),
+    requesterName: text("requesterName").notNull(),
+    requesterContact: text("requesterContact").notNull(),
+    type: dsrTypeEnum("type").notNull().default("DELETE"),
+    detail: text("detail").notNull().default(""),
+    status: dsrStatusEnum("status").notNull().default("PENDING"),
+    dueAt: timestamp("dueAt", { withTimezone: true, mode: "string" }).notNull(),
+    handledBy: uuid("handledBy").references(() => users.id, { onDelete: "set null" }),
+    handledAt: timestamp("handledAt", { withTimezone: true, mode: "string" }),
+    note: text("note"),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("data_subject_requests_tenant_id_idx").on(table.tenantId),
+    index("data_subject_requests_registration_id_idx").on(table.registrationId),
+    index("data_subject_requests_handled_by_idx").on(table.handledBy),
+  ]
+);

@@ -53,6 +53,47 @@ export default function SuperEventDetailPage() {
   const [confirmName, setConfirmName] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [regActionBusy, setRegActionBusy] = useState(false);
+  const [selectedRegIds, setSelectedRegIds] = useState<string[]>([]);
+  const [bulkRejectReason, setBulkRejectReason] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  async function handleBulkRegistrationAction(mode: "APPROVE" | "REJECT") {
+    if (selectedRegIds.length === 0) return;
+    if (mode === "REJECT" && bulkRejectReason.trim().length < 3) {
+      setFeedback({ type: "err", message: "Vui lòng nhập lý do từ chối hàng loạt (>= 3 ký tự)." });
+      return;
+    }
+    setBulkBusy(true);
+    setFeedback(null);
+    try {
+      const endpoint =
+        mode === "APPROVE"
+          ? "/api/super/registrations/bulk-approve"
+          : "/api/super/registrations/bulk-reject";
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          registrationIds: selectedRegIds,
+          reason: mode === "REJECT" ? bulkRejectReason.trim() : undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Thao tác hàng loạt thất bại");
+      const d = json.data;
+      setFeedback({
+        type: d.failed > 0 ? "err" : "ok",
+        message: `Đã xử lý ${d.total} đăng ký: ${d.succeeded} thành công, ${d.failed} lỗi.`,
+      });
+      setSelectedRegIds([]);
+      setBulkRejectReason("");
+      await loadDetail();
+    } catch (e: any) {
+      setFeedback({ type: "err", message: e?.message || "Lỗi xử lý hàng loạt" });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -545,10 +586,65 @@ export default function SuperEventDetailPage() {
             </select>
           </div>
 
+          {selectedRegIds.length > 0 && (
+            <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3 flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-bold text-blue-950">
+                Đã chọn {selectedRegIds.length} đăng ký
+              </span>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => handleBulkRegistrationAction("APPROVE")}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold disabled:opacity-50"
+              >
+                Duyệt hàng loạt
+              </button>
+              <input
+                type="text"
+                value={bulkRejectReason}
+                onChange={(e) => setBulkRejectReason(e.target.value)}
+                placeholder="Lý do từ chối hàng loạt..."
+                className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white min-w-[200px]"
+              />
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => handleBulkRegistrationAction("REJECT")}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold disabled:opacity-50"
+              >
+                Từ chối hàng loạt
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedRegIds([])}
+                className="ml-auto text-slate-600 underline"
+              >
+                Bỏ chọn
+              </button>
+            </div>
+          )}
+
           <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[11px]">
+                  <th className="py-2.5 px-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Chọn tất cả đăng ký"
+                      checked={
+                        data.registrations.length > 0 &&
+                        data.registrations.every((r: any) => selectedRegIds.includes(r.id))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedRegIds(data.registrations.slice(0, 100).map((r: any) => r.id));
+                        } else {
+                          setSelectedRegIds([]);
+                        }
+                      }}
+                    />
+                  </th>
                   <th className="py-2.5 px-4">Khách hàng (SĐT / Email)</th>
                   <th className="py-2.5 px-4">Mã vé</th>
                   <th className="py-2.5 px-4">Sàn / Loại</th>
@@ -559,6 +655,20 @@ export default function SuperEventDetailPage() {
               <tbody className="divide-y divide-slate-100">
                 {data.registrations.map((r: any) => (
                   <tr key={r.id}>
+                    <td className="py-2.5 px-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Chọn ${r.fullName}`}
+                        checked={selectedRegIds.includes(r.id)}
+                        onChange={(e) => {
+                          setSelectedRegIds((prev) =>
+                            e.target.checked
+                              ? Array.from(new Set([...prev, r.id])).slice(0, 100)
+                              : prev.filter((id) => id !== r.id)
+                          );
+                        }}
+                      />
+                    </td>
                     <td className="py-2.5 px-4">
                       <div className="font-bold text-slate-900">{r.fullName}</div>
                       <div className="text-[11px] text-slate-600">

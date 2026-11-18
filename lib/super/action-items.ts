@@ -13,7 +13,8 @@ export interface SuperActionItem {
     | "TICKET_OVERDUE_24H"
     | "TENANT_EXPIRING_SOON"
     | "TENANT_TRIAL_EXPIRING"
-    | "DATA_REQUEST_PENDING";
+    | "DATA_REQUEST_PENDING"
+    | "DSR_OVERDUE";
   priority: ActionItemPriority;
   tenantId: string | null;
   tenantName: string | null;
@@ -182,6 +183,39 @@ export async function listSuperActionItems(now: Date = new Date()) {
         targetHref: `/super/tenants/${t.id}`,
       });
     }
+  }
+
+  // 6. Overdue DSRs (§28.11)
+  const overdueDsrs = await db
+    .select({
+      id: schema.dataSubjectRequests.id,
+      tenantId: schema.dataSubjectRequests.tenantId,
+      tenantName: schema.tenants.name,
+      requesterName: schema.dataSubjectRequests.requesterName,
+      type: schema.dataSubjectRequests.type,
+      dueAt: schema.dataSubjectRequests.dueAt,
+      createdAt: schema.dataSubjectRequests.createdAt,
+      status: schema.dataSubjectRequests.status,
+    })
+    .from(schema.dataSubjectRequests)
+    .leftJoin(schema.tenants, eq(schema.dataSubjectRequests.tenantId, schema.tenants.id))
+    .where(lt(schema.dataSubjectRequests.dueAt, now.toISOString()))
+    .orderBy(asc(schema.dataSubjectRequests.dueAt))
+    .limit(20);
+
+  for (const dsr of overdueDsrs) {
+    if (dsr.status !== "PENDING" && dsr.status !== "IN_PROGRESS") continue;
+    items.push({
+      id: `dsr_overdue_${dsr.id}`,
+      sourceType: "DSR_OVERDUE",
+      priority: "KHAN",
+      tenantId: dsr.tenantId,
+      tenantName: dsr.tenantName ?? null,
+      description: `Yêu cầu dữ liệu (${dsr.type}) của ${dsr.requesterName} đã quá hạn (${dsr.dueAt.slice(0, 10)})`,
+      createdAt: dsr.createdAt,
+      actionLabel: "Xử lý DSR",
+      targetTab: "compliance",
+    });
   }
 
   // Sort: KHAN first, then oldest createdAt first

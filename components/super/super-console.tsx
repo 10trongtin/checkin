@@ -7,6 +7,7 @@ import { formatVietnamTimestamp } from "@/lib/format/datetime";
 import { OverviewSection, SuperTabKey } from "./overview-section";
 import { PlansSection, GlobalAccountsSection } from "./plans-accounts-sections";
 import { OpsSection, ComplianceSection } from "./ops-compliance-sections";
+import { ProactiveAlertsBell, ProactiveAlertRulesPanel } from "./proactive-alerts-panel";
 import { CommsSection, BreakGlassSection } from "./comms-breakglass-sections";
 import { SystemTemplatesSection } from "./templates-branding-section";
 import { EventsSection } from "./events-section";
@@ -1045,6 +1046,7 @@ export function SuperConsole({
                   Ctrl+K
                 </kbd>
               </button>
+              <ProactiveAlertsBell />
 
               <button
                 type="button"
@@ -1545,6 +1547,28 @@ export function SuperConsole({
                             className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 cursor-pointer"
                           >
                             Đổi gói
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const baseMs = t.planExpiresAt
+                                ? Math.max(Date.now(), new Date(t.planExpiresAt).getTime())
+                                : Date.now();
+                              const nextIso = new Date(baseMs + 7 * 86400 * 1000).toISOString();
+                              const res = await fetch(`/api/super/tenants/${t.id}`, {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ planExpiresAt: nextIso }),
+                              });
+                              if (res.ok) {
+                                setFeedback({ type: "ok", message: `Đã gia hạn +7 ngày cho ${t.name}` });
+                                await loadTenants();
+                              }
+                            }}
+                            className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-semibold hover:bg-emerald-100 cursor-pointer"
+                            title="Gia hạn thêm 7 ngày"
+                          >
+                            +7d
                           </button>
                           {t.status === "ACTIVE" ? (
                             <button
@@ -2277,6 +2301,7 @@ export function SuperConsole({
         </form>
       )}
 
+      {activeTab === "settings" && <ProactiveAlertRulesPanel />}
       {activeTab === "settings" && <SystemTemplatesSection onFeedback={setFeedback} />}
 
       {/* TAB 3: PLAN CATALOG (Group 3 — §10.8) */}
