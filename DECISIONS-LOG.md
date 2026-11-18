@@ -1,394 +1,87 @@
-# DECISIONS-LOG.md — Nhật ký quyết định & mặc định áp dụng (SPEC FINAL)
-
-Mọi điểm dùng giá trị mặc định khoá cứng ở mục **F.3 / §16 / §27** hoặc cần ghi nhận trạng thái đầu vào ở **Task T0** đều được ghi tại đây. Đổi quyết định là đổi cấu hình / biến môi trường / seed, không sửa nhánh logic trái spec.
-
----
-
-## 1. Các quyết định chốt tại Task T0 (F.3, F.4, §14 bước 0, §27)
-
-| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
-|---|---|---|
-| Domain chính & SaaS root domain | Đọc từ `APP_BASE_URL`; SaaS root mặc định `checkin.picity.vn` qua `SAAS_ROOT_DOMAIN` | F.3, §13, §16 #1 & #8 |
-| Lộ trình SaaS | Ship single-tenant trước (`SAAS_ENABLED=false`); DB có `tenants`, `event_domains`, cột `tenantId` và RLS ngay từ migration đầu tiên | F.3, §9.1, §17.3 |
-| Vùng chạy Vercel Function (Vercel region) | Chọn `sin1` (Singapore) để đặt gần Supabase Postgres region Singapore (`ap-southeast-1`), giảm độ trễ cho check-in (< 1s) và LCD (≤ 2s) | F.3, F.4 (T0), §5 |
-| Hàng đợi việc nặng (Queue) | Chốt dùng bảng `jobs` trong Supabase Postgres + Vercel Cron (`CRON_SECRET`); **không** dùng Inngest ở Phase 1 | F.3, F.4 (T0), §5, §13 |
-| Provider quản lý domain & SSL (SaaS Nấc 2) | `DOMAIN_PROVIDER=VERCEL` (Vercel Domains API) | F.3, §5, §13, §16 #9 |
-| Giới hạn custom domain của gói Vercel | Chưa bật SaaS Nấc 2 ở Phase 1 khởi đầu (`SAAS_ENABLED=false`); khi bật Nấc 2 (T10) phải đối chiếu hạn mức domain trên gói Vercel thực tế của đội vận hành trước khi thêm domain khách | F.2 (4), F.4 (T0), §5 |
-| Bộ Agent Skills tối thiểu (§27.2) | Cài đúng 2 skill bắt buộc vào `.agents/skills/` trong repo và commit vào Git: (1) `frontend-design` (từ `anthropics/skills`, hướng thẩm mỹ chính duy nhất cho T3/T6); (2) `web-design-guidelines` (từ `vercel-labs/agent-skills`, chỉ dùng rà soát giao diện ở T8) | F.3, F.4 (T0), §27.2, §27.3 |
-| Playwright MCP (§27.2) | Khai đúng bản chất là **MCP server** (gói `@playwright/mcp`), **không phải skill**; chỉ dùng để mở trình duyệt thật kiểm tra ở T5 và T8 | F.3, §15, §27.2, §27.3 |
-| Skill `shadcn` (§27.4) | **Không dùng** skill `shadcn` và không khoá bắt buộc shadcn/ui ở T0; giữ giao diện đơn giản theo §18 và chủ động kiểm soát markup/CSS theo branding đã phân giải (§19.3) | F.3, F.4 (T0), §27.4 |
-| Skill thẩm mỹ tuỳ chọn thêm (§27.4) | **Không thêm** bất kỳ skill tuỳ chọn nào (`impeccable`, `taste-skill`, `ui-ux-pro-max-skill` đều không cài); chỉ dùng duy nhất `frontend-design` làm hướng thẩm mỹ để tránh xung đột hướng dẫn | F.3, F.4 (T0), §27.4 |
-| Ưu tiên Spec so với Skill (§27.5) | Đã đọc kiểm tra `.agents/skills/frontend-design/SKILL.md` và `.agents/skills/web-design-guidelines/SKILL.md` ngay sau khi cài (§27.3 bước 3). Ghi nhận các hướng dẫn trong `frontend-design/SKILL.md` bị **bỏ qua** vì trái SPEC FINAL: (a) tự chọn bảng màu/font khác biệt hoặc "take aesthetic risk" (dòng 9, 21) → bị ghi đè bởi branding đã phân giải §19.3 (mặc định navy `#0A2969`, electric blue, cyan, font hệ thống / Be Vietnam Pro, fallback sans-serif); (b) tự đề xuất chủ đề và dừng hỏi lại khách hàng (dòng 13) → bị ghi đè bởi F.2 (không dừng hỏi lại); (c) tránh bố cục "big number with a small label" hoặc thêm animation/live demo ở hero (dòng 17, 32) → bị ghi đè bởi §18.10 (Dashboard bắt buộc hiện 3 số lớn đầu màn hình + 1 nút "Xuất Excel"), §19.4.2 (thứ tự 6 section cố định của Landing) và §18 / §27.5 (không thêm trang trí làm form, Wizard, màn lễ tân khó dùng); (d) nhãn nút bấm giữ nguyên theo đúng quy định tiếng Việt ở §6.2, §8.1, §10.3, §18.2, §18.8, §18.10 | F.2, F.5, §27.3, §27.5 |
-
----
-
-## 2. Toàn bộ mặc định F.3 đang áp dụng
-
-1. **ESP / fromEmail:** Hỗ trợ cấu hình động `SMTP`, `RESEND`, `SENDGRID`, `SES` qua Admin (§10.5) với 3 ô tách biệt `fromName`, `fromEmail`, `replyTo`; không hard-code nhà cung cấp hay địa chỉ gửi.
-2. **Hai mức gửi Email (§10.5):** Mặc định Mức 1 (gửi từ địa chỉ mặc định của hệ thống); chỉ chuyển sang Mức 2 (tên miền riêng) khi SPF, DKIM và DMARC đều đạt và DMARC khớp tên miền gửi; ghi domain thực tế vào `email_logs.fromDomain`.
-3. **Tên miền gửi mới (§10.5):** Bắt buộc DMARC đạt trước khi gửi lớn; đợt đầu chỉ gửi nhóm thử nhỏ, sau đó gửi tăng dần theo lô qua hàng đợi `jobs`.
-4. **Sự kiện & Sàn đầu tiên:** Không hard-code vào code hay migration; nạp qua seed cấu hình mẫu ở Dev và qua Wizard / cấu hình ngoài repo khi vận hành thật.
-5. **Loại sự kiện (Preset §25.1):** Đúng 3 bộ cấu hình mặc định `LE_MO_BAN`, `THAM_QUAN_NHA_MAU`, `SU_KIEN_MO`; chỉ chép cấu hình lúc tạo sự kiện, code nghiệp vụ tuyệt đối không rẽ nhánh theo `presetKey`.
-6. **Loại người tham dự (§25.2):** Mặc định 5 loại `SALE`, `KHACH`, `VIP`, `NHAN_SU`, `DOI_TAC`; `VIP` và `NHAN_SU` không cho người đăng ký tự chọn trên form công khai.
-7. **Cách đăng ký (§25.4):** Một trường duy nhất `registrationMode` (`OPEN` / `APPROVAL` / `INVITE_ONLY`); vé và QR chỉ sinh khi đăng ký chuyển sang `REGISTERED`.
-8. **Khung giờ (§25.3):** `slotsEnabled` theo cấu hình sự kiện; bật thì mỗi đăng ký gắn đúng 1 `timeSlotId` và kiểm tra sức chứa khung giờ.
-9. **Sức chứa 4 lớp nguyên tử (§25.5):** Toàn sự kiện và khung giờ tính theo số người (`1 + plannedGuestCount`); hạn mức Sàn (`agencies.quota`) và hạn mức loại khách (`attendee_types.quota`) tính theo số đăng ký; kiểm tra nguyên tử trong transaction ở server.
-10. **Người đi cùng & đăng ký tại quầy (§25.6):** Khai `plannedGuestCount` (0–10) khi đăng ký; check-in tự tính `checkedInPartySize = 1 + plannedGuestCount` (bỏ `actualGuestCount` khỏi DB và luồng quét/tra tay; BTC/Admin sửa số sau check-in qua `/update-party-size` bắt buộc lý do + ghi audit `registration.party_size.change`); lễ tân có luồng đăng ký tại quầy (`WALK_IN`).
-11. **Nhắc lịch tự động (§25.7):** Đọc từ `events.reminderConfig` (nhà mẫu: 24h + 3h; lễ mở bán: 24h; sự kiện mở: tắt); chống gửi trùng mốc bằng `jobs.dedupeKey` và `email_logs.reminderOffsetHours`.
-12. **Đẩy dữ liệu ra ngoài (§25.8):** Tối đa 1 URL HTTPS mỗi sự kiện (`event_integrations`), thử lần đầu trong vòng 5 phút qua hàng đợi, ký HMAC, khử trùng bằng `dedupeKey`; mặc định sự kiện tham quan nhà mẫu hướng dẫn đẩy vào Google Sheets qua mẫu Apps Script trong `integration-templates/`.
-13. **Đồng ý dữ liệu cá nhân (§25.9):** Checkbox riêng từng mục đích (`EVENT_PROCESSING` bắt buộc, `LCD_DISPLAY` tuỳ chọn, `MARKETING` tuỳ chọn), tuyệt đối không tích sẵn, lưu bằng chứng vào `registration_consents`; chưa đồng ý `LCD_DISPLAY` thì màn chào LCD chỉ hiện avatar initials.
-14. **Dự phòng mất mạng Phase 1 (§25.10):** Xuất danh sách in theo Sàn + danh sách chỉ-đọc trên máy lễ tân + hướng dẫn 4G dự phòng + đối soát giấy sau khi có mạng; không làm quét offline đồng bộ hay quét đa điểm ở Phase 1.
-15. **Thời lượng màn chào LCD (§10.2):** Mặc định 10 giây, Admin chỉnh được trong khoảng 5–30 giây.
-16. **Giữ & xoá dữ liệu (§21):** Phase 1 không có job tự xoá; chỉ chuyển `ARCHIVED` hoặc xoá theo lệnh rõ ràng của Admin có ghi `audit_logs` và xoá file tương ứng trên Storage.
-17. **Tra cứu vé công khai bằng SĐT:** Không làm ở Phase 1 (F.3, §16 #7).
-18. **Hạn mức gói SaaS (§17.9):** Áp dụng theo bảng `INTERNAL` / `STANDARD` / `PREMIUM` / `CUSTOM` và ghi đè qua `tenants.planLimits`; kiểm tra ở server, không thu tiền tự động trong hệ thống.
-19. **Thư viện mẫu thiệp (§19.2, §22):** Seed đúng 4 mẫu hệ thống (`navy-sang-trong`, `hien-dai-cyan`, `toi-gian`, `le-hoi`), mặc định `navy-sang-trong`; Phase 1 không làm mẫu riêng của tenant.
-20. **Bản đồ trên Landing (§19.4):** Không dùng API key; Admin dán `mapEmbedUrl`, nếu trống thì hiển thị địa chỉ chữ và nút mở bản đồ ngoài.
-21. **Nhúng form vào trang của khách (§26):** Mặc định `embedConfig.enabled = false`, `allowedOrigins = []`; chỉ mở khi có ít nhất 1 origin hợp lệ (khớp chính xác, cấm `*`); cấp 2 đoạn mã (iframe và `/embed.js`); `postMessage` chỉ gửi `eventSlug` + `height`/`outcome`, không gửi bất kỳ dữ liệu cá nhân nào.
-
----
-
-## 3. Trạng thái 4 điều kiện dừng (F.2 & F.8) kiểm tra tại Task T0
-
-| # | Điều kiện dừng theo F.2 / F.8 | Trạng thái hiện tại | Ảnh hưởng tới lộ trình |
-|---|---|---|---|
-| 1 | Project Supabase **Dev + Production ở region Singapore (`ap-southeast-1`)** và nối MCP vào Dev (`read_only=true`) | **ĐÃ ĐẠT:** Tổ chức `trongtin` (`vercel_icfg_BEmkmB1qL6wS1n3WwW4Vr5vo`) đã có đủ 2 project ở region **Singapore (`ap-southeast-1`)** trạng thái `ACTIVE_HEALTHY`: (a) **Dev:** `checkin-dev` (`ref: mcokmxfcpbfdlqapwsov`) — đã kiểm tra đọc schema qua MCP thành công (`public`: 0 bảng, `migrations`: 0, `auth`: 27 bảng hệ thống, `storage`: 9 bảng hệ thống / 0 bucket); (b) **Production:** `checkin-prod` (`ref: jnttnlqxqnscwiilqgop`) — giữ nguyên trống, tuyệt đối không dùng MCP ghi vào Production (§20.3). Khuyến nghị người phụ trách khoá cứng `?project_ref=mcokmxfcpbfdlqapwsov&read_only=true` trong `mcp_config.json` theo §20.2 bước 3. | Đủ điều kiện qua T0 và sẵn sàng làm T1–T3. |
-| 2 | **ESP + `fromEmail` thật** để kiểm chứng gửi email thật (phần chữ + một PNG đính kèm, không ảnh inline) ở Task T4 | **CHƯA CẤP:** Chưa có thông tin ESP thật và địa chỉ `fromEmail` thật. | Không chặn T1–T3 (code qua cấu hình động), nhưng **bắt buộc phải có trước khi thực hiện và nghiệm thu Task T4** (F.2, F.8). |
-| 3 | **Sự kiện đầu tiên + danh sách Sàn chính thức** (và văn bản đồng ý §25.9 đã được pháp chế duyệt) | **CHƯA CẤP:** Chưa có dữ liệu sự kiện/Sàn thật và văn bản pháp chế duyệt. | Không chặn T1–T3 (dùng seed mẫu có đánh dấu mẫu theo §22), nhưng **bắt buộc phải có trước khi mở sự kiện thật / nghiệm thu cuối** (F.2, F.7, F.8). |
-| 4 | **Giới hạn custom domain của gói Vercel** | **ĐÃ RÕ TRẠNG THÁI:** Phase 1 khởi đầu chạy `SAAS_ENABLED=false` (single-tenant trên domain chính), chưa dùng custom domain của khách cho tới Task T10. Khi mở T10 sẽ kiểm tra số lượng domain trống trên gói Vercel của đội vận hành. | Không chặn T0–T9. |
-
----
-
-## 3. Các quyết định chốt tại Task T1 (§22, §24, F.4)
-
-| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
-|---|---|---|
-| Đánh dấu sự kiện mẫu trong DB | Lưu cờ `isSample: true` trong cột JSONB `events.formConfig` (đồng thời đặt slug `mau-picity-sky-park` và tên có chữ `[MẪU]`). Không thêm cột ngoài §9.1. Mọi query đếm nghiệp vụ/Dashboard và kiểm tra hạn mức gói SaaS loại sự kiện mẫu bằng điều kiện `COALESCE((events.form_config->>'isSample')::boolean, false) = false` | §18.4, §22 mục 4 |
-| Kết nối DB & RLS đa lớp | App chạy qua Supabase Pooler (IPv4 `aws-1-ap-southeast-1.pooler.supabase.com:5432/6543`). Runtime query nghiệp vụ thực hiện trong transaction với `SET LOCAL ROLE checkin_app` (role không có `BYPASSRLS`) và `set_config('app.current_tenant_id', ...)`. Mọi query tầng code vẫn bắt buộc lọc `where(eq(table.tenantId, tenantId))` theo §12.6 | §9.2, §12.6, §17.3 |
-| Idempotency của Seed | Seed script (`scripts/seed.ts`) kiểm tra và ghi đè an toàn (upsert/idempotent) theo các khoá duy nhất: `tenants.slug`, `users.email`, `invitation_templates.key`, `events.slug`, `attendee_types.(eventId, code)`, `agencies.(tenantId, eventId, name)` | §22 |
-| Bộ 4 mẫu thiệp hệ thống | Seed đúng 4 mẫu: `navy-sang-trong`, `hien-dai-cyan`, `toi-gian`, `le-hoi` với cấu hình bố cục, màu sắc, font Be Vietnam Pro/hệ thống, không in SĐT/Email | §19.2, §22 mục 2 |
-| Bộ 3 preset sự kiện hệ thống | Seed cấu hình cho `LE_MO_BAN`, `THAM_QUAN_NHA_MAU`, `SU_KIEN_MO` và 5 loại người tham dự mặc định (`SALE`, `KHACH`, `VIP`, `NHAN_SU`, `DOI_TAC`) | §25.1, §25.2, §25.11 |
-
----
-
-## 4. Các quyết định chốt tại Task T2 (§7, §8.2, F.4)
-
-| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
-|---|---|---|
-| Bảng mã vé ngẫu nhiên (§7.1) | Bộ 31 ký tự `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (loại bỏ hoàn toàn các ký tự dễ nhầm `0, O, 1, I, L`), sinh bằng CSPRNG `crypto.randomInt`, định dạng `<PREFIX>-<RANDOM>` (mặc định tiền tố `PCT`, độ dài ngẫu nhiên 6 ký tự) | §7.1 |
-| Chữ ký HMAC-SHA256 (§7.2) | Chuỗi ký `ticketCode + "." + eventId` với secret key `TICKET_SIGNING_SECRET`, định dạng Base64URL không padding, lấy đúng 32 ký tự đầu. So sánh hằng-thời-gian `crypto.timingSafeEqual` trước khi tra DB | §7.2 |
-| Cấu trúc QR & Bảo mật dữ liệu cá nhân | URL ký số `https://<domain>/checkin/verify?t=<ticketCode>&s=<signature>`. Tuyệt đối không chứa họ tên, SĐT, Email trong QR payload. Mức sửa lỗi M, kích thước tối thiểu 480x480 px, quiet zone 4 module | §7.2 |
-| Engine render thiệp PNG ở server | Dùng `satori` + `@resvg/resvg-js` kết hợp font `Be Vietnam Pro` (Regular 400 + Bold 700) nhúng cục bộ trong `assets/fonts/`. Tạo ảnh PNG 1080x1350 px (4:5) chuẩn nét, hỗ trợ đầy đủ tiếng Việt có dấu, không tốn tài nguyên chạy Chromium headless | §8.2, §19.2, §19.3 |
-| Quy ước tên file thiệp mời | Cố định `Thiep-moi-<ticketCode>.png` (không dấu, không họ tên) cho cả API tải về và file đính kèm email | §8.2 |
-| Phân giải Branding Form & Landing | Tuân thủ thứ tự ưu tiên: `event.brandOverride` -> `tenant.brandConfig` -> mặc định Navy `#0A2969` / Cyan `#00D2D3`. Thẩm mỹ theo `frontend-design` nhưng spec branding luôn thắng | §19.3, §27.5 |
-| Cơ chế bảo vệ khung (CSP) bản nhúng | Route `/e/[slug]/embed` áp dụng `frame-ancestors 'self' <allowedOrigins>` khi bật; cấm tuyệt đối `*`. Mọi route khác (landing, thiệp, admin) cố định `frame-ancestors 'none'` | §26.3 |
-| Giao thức postMessage nhúng | Gửi đúng 3 sự kiện: `picity:embed:ready`, `picity:embed:height`, `picity:registration:submitted`. Không gửi PII (chỉ `eventSlug` và `outcome`), không phát khi trùng SĐT hoặc lỗi nhập liệu | §26.6 |
-| Sức chứa 4 lớp nguyên tử | Kiểm tra trong cùng transaction: Sự kiện (tính số người 1 + đi cùng), Khung giờ (số người), Sàn (số đăng ký), Loại người tham dự (số đăng ký) | §25.5 |
-| Chế độ duyệt & danh sách mời | Ở `APPROVAL` và `INVITE_ONLY`, nộp form vào `PENDING_APPROVAL`, không sinh mã vé / QR / thiệp / email cho tới khi BTC duyệt | §25.4 |
-| Checkbox đồng ý dữ liệu cá nhân | 3 ô riêng biệt: `EVENT_PROCESSING` (bắt buộc), `LCD_DISPLAY` (tuỳ chọn), `MARKETING` (tuỳ chọn). Mặc định không tích sẵn; lưu vết đầy đủ vào `registration_consents` | §25.9 |
-
----
-
-## 5. Các quyết định chốt tại Task T4 (§8, §10.5, §19.1, §25.4, §25.7, §25.8, F.4)
-
-| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
-|---|---|---|
-| Kiến trúc Hàng đợi & Xử lý nền (Queue Worker) | Dùng bảng `jobs` trong PostgreSQL kết hợp Cron trigger (`/api/cron/jobs` bảo vệ bởi `CRON_SECRET`). Khử trùng việc trùng lặp bằng `dedupeKey` duy nhất. Xử lý các job type: `RENDER_INVITATION`, `SEND_EMAIL`, `SEND_REMINDER`, `PUSH_REGISTRATION`, `IMPORT_INVITES` với cơ chế khóa hàng nguyên tử (`FOR UPDATE SKIP LOCKED`) và exponential backoff khi lỗi | §5, §8, §9.1 |
-| Bộ chuyển đổi Email đa nhà cung cấp (ESP Adapters) | Hỗ trợ động 4 nhà cung cấp qua cấu hình: `SMTP` (Nodemailer), `RESEND` (Resend REST API), `SENDGRID` (SendGrid Mail Send API), `SES` (AWS Simple Email Service via SMTP/REST), cùng `MOCK` cho môi trường kiểm thử tự động. Quản lý thông tin bảo mật (API keys, SMTP password) bằng mã hoá đối xứng AES-256-GCM với `APP_ENCRYPTION_KEY` | §10.5 |
-| Cơ chế phân giải Cấu hình Email 2 mức | Mức 1 (mặc định / fallback): Gửi từ domain hệ thống (`fromEmail` hệ thống). Mức 2: Chỉ áp dụng khi sự kiện có domain riêng đã qua kiểm chứng SPF/DKIM/DMARC. Ghi nhận chính xác domain thực tế gửi thư vào `email_logs.fromDomain` | §8.4, §10.5, §17.6 |
-| Cấu trúc email thiệp mời (§19.1, quyết định mới nhất) | Mọi email thiệp mời `INVITATION` gồm phần chữ trong thân thư và đúng một tệp PNG đính kèm `Thiep-moi-<ticketCode>.png`; không nhúng ảnh thiệp inline. Nếu thiếu file thiệp đính kèm, hệ thống ghi trạng thái `FAILED` vào `email_logs`, tuyệt đối không gửi thư thiếu đính kèm | §8.4, §19.1, quyết định 2026-11-18 |
-| Luồng Duyệt & Từ chối đăng ký (§25.4, API #28) | Duyệt (`approveRegistration`): Chuyển trạng thái sang `REGISTERED`, sinh mã vé + chữ ký HMAC, xếp hàng công việc `RENDER_INVITATION`, `SEND_EMAIL`, và `PUSH_REGISTRATION`. Từ chối (`rejectRegistration`): Chuyển sang `REJECTED`, giải phóng toàn bộ số chỗ đã giữ trong cùng transaction, gửi email thông báo từ chối nếu `events.notifyOnRejection` bật | §25.4, §25.5 |
-| Quét nhắc lịch tự động định kỳ (§25.7) | Quét định kỳ các sự kiện đang mở dựa trên `events.reminderConfig` (ví dụ 24h, 3h). Chống gửi trùng tuyệt đối bằng `jobs.dedupeKey` (`reminder:<eventId>:<offsetHours>`) và khoá `(registrationId, reminderOffsetHours)` trong `email_logs` | §25.7 |
-| Đẩy dữ liệu ra ngoài (Outbound Webhook Push §25.8) | Đẩy dữ liệu đăng ký qua HTTPS POST kèm chữ ký số HMAC-SHA256 (`X-Picity-Signature`, `X-Picity-Event`, `X-Picity-Delivery`). Tự động thử lại 3 lần và ghi nhận toàn bộ lịch sử vào bảng `integration_deliveries`. Cung cấp mẫu tiếp nhận Google Apps Script tại `integration-templates/google-sheets-push.js` | §25.8 |
-| Trạng thái điều kiện dừng F.2 (2) / F.8 | Đã hoàn thành toàn bộ hệ thống email engine, queue worker, approval flow, reminder scheduler và webhook. Chưa có ESP thật và địa chỉ `fromEmail` thật từ người phụ trách; hệ thống đã được kiểm thử tự động toàn diện qua Mock provider với 100% test PASS (64/64 tests). Sẵn sàng chuyển sang ESP thật ngay khi được cấp credentials qua cấu hình `.env` hoặc Admin settings | §F.2 (2), §F.8, Line 101 |
-
----
-
-## 6. Các quyết định chốt tại Task T5 (§7.3–§7.4, §10.1–§10.2, §25.2, §25.6, §25.10, §27, F.4)
-
-| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
-|---|---|---|
-| Check-in nguyên tử & Xung đột đồng thời | Cập nhật `checkedInAt = NOW()` trong điều kiện `WHERE "checkedInAt" IS NULL`. Khi 2 máy quét đồng thời cùng 1 vé tại cùng millisecond, đúng 1 request thành công `SUCCESS`, request còn lại nhận `ALREADY_CHECKED_IN` kèm chính xác giờ check-in của lần quét thắng | §7.3, §7.4 |
-| Gộp 3 trạng thái hiển thị Lễ tân | Trên màn hình lễ tân, 5 mã kỹ thuật được gộp hiển thị thành 3 trạng thái chữ lớn + màu rõ rệt (§18.9): (1) Xanh lá — `ĐÃ CHECK-IN`, tự ẩn sau 2s để quét tiếp; (2) Vàng — `ĐÃ CHECK-IN RỒI` kèm giờ lần đầu, giữ panel tới khi lễ tân chạm đóng; (3) Đỏ — `MÃ KHÔNG HỢP LỆ` / Hết hạn / Khác sự kiện, giữ panel tới khi lễ tân chạm đóng | §10.1, §18.9 |
-| Nhãn loại người tham dự & Phân luồng | Chip màu đúng `colorHex` + tên loại + ghi chú phân luồng (`receptionNote`, ví dụ hộ tống VIP) hiển thị nổi bật trên panel lễ tân và danh sách tra tay để điều phối khách | §25.2, §10.1 |
-| Màn hình chào LCD & Độ trễ hiển thị | Kết nối thời gian thực qua Server-Sent Events (SSE) `/api/lcd/[eventId]/stream` kết hợp cơ chế polling dự phòng `/api/lcd/[eventId]/state`. Đo kiểm bằng trình duyệt thật Playwright đạt độ trễ 912ms (đáp ứng xuất sắc chỉ tiêu ≤ 2 giây) | §10.2 |
-| Bảo mật Màn hình LCD | Xác thực bằng `token` riêng trong `events.lcdConfig.token`; token sai lập tức hiển thị màn hình đen kèm thông báo "Sai token hiển thị". Tuyệt đối **không dùng service role key** ở trình duyệt | §10.2, §12.6 |
-| Quyền riêng tư ảnh trên LCD (§25.9) | Người tham dự chưa cấp quyền `LCD_DISPLAY` (`granted = false` trong `registration_consents`) thì LCD trả về `avatarUrl = null` và tự động hiển thị avatar initials (chữ cái đầu) thay vì ảnh đại diện thật; họ tên vẫn hiển thị trang trọng | §10.2, §25.9 |
-| Tra cứu tay 2 bước (API #7) | Bước 1 (tra cứu): Nhập mã vé hoặc SĐT, trả về thông tin đối chiếu với SĐT đã che 4 số giữa (`090****899`). Bước 2 (xác nhận): Lễ tân đối chiếu giấy tờ rồi bấm "Xác nhận check-in", ghi nhận `checkinMethod = 'MANUAL'` | §10.1, API #7 |
-| Đăng ký tại quầy (Walk-in §25.6, API #29) | Dành riêng cho tài khoản lễ tân: bỏ qua hạn chót và trạng thái sự kiện, không áp dụng chế độ duyệt hay danh sách mời (vào thẳng `REGISTERED` / `CHECKED_IN`). Cho phép để trống email nếu khách không có. Kiểm tra sức chứa 4 tầng, nếu vượt bắt buộc lễ tân phải tick xác nhận vượt + ghi lý do và ghi `audit_logs` | §25.6, API #29 |
-| Bộ dự phòng mất mạng (§25.10, API #31) | Cung cấp danh sách chỉ-đọc phân nhóm theo Sàn / Khung giờ / Loại khách, xuất định dạng HTML in ấn chuẩn khổ A4 ngang (`format=print`) kèm các ô đánh dấu giấy và cảnh báo chốt số liệu | §25.10, API #31 |
-| Kiểm chứng Playwright trình duyệt thật (§27) | Đã chạy kiểm thử tự động toàn diện trên Chromium thật với kịch bản: Mở LCD -> Quét vé trên tab Lễ tân -> Màn LCD chuyển sang màn chào trong 912ms -> Tra cứu tay 2 bước -> Modal mất mạng. Kết quả 100% PASS | §27, F.4 |
-
----
-
-## 7. Các quyết định chốt tại Task T6 (§10.3–§10.5, §15, §18, §19, §25, §26, F.4)
-
-| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
-|---|---|---|
-| Wizard 5 bước tạo sự kiện (§10.3, §25.1) | Phân tách 5 bước: (1) Preset & Thông tin cơ bản, (2) Biểu mẫu, Sàn & Sức chứa, (3) Mẫu thiệp, Nhắc lịch & Đẩy dữ liệu, (4) LCD & Vận hành quầy, (5) Kiểm tra & Mở đăng ký. Chép cấu hình ban đầu từ 3 presets (`LE_MO_BAN`, `THAM_QUAN_NHA_MAU`, `SU_KIEN_MO`), tuyệt đối không rẽ nhánh logic nghiệp vụ theo `presetKey` | §10.3, §25.1 |
-| Khóa mẫu thiệp khi có người đăng ký (§19.2) | Khi sự kiện đang mở (`status = 'OPEN'`) và đã có ít nhất 1 lượt đăng ký (`registrationsCount > 0`), API #10 từ chối đổi `templateId` với mã lỗi `422 TEMPLATE_LOCKED`. Khi còn ở trạng thái `DRAFT` hoặc chưa có đăng ký nào, cho phép thay đổi mẫu thiệp bình thường | §19.2, §15 |
-| Nhân bản sự kiện (Clone Event §10.3) | Sao chép toàn bộ cấu hình sự kiện, biểu mẫu, thương hiệu, LCD, danh sách Sàn, loại người tham dự và khung giờ sang sự kiện mới với tên `Bản sao - <Tên cũ>` và trạng thái `DRAFT`. Tuyệt đối **không sao chép** dữ liệu đăng ký (`registrations`), danh sách mời (`invite_entries`), việc hàng đợi hay lịch sử gửi | §10.3, §15 |
-| Nhập danh sách mời qua Excel (API #27, §25.4) | Hỗ trợ tải file mẫu `.xlsx` và nhập file Excel với các cột `Họ và tên`, `Số điện thoại`, `Email`, `Tên sàn`, `Ghi chú`. Chuẩn hóa SĐT về định dạng 10 số đầu 0, bỏ qua các dòng trùng SĐT đã có trong sự kiện hoặc trùng trong chính file nhập, báo cáo chi tiết số dòng thành công/thất bại và lý do | §25.4, API #27 |
-| Bảng điều khiển & 3 số lớn (§10.4, §18.10) | Hiển thị 3 số lớn ở đầu màn hình: **Đã đăng ký / Đã đến / Chưa đến**. Báo cáo theo Sàn thống kê chi tiết từng Sàn kèm tỷ lệ tham dự tính theo công thức: `Đã đến ÷ Đã đăng ký × 100` (làm tròn 1 chữ số thập phân; hiển thị `--` khi chưa ai đăng ký), kết thúc bằng dòng **Tổng** tổng hợp toàn sự kiện | §10.4, §18.10 |
-| Xuất dữ liệu Excel 2 sheet 1-click (API #13, §10.4) | 1 nút bấm "Xuất Excel" tạo file `.xlsx` gồm đúng 2 sheet: (1) Sheet `Đăng ký`: 15 cột đầy đủ thông tin từ mã vé, họ tên, SĐT, email, sàn, loại khách, người đi cùng, trạng thái, check-in, đến nguồn đăng ký; (2) Sheet `Báo cáo theo Sàn`: tổng hợp theo Sàn và dòng Tổng cuối cùng | §10.4, API #13 |
-| Nút "Chạy thử 1 lượt" (Dry Run §10.3, §18.8) | Thực hiện quy trình tự động 4 bước nội bộ: (1) Tạo lượt đăng ký thử nghiệm (gắn cờ `isTest: true`), (2) Kiểm tra kết nối gửi email và render thiệp mẫu, (3) Quét mã QR xác thực chữ ký HMAC và ghi nhận check-in thử, (4) Kiểm tra sẵn sàng của kênh hiển thị LCD. Dữ liệu thử nghiệm được dọn dẹp sạch sẽ sau khi hoàn tất kiểm tra | §10.3, §18.8 |
-| Cấu hình Email Admin 3 ô tách biệt (§10.5, API #15) | Tách biệt hoàn toàn 3 trường thông tin: `fromName` (Tên hiển thị người gửi), `fromEmail` (Địa chỉ email gửi), `replyTo` (Địa chỉ email phản hồi). Mật khẩu SMTP và API Key được mã hoá đối xứng AES-256-GCM. Cung cấp tính năng gửi email thử nghiệm xác nhận kết nối trước khi lưu | §10.5, API #15 |
-| Nhúng form vào website ngoài (§26, API #32) | Mặc định tắt; chỉ kích hoạt khi người dùng cấu hình ít nhất 1 tên miền gốc hợp lệ (`allowedOrigins`). Từ chối tuyệt đối ký tự đại diện `*` hoặc danh sách rỗng. Cung cấp file thư viện nhúng 1 dòng `public/embed.js` hỗ trợ tự động co giãn chiều cao iframe và bắt sự kiện đăng ký thành công mà không lộ thông tin cá nhân | §26, API #32 |
-| Thẩm mỹ giao diện & Chuẩn mực từ ngữ (§18.2) | Tuân thủ định hướng thẩm mỹ `frontend-design` với bảng màu chuẩn navy Picity `#0A2969` / cyan `#00D2D3`. Tuyệt đối không dùng thư viện shadcn cồng kềnh. Không hiển thị các thuật ngữ kỹ thuật khó hiểu (UUID, DB, null, foreign key, token, JSON...) trên giao diện người dùng | §18.2, §19.3, §27 |
-
----
-
-## 8. Các quyết định chốt tại Task T7 (§11, §12, §15, §17.9, F.4)
-
-| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
-|---|---|---|
-| Phân quyền & Phân công sự kiện (§11) | Kiểm tra quyền nghiêm ngặt ở server trên mọi API (`requireRole`, `requireEventAccess`). Receptionist gọi API Admin bị 403; Viewer sửa dữ liệu bị 403; Event Manager (BTC) bị chặn xem/sửa Tab Tích hợp Email (403) và chỉ được thao tác trên các sự kiện được phân công trong bảng `event_assignments`. Admin có toàn quyền trên toàn bộ sự kiện trong tenant của mình | §11, §15 |
-| Bảo vệ Admin cuối cùng (§11) | Luôn duy trì ít nhất 1 Quản trị viên (Admin) active trong mỗi tenant. Hệ thống chặn tuyệt đối việc tự khoá (`isActive = false`), tự hạ quyền sang vai trò khác, hoặc xoá tài khoản của Admin cuối cùng với thông báo lỗi tiếng Việt rõ ràng và mã lỗi `LAST_ADMIN_CANNOT_BE_MODIFIED` / `LAST_ADMIN_CANNOT_BE_DELETED` | §11, §15 |
-| Hạn mức gói SaaS kiểm tra tại server (§17.9) | Áp dụng hạn mức gói (`INTERNAL`, `STANDARD`, `PREMIUM`, `CUSTOM` qua `tenants.planLimits`): (1) Chặn mở/tạo sự kiện vượt hạn mức OPEN (`422 PLAN_EVENT_LIMIT`), (2) Chặn tạo thêm tài khoản nội bộ vượt hạn mức (`422 PLAN_USER_LIMIT`), (3) Sức chứa đăng ký công khai áp dụng mức nhỏ hơn giữa `events.capacity` và hạn mức gói (`effectiveCapacity`) | §17.9, §15 |
-| Rate Limit & Chống dò mật khẩu Brute-force (§12.2, §12.3) | Giới hạn 60 request/phút/IP đối với trang thiệp (`/api/public/tickets/[ticketCode]`), 10 request/phút/IP đối với form đăng ký công khai (`/api/public/events/[slug]/register`). Tự động khoá tạm tài khoản 15 phút sau 5 lần đăng nhập thất bại liên tiếp | §12.2, §12.3, §15 |
-| Xoá vĩnh viễn đăng ký (Hard Delete §12.4) | Cung cấp API `DELETE /api/admin/registrations/[id]`: xoá toàn bộ dữ liệu đăng ký, tệp ảnh avatar và thiệp PNG trên Storage, bản ghi đồng ý `registration_consents`, giải phóng chỗ và ghi nhận lịch sử không thể hoàn tác vào `audit_logs` (`registration.delete`) | §12.4, §15 |
-| Phòng chống tấn công XSS (§12.1) | Toàn bộ dữ liệu người dùng nhập (`fullName`, tên Sàn, `ticketCode`, địa điểm, ghi chú) đều được escape HTML an toàn qua `escapeHtml` trước khi nội suy vào email HTML và render React. Tuyệt đối không dùng `dangerouslySetInnerHTML` với dữ liệu người dùng | §12.1, §15 |
-| Không rò rỉ Secret & Quét sạch kênh bị cấm (§12.2, §15, AGENTS.md) | API cấu hình email không bao giờ trả API key hoặc mật khẩu thật (chỉ trả `hasApiKey: boolean` và `••••••`). Kiểm tra tự động xác nhận 100% không chứa các chuỗi "zalo", "mini app", "zns", "oa id" trong bất kỳ API response hoặc giao diện nào | §12.2, §15, AGENTS.md |
-| Nhật ký hoạt động toàn diện (Audit Logs §9.1, §10.6, §12.4) | Ghi nhận chi tiết mọi hành vi quản trị quan trọng (`user.create`, `user.update`, `user.delete`, `event.create`, `event.clone`, `event.update`, `registration.delete`) vào bảng `audit_logs` kèm actorUserId, IP, đối tượng và dữ liệu thay đổi | §9.1, §10.6, §12.4 |
-| Xử lý lỗi toàn cục & Trang 404 thân thiện (§18.2) | Trang `app/not-found.tsx` và `app/error.tsx` thiết kế đồng bộ theo chuẩn thương hiệu Picity navy `#0A2969`, thông điệp tiếng Việt trang trọng, hướng dẫn người dùng quay về trang chủ hoặc thử lại, ẩn toàn bộ stack trace hoặc mã lỗi DB | §18.2 |
-
----
-
-## 9. Kiểm chứng ESP Brevo Free & Ghi nhận giới hạn Inline CID (§8, §19.1, T4)
-
-| Hạng mục | Kết quả & Quyết định | Căn cứ Spec |
-|---|---|---|
-| Adapter `BREVO` & Schema DB (`0005_add_brevo_email_provider.sql`) | Bổ sung giá trị enum `BREVO` vào `email_provider_type`, thêm `lib/email/providers/brevo.ts` gọi `POST https://api.brevo.com/v3/smtp/email` (`api-key`), chuẩn hoá biến môi trường `EMAIL_FALLBACK_*` khớp `.env.example`, và cập nhật `email_logs` chuyển trạng thái `QUEUED` -> `SENT` / `FAILED` theo từng lần gửi và retry | §8.3, §8.4, §13 |
-| Hỗ trợ đính kèm file thiệp PNG trên Brevo API v3 | **ĐẠT** — `POST /v3/smtp/email` nhận `attachment: [{ name, content }]` base64 (đã lọc bỏ bản sao `disposition: "inline"` để chỉ đính kèm 1 file `Thiep-moi-<ticketCode>.png` sạch, kích thước thật 80.940 bytes). Đã gửi thành công qua hàng đợi `jobs` tới hộp thư thật | §19.1 |
-| Giới hạn ảnh nhúng inline qua Brevo REST API v3 & Giải pháp HTTPS Vercel | **Đã giải quyết & Đạt 100% trên hộp thư thật:** Endpoint REST `/v3/smtp/email` của Brevo **không hỗ trợ thuộc tính `cid` / `contentId`** để liên kết `<img src="cid:invitation-preview">` với file đính kèm trong cùng request. Sau khi tích hợp Vercel qua MCP (`checkin-one-beta.vercel.app`, region `sin1`, `ssoProtection: preview`), `sendViaBrevo` tự động thay `cid:invitation-preview` bằng `https://<APP_BASE_URL>/api/public/tickets/<ticketCode>/image` (kiểm chứng thực tế vé `PCT-MAU-DASWDN` trả HTTP `200`, `Content-Type: image/png`, `95.881 bytes`) song song với file đính kèm PNG `Thiep-moi-<ticketCode>.png`. Người phụ trách đã xác nhận nhận đủ email thật với cả 3 phần §19.1 hiển thị hoàn chỉnh — **Task T4 PASS 100%** | §14 bước 4, §15, §19.1 |
-
----
-
-## 10. Kiểm chứng & Nghiệm thu Task T8 (§15, §26, §27)
-
-| Hạng mục | Kết quả & Trạng thái | Căn cứ Spec |
-|---|---|---|
-| Rà soát giao diện (`web-design-guidelines`, §27) | **ĐẠT** — Đã rà soát toàn bộ UI trong `app/` và `components/` theo quy tắc `web-design-guidelines`, cập nhật thêm phần bổ sung cho `app/login/page.tsx`, `components/admin/logout-button.tsx`, `app/admin/layout.tsx`, `app/admin/settings/email/page.tsx` trong `docs/T8-ui-review-web-design-guidelines.md`. Giữ nguyên branding `#0A2969` / `#00D2D3` và nhãn tiếng Việt | §18.2, §19.3, §27 |
-| Chống nhúng form trái phép bằng HTTP CSP `frame-ancestors` (§26.3) | **ĐẠT** — Tạo `lib/security/embed-csp.ts`, cập nhật `middleware.ts` trả HTTP header `Content-Security-Policy: frame-ancestors ...` (fail-closed `'none'`, loại bỏ `*`) và `X-Content-Type-Options: nosniff`; gỡ `<meta>` CSP vô hiệu ở `app/e/[eventSlug]/embed/page.tsx`. Kiểm chứng live Staging và local `next start` đều trả header `Content-Security-Policy` chuẩn và Chromium chặn origin ngoài (`http://localhost:4102`) | §26.3 |
-| Sửa lỗi thực tế phát hiện bởi Playwright T8 (Serverless LCD Realtime, Private Storage Avatar, Check-in Context, Logo) | **ĐẠT** — (1) Bổ sung proxy tải ảnh avatar qua `GET /api/public/uploads/avatar?path=...` (`app/api/public/uploads/avatar/route.ts`, `lib/storage.ts`) vì bucket `avatars` ở chế độ `public: false`; (2) Bổ sung `broadcastLcdWelcome` dùng `Supabase Realtime` + fallback `activeWelcome` từ Postgres trong `lib/lcd/events.ts`, `lib/lcd/service.ts`, `app/api/lcd/[eventId]/stream/route.ts`, `app/lcd/[eventId]/page.tsx` (dedup queue bằng `seenWelcomeKeysRef`); (3) Tạo `GET /api/checkin/context` thay cho các lời gọi `403`/`404` trên `app/checkin/[eventId]/page.tsx`; (4) Tạo `app/icon.svg` và `public/images/picity-logo.png` khớp đường dẫn seed | §10.1, §10.2, §12.5, AGENTS.md |
-| Tối ưu đồng thời đăng ký công khai (`lib/registration/service.ts`) | **ĐẠT ở độ chính xác & sửa deadlock pool:** Đưa `getEffectiveEventCapacity(...)` ra ngoài `withTenantContext` để tránh cạn `pg.Pool(max: 10)` khi đồng thời >= 10 request; khoá hàng sự kiện bằng `.for("update")` và gộp insert `registrationConsents` + `jobs` thành 2 batch insert | §15, §17.9 |
-| Đo tải Wave 1 (`scripts/run-load-test-http-t8.ts --wave=1`) | **0% lỗi 5xx, 100% đúng sức chứa (`p95 <= 3s` trên Staging probe, `4,342ms` qua WAN local -> SG):** Probe Staging (`https://checkin-one-beta.vercel.app`, 12 req 1 IP): `201=10`, `429=2`, `5xx=0`, **`p95=613ms`**. Trên local `next start` gọi 300 POST đồng thời (`capacity=250`) qua WAN tới Supabase SG: `201=250`, `409 EVENT_FULL=50`, `5xx=0 (0.00%)`, DB `rows=250`, `distinctPhones=250`, tổng thời gian `120.01s`, `p50=1974ms`, **`p95=4342ms`**, `max=4934ms` (RTT VN–Singapore + tuần tự hoá `.for("update")`). Xả hàng đợi local SMTP sink (`780` jobs / `260` thư): `477.23s` (~7.95 phút <= 15 phút), `failed=0`, `remainingQueued=0` | §15, §17.9 |
-| Đo tải Wave 2 (`--wave=2`: 200 lượt quét/phút × 15 phút trên Live Staging) | **ĐẠT 100% — PASS trên `https://checkin-one-beta.vercel.app`:** Chạy liên tục `897.4s` (`14.96` phút), `3000/3000` check-in `SUCCESS`, **`0` lỗi `5xx` (`0.000%`)**, latency **`min=69ms`, `avg=134ms`, `p50=113ms`, `p90=153ms`, `p95=223ms`, `p99=614ms`, `max=2103ms`** (`p95 = 223ms <= 2000ms`), chặn quét trùng `ALREADY_CHECKED_IN` PASS, đối khớp 100% `DB(checkedIn=3000, notArrived=500) == API(checkedIn=3000, notArrived=500)` | §15 |
-| Kiểm thử Playwright trình duyệt thật (`scripts/playwright-verify-t8.ts`) | **ĐẠT 100% (Kịch bản 1–5) với `0` console errors, `0` page errors:** Chạy trên bản production build `http://127.0.0.1:3088` nối DB Dev thật + host nhúng ngoài (`127.0.0.1:4101` & `localhost:4102`): form mobile `390×844` (`#0A2969`, checkbox consent không tích sẵn, chặn email sai, vé PNG thật, trùng SĐT `409`), embed disabled + `embed.js` co giãn `720px -> 369px` + `postMessage` không PII, HTTP CSP `frame-ancestors` chặn origin ngoài, LCD sai token, LCD Guest 1 `LCD_DISPLAY=false` (`880ms`, chỉ initials), LCD Guest 2 `LCD_DISPLAY=true` + avatar (`3738ms`, tải được `<img>` thật), Tra tay + Modal mất mạng + Admin Events (`0` chuỗi cấm) | §15, §26, §27 |
-| Kiểm tra kết nối Supabase MCP & Vercel MCP + Ghi chú triển khai | **Supabase MCP ĐẠT (`checkin-dev`, DB sạch 1 sự kiện mẫu), Vercel MCP cần uỷ quyền lại:** `supabase_mcp` kết nối đúng Dev `mcokmxfcpbfdlqapwsov` (`ap-southeast-1`, Postgres `17`, 5 migrations `0001`–`0005`, `0` lỗi RLS, `1` `WARN auth_leaked_password_protection`). Ghi chú: `vercel.json` Hobby chỉ cron `"0 1 * * *"` (cần Pro/scheduler/Inngest nếu muốn xả nhắc lịch tự động mỗi <= 15 phút trên hosted), đồng hồ Windows local nhanh hơn Vercel ~`1.9s` (liên quan chống spam `< 2s`), và các bản sửa T8 mới nhất ở working tree cần được commit & push lên GitHub trước bước đóng gói **Task T9** | AGENTS.md, §8.4, §15 |
-
----
-
-## 11. Các quyết định chốt tại Task T9 — SaaS Tier 1 (Nấc 1) (§10.6, §11, §12.6, §13, §17.1–§17.9, §19.4.1)
-
-| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
-|---|---|---|
-| Công tắc kích hoạt SaaS & Biến môi trường (§13, §17.1) | Đọc `SAAS_ENABLED` (`true`/`false`), `SAAS_ROOT_DOMAIN` và `SAAS_ADMIN_HOSTS` trong module thuần Edge `lib/saas/config.ts`. Khi `SAAS_ENABLED=false`, toàn bộ `/super` và `/api/super/*` trả `404`; mọi host công khai chạy ở chế độ single-tenant bình thường | §13, §17.1, §17.4 |
-| Kiến trúc phân giải Host/Subdomain Edge + Cache `<= 60s` (§17.4, §17.5, §19.4.1) | Vì Next.js Edge Middleware không thể import `pg` / `drizzle-orm` trực tiếp, `middleware.ts` tách cấu hình thuần trong `lib/saas/config.ts` và gọi `/api/public/resolve-host` với TTL cache Edge `30s` (`<= 60s`), kết hợp `resolveHostTarget` (cache server TTL `<= 60s` + `invalidateHostCache` khi tạo/sửa sự kiện hoặc suspend/activate tenant) và kiểm tra lớp sâu tại SSR/API (`assertHostAllowsEvent`) | §17.4, §17.5, §19.4.1 |
-| Quy tắc định tuyến Subdomain sự kiện & Unknown Host (§17.6, §19.4.1) | Trên host `<eventSlug>.<SAAS_ROOT_DOMAIN>`: `/` rewrite về `/e/<eventSlug>`; mở `/admin`, `/checkin`, `/lcd` tự động redirect về host quản trị chính trong `SAAS_ADMIN_HOSTS`; mở `/super`, `/api/super/*`, `/api/admin/*`, `/api/checkin/*` trả `404`; mở slug sự kiện khác trả `404`. Host lạ không thuộc `SAAS_ADMIN_HOSTS` và không khớp sự kiện trả `404` (`DOMAIN_NOT_FOUND` JSON cho `/api/*`, trang 404 HTML cho trang thường) | §17.4, §17.6, §19.4.1 |
-| Cô lập Super Admin & Không nâng đặc quyền chéo (§10.6, §11) | Tách `getSessionUser`, `getAdminContext` và `getSuperAdminContext` trong `lib/auth/context.ts`: người dùng thường hoặc chưa đăng nhập gọi `/super` hoặc `/api/super/*` luôn nhận **`404`** (không bao giờ `403`); ngược lại `SUPER_ADMIN` gọi mọi API nghiệp vụ tenant (`getAdminContext`) bị chặn **`403 SUPER_ADMIN_TENANT_FORBIDDEN`** để không tự động đọc PII hay sửa dữ liệu sự kiện của khách hàng. Bảo vệ `SUPER_ADMIN` active cuối cùng qua `assertNotLastActiveSuperAdmin` | §10.6, §11 |
-| Không tạo migration DB mới tại T9 | Kiểm toán `supabase/migrations/0001_initial_core_schema.sql`..`0005` và schema Dev thực tế xác nhận cả `19/19` bảng `public` đã bật `FORCE ROW LEVEL SECURITY`, vai trò `checkin_app` có `NOBYPASSRLS`, bảng `tenants`, `users.role = 'SUPER_ADMIN'`, `email_settings.scope = 'SYSTEM'|'TENANT'|'DOMAIN'`, `audit_logs`, và ràng buộc duy nhất `events.slug` đã sẵn sàng từ T1. Do đó giữ nguyên `0` migration mới | AGENTS.md, §10.6 |
-| Trạng thái `SUSPENDED` & API `#21–#22` (§10.6, §17.8) | Bổ sung Super Admin Console `/super` (`Tổ chức`, `Email hệ thống`, `Nhật ký toàn hệ thống`), `GET/POST /api/super/tenants` (#21), `PATCH /api/super/tenants/[id]`, `GET /api/super/tenants/[id]/overview` (#22 — chỉ trả số đếm tổng hợp, không PII, ghi `audit_logs` `tenant.overview.view`), `GET/PATCH /api/super/settings/email` (`scope = SYSTEM`), `GET /api/super/audit-logs`. Khi tenant chuyển `SUSPENDED`, các session staff hiện hữu bị từ chối ngay (`403 TENANT_SUSPENDED`), công khai/đăng ký nhận `"Tạm dừng"` trung tính (`app/suspended/page.tsx`, không lộ lý do), nhưng Super Admin vẫn thao tác và kích hoạt lại được | §10.6, §17.8 |
-| Siết cô lập Cross-Tenant & Hiển thị Hạn mức SaaS (§12.6, §17.9) | Rà soát và khoá chặt `tenantId` trên mọi đường dẫn Admin/Check-in (`requireEventAccess`, `approvals`, `fallback-list`, `approve`/`reject`, `checkin/verify`, `checkin/manual`, `invites/template.xlsx`) — ID chéo tenant luôn trả `404` / `INVALID` không rò dữ liệu. Bổ sung `getTenantPlanUsageSummary` hiển thị mức sử dụng gói + liên kết hiệu lực `<eventSlug>.<SAAS_ROOT_DOMAIN>` trên `/admin/events`. **Ngoài phạm vi T9 (thuộc T10):** chưa làm UI/API tên miền riêng `#18–#20`; cấu hình wildcard DNS `*.checkin.picity.vn` và biến `SAAS_*` trên Vercel là thao tác hạ tầng triển khai bên ngoài | §12.6, §17.6, §17.9 |
-
----
-
-## 12. Các quyết định chốt tại Task T10 — SaaS Tier 2 (Nấc 2 Custom Domain & Email Level 2) (§8.4, §10.5, §17.5–§17.7, §18.6–§18.7)
-
-| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
-|---|---|---|
-| Provider quản lý Custom Domain & SSL (`DOMAIN_PROVIDER=VERCEL`) | Triển khai adapter thực tế gọi Vercel Domains REST API (`VERCEL_API_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID`) kết hợp kiểm tra DNS bằng `node:dns/promises` (`CNAME` tới `DOMAIN_CNAME_TARGET` + `TXT` prefix `DOMAIN_TXT_PREFIX`) trong `lib/saas/domains.ts`. Trả lỗi rõ ràng khi chưa cấu hình token Vercel ở server | §5, §13, §17.5, §17.7 |
-| API & Giao diện Tên miền riêng cho người mua (`#18–#20`, §18.6–§18.7) | Bổ sung trang `/admin/events/[id]/domains` và bộ API `/api/admin/events/[id]/domains/*` (`GET/POST`, `verify`, `set-primary`, `status`, `DELETE`). Người mua chỉ copy 2 dòng cấu hình CNAME/TXT bằng ngôn ngữ dễ hiểu theo bảng dịch §18.7; luôn hiển thị link dự phòng mặc định để không làm gián đoạn sự kiện khi DNS đang chờ; gỡ hoặc đổi primary yêu cầu xác nhận 2 bước | §9.3 #18–#20, §17.7, §18.6–§18.7 |
-| Chống sập domain khi mất TXT sau `ACTIVE` & Phân giải host Nấc 2 | Kiểm tra định kỳ chạy trong `/api/cron/jobs` (`runBackgroundDomainHealthChecks`): nếu domain đã `ACTIVE` mà mất bản ghi `TXT` thì chỉ ghi cảnh báo (`lastError` / audit), không hạ domain đang phục vụ khách; endpoint công khai `/api/public/resolve` + `/api/public/resolve-host` + `middleware.ts` trả `404 DOMAIN_NOT_FOUND` cho host lạ/tenant khác | §17.5, §17.6 |
-| Email Mức 2 (`LEVEL_2` Domain Verification) & Dự phòng Mức 1 | Bổ sung kiểm tra bản ghi `SPF` / `DKIM` / `DMARC` trong `lib/admin/email-settings.ts` & API `/api/admin/settings/email/verify-domain`. Chỉ gửi từ custom domain khi cả 3 đạt; chưa đạt tự động fallback về Mức 1 (địa chỉ mặc định hệ thống) và ghi đúng tên miền gửi thực tế | §8.4, §10.5, §15 |
-| Quét QR bằng thư viện `jsqr` & Kiểm thử tích hợp T10 | Bổ sung `jsqr` giải mã QR từ ảnh/canvas tại quầy check-in (`app/checkin/[eventId]/page.tsx`) và trong bộ test `tests/saas-tier2-t10.test.ts` (với mock `DnsLookupAdapter` / `VercelDomainsAdapter`). Lưu ý: kiểm chứng với tên miền thật & DNS/SSL thật trên Vercel phụ thuộc việc cấu hình `VERCEL_API_TOKEN` và tên miền thật ở hạ tầng | §7.2, §15, F.8 |
-| Gộp vá bảo mật T8 & Cập nhật đồng bộ lên `main` | Đồng bộ các bản sửa T8 từ nhánh `staging` vào `main`: kiểm tra `email_confirmed_at` khi đăng nhập/gán `authUserId`, trích dẫn `Luật 91/2025/QH15` & `Nghị định 356/2025/NĐ-CP` trên form đồng ý §25.9, đệm `NOW() + 10s` ở `worker.ts` (giữ nguyên `FOR UPDATE SKIP LOCKED`), và test cô lập `x-user-id`/`x-tenant-id` khi `NODE_ENV !== "test"`. Lưu ý: `vercel.json` giữ `"0 1 * * *"` vì Vercel team `100trongtin` hiện đang ở gói Hobby (đã ghi nhận lỗi deploy `dpl_8BqAbbrxDm5u5MHoQbNAo1gpSY8S` khi đặt `*/5 * * * *`); khi team nâng cấp Pro thật mới bật lại `*/5 * * * *` | §11, §13, §25.7, §25.9 |
-| Điều khiển Custom Domain tại `/super` & xử lý `/` (#16) | Bổ sung ô override `maxCustomDomainsPerEvent` trên modal tạo/sửa giới hạn gói tenant và công tắc mặc định `allowNewTenantCustomDomains` (lưu `audit_logs` `system.config.custom_domains` + `GET/POST/PATCH /api/super/tenants` + `lib/saas/limits.ts`). Cập nhật `app/page.tsx` xử lý `EVENT_CUSTOM_DOMAIN`, `DOMAIN_CONFIGURING` và `UNKNOWN_HOST` song song với `middleware.ts` | §10.6, §17.4–§17.9 |
-| Dọn ngôn ngữ người mua theo §18 (#16) | Ẩn toàn bộ mã tham chiếu spec `§...`, `(API #17)` và thuật ngữ/biến kỹ thuật (`spfOk`, `dkimOk`, `dmarcOk`, `CNAME`, `TXT`, `DNS`, `SSL`, `status:`, `sslStatus:`, `senderDomain:`) khỏi màn hình người mua (`app/admin/**`, `app/checkin/**`, `components/admin/**`, `lib/saas/domains.ts`, `lib/admin/email-settings.ts`); phần chi tiết DNS chuyển vào khung thu gọn dành cho người phụ trách kỹ thuật | §18.2, §18.5–§18.7 |
-| Chỉ mục FK, Bảo vệ mật khẩu & Dọn Dev DB (#17) | Thêm migration `supabase/migrations/0006_add_missing_fk_indexes.sql` và đồng bộ `db/schema.ts` bổ sung 11 chỉ mục FK còn thiếu (đã áp dụng Dev DB `mcokmxfcpbfdlqapwsov`, `get_advisors(performance)` hết 11 `unindexed_foreign_keys`). Thêm `supabase/config.toml` (`minimum_password_length = 10`, `password_requirements = "lower_upper_letters_digits"`) và `lib/auth/password-policy.ts` (`validatePasswordStrengthAndLeak` qua HIBP k-anonymity). Lưu ý: Supabase Hosted Auth cho `auth_leaked_password_protection` vẫn giữ `WARN` trên `mcokmxfcpbfdlqapwsov` vì org hiện dùng gói `tier_free` (tính năng Dashboard yêu cầu Pro+). Đã xoá sạch bản ghi test `PCT-MAU-9U2T3U` (`0909888777`) và `7` bản ghi con (`3` consents, `1` email log, `3` jobs) khỏi Dev DB | AGENTS.md, §12, §13, §15 |
-| Cron nhắc lịch tương thích Vercel Hobby (`0 1 * * *`) & `cron-job.org` 15 phút | Giữ `vercel.json` ở `"0 1 * * *"` (tối đa 1 cron/ngày trên Vercel Hobby) làm fallback. `scanAndScheduleReminders` (`lib/jobs/reminder.ts`) phân tách cửa sổ `(lowerBoundHours, offsetNum]` xử lý chính xác cả mốc `24h` (`3 < h <= 24`) và `3h` (`0 < h <= 3`), chống trùng qua `dedupeKey`; `/api/cron/jobs` bảo vệ bằng `Authorization: Bearer <CRON_SECRET>` và chạy ngay lượt worker kế tiếp nếu có `SEND_REMINDER` thành công | §13, §25.7 |
-
-### Hướng dẫn chạy nhắc lịch 3h miễn phí bằng `cron-job.org` (không cần nâng cấp Vercel Pro)
-
-1. Đăng nhập [cron-job.org](https://cron-job.org) (gói miễn phí) → chọn **Create cronjob**.
-2. **Title:** `Picity Check-in Reminder & Jobs (15m)`.
-3. **URL:** `https://checkin-one-beta.vercel.app/api/cron/jobs` *(hoặc domain Production chính thức khi lên Production)*.
-4. **Execution schedule:** Chọn **Every 15 minutes** (hoặc custom cron `*/15 * * * *`).
-5. **Request method:** `GET` *(hoặc `POST`, endpoint `/api/cron/jobs` hỗ trợ cả hai)*.
-6. **Headers (Advanced → Custom headers):** Thêm 1 dòng header:
-   - **Key:** `Authorization`
-   - **Value:** `Bearer <CRON_SECRET>` *(thay `<CRON_SECRET>` bằng đúng giá trị biến môi trường `CRON_SECRET` đã khai báo trên Vercel Project Settings; tuyệt đối không dùng token giả hay commit secret vào repo)*.
-7. Lưu và **Save / Enable**: mỗi 15 phút `cron-job.org` sẽ gọi `/api/cron/jobs`, kích hoạt đúng mốc nhắc `24h` và `3h` (§25.7) đồng thời xử lý hàng đợi email/webhook mà vẫn giữ `vercel.json` tương thích Vercel Hobby (`0 1 * * *`).
-
-### Biên bản nghiệm thu Task T10 (SaaS Tier 2 + Sửa lỗi sau rà soát Đoạn 5)
-
-| Mục kiểm tra | Kết quả thực tế quan sát được | Trạng thái |
-|---|---|---|
-| TypeScript & Next.js Production Build | `npm run typecheck` (`tsc --noEmit`) exit `0`; `npm run build` biên dịch thành công (`36/36` static pages + dynamic/proxy routes) | **PASS** |
-| Bộ test Đoạn 5 (`tests/segment5-fixes.test.ts`) | `5/5` passed: `/super` toggle + override `maxCustomDomainsPerEvent`, `app/page.tsx` `EVENT_CUSTOM_DOMAIN`/`DOMAIN_CONFIGURING`/`UNKNOWN_HOST`, quét màn hình người mua §18 (`0` vi phạm), `config.toml` + HIBP k-anonymity guard, `11/11` FK indexes + `0` dòng `PCT-MAU-9U2T3U` trên Dev DB | **PASS** |
-| Bộ test hồi quy SaaS T9 & T10 | `tests/saas-tier1-t9.test.ts` (`9/9` passed); `tests/saas-tier2-t10.test.ts` (`7/7` passed, dùng mock `DnsLookupAdapter`/`VercelDomainsAdapter`) | **PASS** |
-| Kiểm tra Supabase Advisors & Dev DB (`mcokmxfcpbfdlqapwsov`) | `get_advisors(performance)`: `0` lỗi `unindexed_foreign_keys`; `pg_indexes`: đủ `11/11` chỉ mục mới; `registrations` (`PCT-MAU-9U2T3U` / `0909888777`): `0` dòng; `get_advisors(security)`: còn 1 `WARN` `auth_leaked_password_protection` do giới hạn gói `tier_free` của Hosted Auth (đã bổ sung `supabase/config.toml` + `lib/auth/password-policy.ts`) | **PASS** *(có ghi chú hạ tầng `tier_free`)* |
-
----
-
-## 13. Cập nhật SPEC FINAL §17.4 / §17.6 — Điều kiện khả thi Subdomain & Thứ tự Migration (Gói 1)
-
-| Hạng mục | Giá trị đã khoá | Căn cứ Spec |
-|---|---|---|
-| Thứ tự số migration trong `supabase/migrations/` | Migration `0007_drop_actual_guest_count.sql` đã commit trước đó nên không sửa lại; các migration bổ sung tiếp theo đánh số tuần tự `0008` trở đi (`0008_platform_settings.sql`) | AGENTS.md, Gói 1 |
-| Điều kiện sinh link subdomain `<slug>.<root>` | Chỉ sinh subdomain khi **đồng thời** `SAAS_ENABLED=true`, `SAAS_ROOT_DOMAIN` là domain thuộc sở hữu (`isOwnedRootDomain` từ chối các domain PaaS như `*.vercel.app`, `*.netlify.app`, v.v.) **và** `wildcardSubdomainConfigured = true` trong cấu hình hệ thống (`API #33` `GET/PATCH /api/super/settings` / bảng `platform_settings`). Ngược lại mọi nơi sinh link (Admin, Email, QR, `/t/[ticketCode]`, snippet §26) dùng link đường dẫn `<APP_BASE_URL>/e/[eventSlug]` | §17.4, §17.6, API #33 |
-| Chuyển hướng `301` khi subdomain không khả thi | Khi request tới `<eventSlug>.<SAAS_ROOT_DOMAIN>` nhưng subdomain không khả thi: nếu phân giải được sự kiện trong DB thì `middleware.ts` trả `301` về `<APP_BASE_URL>/e/[eventSlug]` (giữ đường dẫn `/t/...`, `/e/...`, `/embed` và query string); nếu không khớp sự kiện nào thì trả `404 DOMAIN_NOT_FOUND` | §17.6 |
-
----
-
-## 14. Quyết định sửa lỗi sau Nghiệm thu Vòng 1 (FIX-01..FIX-05)
-
-| Mã lỗi | Quyết định kỹ thuật đã khoá | Căn cứ |
-|---|---|---|
-| FIX-02 (`BUG-02` / LCD Avatar & `coverImageUrl`) | `app/lcd/[eventId]/page.tsx` ưu tiên hiển thị `avatarSignedUrl` (`https://...`), sau đó URL proxy Storage (`/api/public/uploads/avatar`, `/api/uploads/avatar`); các bản ghi cũ lưu dạng `data:image/...` (tạo trước khi bucket Storage hoạt động) **tiếp tục fallback hiển thị chữ viết tắt (initials)** trên LCD và chỉ hiện lại ảnh thật khi khách tải lại ảnh qua Storage. `lib/storage.ts` (`uploadAvatarImage`) ghi `console.warn`/`console.error` rõ ràng mỗi khi thiếu cấu hình hoặc upload Storage thất bại trước khi rơi về fallback base64. Màn hình chờ LCD bổ sung render `eventInfo.coverImageUrl` khi có ảnh hợp lệ | §6.3, §10.2, `Lenh_Sua_bug_sau_nghiem_thu_vong1.md` |
-| FIX-03 (`BUG-03` / `G9-06` Phiếu hỗ trợ) | Thống nhất hệ trạng thái phiếu hỗ trợ giữa UI (`components/super/comms-breakglass-sections.tsx`) và backend (`lib/super/support.ts`) chỉ sử dụng đúng 3 trạng thái của DB (`OPEN`, `IN_PROGRESS`, `RESOLVED`); bỏ lựa chọn `CLOSED` khỏi `<select>` UI và từ chối giá trị ngoài 3 trạng thái này với HTTP `422 VALIDATION_ERROR` thay vì tự động đổi ngầm sang `RESOLVED`. Bổ sung modal xem chi tiết phiếu hỗ trợ (`id`, `tenantName`, `subject/title`, `description/content`, `status`, `channel`, `priority`, `createdAt`, `updatedAt`, `resolvedAt`) | API #42, `Lenh_Sua_bug_sau_nghiem_thu_vong1.md` |
-| FIX-04 (`BUG-04` / `G9-04` Modal Walk-in quầy lễ tân) | Đồng bộ modal "Đăng ký tại quầy" (`app/checkin/[eventId]/page.tsx`) với form đăng ký công khai: `GET /api/checkin/context` trả thêm `slug`, `tenantId`, `formConfig`; render đầy đủ `customFields` (`text`/`number`/`select`, dấu `*` bắt buộc), giữ nguyên `Email *` và đủ mọi `attendeeTypes`; hỗ trợ chọn/tải ảnh đại diện qua `/api/public/uploads/avatar` và lưu `avatarUrl` + `customFields` (dùng chung `validateAndSanitizeCustomFields` trong `lib/registration/validation.ts`) | API #29, §25.6, `Lenh_Sua_bug_sau_nghiem_thu_vong1.md` |
-| FIX-05 (`BUG-05` Rà soát §9.3, 49 route bổ sung & ngoại lệ `mailto:`) | Bổ sung `POST /api/super/events/[id]/restore` (`app/api/super/events/[id]/restore/route.ts` dùng chung `restoreSuperEvent` từ `lib/super/events.ts`), đưa độ phủ bảng §9.3 (#1–#47) lên **72/72 endpoint duy nhất** (trong bảng §9.3 có 73 chuỗi `/api/...`, trùng `/api/admin/events/[id]/lcd-token` ở `POST` và `DELETE` của mục #38 nên còn 72 đường dẫn duy nhất). Xoá 4 route alias dead (`/api/events/[slug]`, `/check-invite`, `/register`, `/registrations`) sau khi grep toàn repo xác nhận 0 caller; phân loại đầy đủ 45 route bổ sung đang hoạt động bên dưới. **Ngoại lệ `mailto:` ở `lib/admin/email-settings.ts:118`:** chuỗi `v=DMARC1; p=none; rua=mailto:dmarc@...` chỉ là giá trị mẫu bản ghi DNS DMARC TXT cho người dùng cấu hình DNS, không phải liên kết gửi thiệp mời (`mailto:` vẫn bị cấm hoàn toàn cho luồng gửi thiệp) | §9.3, §15, AGENTS.md |
-
-### Phân loại toàn bộ các API route ngoài bảng tóm tắt §9.3 (FIX-05)
-
-Tổng kết cấu trúc `app/api/**/route.ts` sau FIX-05: **117 route** (= **72** endpoint duy nhất trong §9.3 #1–#47 + **45** endpoint bổ sung đang hoạt động; đã xoá **4** route dead `app/api/events/[slug]*` có `0` caller).
-
-| Nhóm | Danh sách endpoint | Phân loại & lý do giữ |
-|---|---|---|
-| 1. Xác thực & Hồ sơ (3) | `/api/auth/login`, `/api/auth/logout`, `/api/auth/verify-email-change` | Route hoạt động được `app/login`, `admin-nav`, `logout-button`, `app/verify-email` gọi trực tiếp |
-| 2. Cổng Public & Ảnh (4) | `/api/public/events/[slug]/check-invite`, `/api/public/resolve-host`, `/api/public/tickets/[ticketCode]/image`, `/api/uploads/avatar` | `/image` phục vụ render PNG vé/thiệp & email; `/resolve-host` phục vụ test/phân giải host Nấc 2; `/api/uploads/avatar` giữ tương thích URL proxy avatar cũ cho LCD & editor (`4` caller); `/check-invite` giữ cho API công khai |
-| 3. Quầy Check-in & Cron (2) | `/api/checkin/context`, `/api/cron/jobs` | `/context` cấp counter & `formConfig` cho quầy `/checkin/[eventId]`; `/cron/jobs` chạy định kỳ qua Vercel Cron & `cron-job.org` |
-| 4. Cổng Admin Tổ chức (15) | `/api/admin/announcements`, `/api/admin/audit-logs`, `/api/admin/overview`, `/api/admin/search`, `/api/admin/events/[id]/change-template`, `/api/admin/events/[id]/clone`, `/api/admin/events/[id]/lcd-open`, `/api/admin/registrations/[id]`, `consents`, `manual-checkin`, `reissue-ticket`, `resend-email`, `update-party-size`, `/api/admin/settings/email/verify-domain`, `/api/admin/users/[id]` | Endpoint REST chuẩn hoá cho các luồng T4, T6–T10, Gói 6–9 (Ctrl+K search, overview, clone, đổi mẫu vé, mở LCD preview qua HttpOnly cookie, thao tác chi tiết đăng ký/người dùng, kiểm tra DNS) |
-| 5. Super Admin Console Nhóm 1–10 (21) | `/api/super/admins/[id]`, `/api/super/audit-logs`, `/api/super/audit-logs/export.xlsx`, `/api/super/break-glass`, `/api/super/break-glass/lookup`, `/api/super/comms`, `/api/super/compliance`, `/api/super/events/[id]/action`, `/api/super/events/[id]/hard-delete`, `/api/super/events/[id]/registrations/[regId]`, `/api/super/events/[id]/registrations/[regId]/action`, `/api/super/ops`, `/api/super/plans`, `/api/super/plans/[key]`, `/api/super/search`, `/api/super/settings/email`, `/api/super/templates`, `/api/super/tenants/[id]/users/[userId]`, `/api/super/tenants/export.xlsx`, `/api/super/users`, `/api/super/users/[id]` | Endpoint điều hành chi tiết cho từng tab của `/super` (quản trị Super Admin, gói dịch vụ, mẫu hệ thống, xuất Excel, thao tác đóng/huỷ/xoá cứng/đăng ký sự kiện, break-glass single lookup, search Ctrl+K) |
-| 6. Đã xoá do dead (4) | `app/api/events/[slug]/*` (`route.ts`, `check-invite`, `register`, `registrations`) | Wrapper alias cũ trùng `/api/public/events/[slug]/*`; grep toàn repo xác nhận `0` caller |
-
----
-
-## 15. Quyết định chốt tại GÓI S1 — Chặn nghiệm thu sau rà soát màn hình (`BT-04..BT-65`)
-
-| Mã BT | Quyết định & Căn cứ | Tham chiếu |
-|---|---|---|
-| BT-04 & BT-60 (`textVersion = "DRAFT-0.0"`) | Form công khai (`components/registration-form.tsx`) hiển thị tách biệt đủ 3 ô đồng ý không tích sẵn (`EVENT_PROCESSING` bắt buộc + `/privacy`, `LCD_DISPLAY` tuỳ chọn, `MARKETING` tuỳ chọn); Step 2 Wizard (`components/admin/wizard-step2-setup.tsx`) trình bày rõ cả 3 mục đích. Backend (`lib/registration/service.ts`) chỉ chèn dòng `registration_consents` cho đúng những mục đích có mặt trong `input.consents`, không tự sinh dòng `granted=false` cho mục đích chưa hiển thị. **Giữ nguyên `textVersion = "DRAFT-0.0"`** cho tới khi Legal phê duyệt văn bản chính thức (không tự đổi sang `v1.0` ở luồng công khai) | §15, §25.9, `Lenh_Sua_BT_sau_ra_soat_man_hinh.md` |
-| BT-51 (Đối chiếu Dev DB `fef96456-ca71-4a24-ad61-6b2a72f3e579`) | Kết quả truy vấn đọc DB Dev: sự kiện `[MẪU] Lễ Ra Mắt & Tham Quan Nhà Mẫu Picity Sky Park` (`mau-picity-sky-park`) có `startsAt = 2026-12-10 13:26:00+00` (`10/12/2026 20:26 +07`), `location = Trung tâm Hội nghị White Palace...`, `registrationMode = OPEN`, `slotsEnabled = false`, `companionsEnabled = false`. Bảng `audit_logs` cho thấy lần `event.update` cuối là `2026-11-16 16:53:53+00` (**0** lệnh ghi nào xảy ra trong phiên rà sáng 17/11) → **không khôi phục mù theo 13/11**, giữ nguyên dữ liệu DB và khoá cơ chế tải/ngăn ghi đè bản nháp ở `components/admin/event-wizard.tsx` (`hydratingEvent` loading state, bỏ đọc/ghi `localStorage` draft khi mở sự kiện đã tồn tại) | §10.3, `Lenh_Sua_BT_sau_ra_soat_man_hinh.md` |
-| BT-39, BT-64 & BT-54 (`/super` & `/super/tenants/[id]`) | Nguyên nhân gốc rễ khiến `/super` trả `404` khi tải trực tiếp (BT-39): `getSuperAdminPageContext()` kiểm tra `!isSaasEnabled()` trước `await cookies()` làm Next.js build tĩnh `.next/server/app/super.html` ở trạng thái `404` (`○ /super`) khi env build tắt SaaS; thêm `export const dynamic = "force-dynamic"` trên `app/super/layout.tsx` & `app/super/page.tsx`, gọi `cookies()` trước, truyền `initialTab` SSR xuống `SuperConsole` tránh lệch hydration trên `/super?tab=...` (BT-64), và bổ sung auto-refresh `picity_sb_access_token` qua `refresh_token` ở `middleware.ts` để phiên không gãy sau 1 giờ. Với BT-54: đối chiếu `login_history` sáng 17/11 (`02:08:17` `tenant.overview.view` trên `7d369786-...` thành công; đến `02:12:40` `M7` đăng nhập `admin@picity.vn` đè cookie Chrome dùng chung) + làm rõ thông báo lỗi khi mất phiên `SUPER_ADMIN` trên `app/super/tenants/[id]/page.tsx` | §10.6, §10.8, `Lenh_Sua_BT_sau_ra_soat_man_hinh.md` |
-| BT-65 (Mâu thuẫn trạng thái `CLOSED` vs Spec §9.3 #42 & DB enum) | UI `components/super/comms-breakglass-sections.tsx` bổ sung tiêu đề `"Danh sách phiếu hỗ trợ"`, bộ lọc trạng thái (`ALL / OPEN / IN_PROGRESS / RESOLVED`), dòng rỗng `"Không tìm thấy phiếu hỗ trợ nào."` và modal xem chi tiết (FIX-03). **Điểm cần chủ dự án xác nhận theo Quy tắc #2:** Lệnh S1 yêu cầu chọn `"CLOSED"` ghi đúng `CLOSED`, nhưng **Spec §9.3 #42 (`spec-phase-1-website-check-in.md:1167`) quy định `PATCH: { status } (OPEN/IN_PROGRESS/RESOLVED)`** và Postgres enum `support_ticket_status` (`db/schema.ts:43`) chỉ có `OPEN`, `IN_PROGRESS`, `RESOLVED` (đã thống nhất bỏ `CLOSED` khỏi FE & từ chối bằng HTTP `422` tại FIX-03 `8c5f437` để không tự đổi ngầm sang `RESOLVED` và không sửa spec/migration trái quy tắc #2) | Spec §9.3 #42, Quy tắc #2, `Lenh_Sua_BT_sau_ra_soat_man_hinh.md` |
-
----
-
-## 16. Quyết định chốt tại GÓI S2 — Đúng spec & đủ chức năng (`21 BT + BT-79`)
-
-| Mã BT | Quyết định & Căn cứ | Tham chiếu |
-|---|---|---|
-| BT-03, BT-10 & BT-53 (Form công khai & Wizard Bước 2) | Nhãn nút gửi mặc định ở `components/registration-form.tsx` đổi sang `"Đăng ký & Nhận thiệp mời"`; bổ sung tuỳ chọn `formConfig.submitLabel` và `formConfig.showRemainingCapacity` (mặc định bật `true`) trong Bước 2 Wizard (`components/admin/wizard-step2-setup.tsx`) và hiển thị trên cả `/e/[eventSlug]` lẫn đầu form. Trường `"Loại người tham dự *"` tách ra khỏi `<details>` thu gọn, không chọn sẵn (`attendeeTypeId = ""`), sử dụng `role="radiogroup"` / `aria-checked` để không tô chấm màu khi chưa chọn và báo lỗi bắt buộc khi gửi rỗng | §6.1, §6.2, §10.3 |
-| BT-17 (`receptionAvatarUrl` vs `avatarUrl` trên LCD) | Để giữ nguyên quy định §25.9 (ẩn avatar công khai trên LCD nếu khách không tick `LCD_DISPLAY`) trong khi lễ tân tại quầy vẫn đối chiếu được khuôn mặt khách qua `EVENT_PROCESSING`, `verifyAndCheckIn` và walk-in giữ `avatarUrl` theo consent `LCD_DISPLAY` và trả thêm `receptionAvatarUrl = reg.avatarUrl` riêng cho giao diện lễ tân `/checkin/[eventId]` | §10.1, §25.9 |
-| BT-25 & BT-37 (Nút `"Mở màn chào"` duy nhất & nút nhanh `"Màn hình chào LCD"`) | Giữ đúng 1 nút `"Mở màn chào"` duy nhất tại `components/admin/event-tabs-bar.tsx` (xoá nút trùng trên `dashboard/page.tsx` và trong Bước 4 `event-wizard.tsx`). Thêm nút nhanh `"Màn hình chào LCD"` trên `/admin` (mở hộp chọn sự kiện trỏ tới `/admin/events/[id]/wizard?step=4`, hoặc `/admin/events/new?step=4` nếu chưa có sự kiện) và trên Dashboard sự kiện | §10.2, §10.3, §10.9 |
-| BT-32 (`POST /api/admin/events/[id]/test-email` & cổng Bước 3) | Không sửa enum `email_provider_type` hay làm giả gửi thành công. Bổ sung endpoint `POST /api/admin/events/[id]/test-email` (cho `ADMIN` / `EVENT_MANAGER`) gọi `testSendEmail(tenantId, toEmail)` và chỉ lưu `invitationConfig.emailCheckState = { status: "TESTED" }` khi gửi thật thành công; lỗi gửi trả `success: false` và giữ cổng khoá cho tới khi gửi thử thành công hoặc bấm `"Bỏ qua — dùng cấu hình Email hiện tại"` (`status: "SKIPPED"`). Khi mẫu thiệp đã bị khoá (`isTemplateLocked`), `handleSaveStep3` vẫn giữ nguyên mẫu cũ và cập nhật `emailCheckState` mà không kích lỗi `TEMPLATE_LOCKED` | §10.3 Bước 3, Quy tắc chung GÓI S2 |
-| BT-34 & BT-26 (Lưu cờ trong `events.lcdConfig`) | Lưu `confirmAssignReceptionistLater`, `showStandbyStats`, `showRecentCheckins` vào cột JSONB `events.lcdConfig` hiện có (thông qua `handleSaveStep4` và `hydrateEvent`) mà không cần tạo migration đổi schema bảng `events`. Khi `assignedReceptionistsCount > 0`, cờ `confirmAssignReceptionistLater` tự giải phóng về `false` | §10.2, §10.3 Bước 4, §18.15 |
-| BT-35 & BT-36 (`?step=N` khi tạo mới & danh sách `"Còn thiếu"` Bước 5) | Bước 4 khi sửa sự kiện đã `OPEN` tiếp tục không chặn nút Lưu (chỉ nhắc nhẹ, đúng §10.3), nhưng `stepValidMap[4]` (dấu `✓` xanh) và danh sách `"Còn thiếu"` ở Bước 5 luôn kiểm tra thực chất cả `assignedReceptionistsCount > 0 || confirmAssignReceptionistLater` và `emailCheckStatus` của Bước 3. `app/admin/events/new/page.tsx` đọc `searchParams.step` truyền `initialStep` cho `EventWizard` | §10.3, §18.15 |
-
----
-
-## 17. Quyết định chốt tại GÓI S3 + `BT-32` (`15 BT S3 + BT-32`)
-
-| Mã BT | Quyết định & Căn cứ | Tham chiếu |
-|---|---|---|
-| BT-32 (Gửi email kiểm tra Bước 3 thật + `email_logs` & `audit_logs` vs Dry-run) | Bảng `email_logs.registrationId` trước đây đặt `NOT NULL` nên `testSendEmail` không thể ghi log cấp sự kiện (`registrationId = null`). Tạo migration `supabase/migrations/0013_email_logs_nullable_registration.sql` (`ALTER TABLE "email_logs" ALTER COLUMN "registrationId" DROP NOT NULL`) và cập nhật `db/schema.ts`. `POST /api/admin/events/[id]/test-email` gọi `testSendEmail(..., { eventId, eventName, actorUserId })` gửi thật qua provider đã cấu hình (Nấc 2 nếu sự kiện có custom domain `ACTIVE`, nếu không dùng Nấc 1 TENANT/SYSTEM), **luôn ghi `email_logs` (`SENT` hoặc `FAILED`, `registrationId = null`, `sentBy = "ADMIN"`) và `audit_logs` (`email.test.send`)**; khi gửi lỗi trả `{ success: false, status: "FAILED", error: { code: "EMAIL_SEND_FAILED" } }` (HTTP `200` tương thích UI & contract S2) và không cập nhật `emailCheckState = TESTED`. **Khác biệt với Dry-run:** Luồng chạy thử (`lib/admin/dryrun.ts`) giữ nguyên cơ chế dữ liệu giả lập trong `NODE_ENV=test`/synthetic test registration theo thiết kế dry-run, không bị đổi thành gửi email thật bên ngoài cho nút test của Wizard | §10.3 Bước 3, §18.8, Lệnh S3 |
-| BT-48 & BT-68 (Điều hướng 1-click Tenant Admin, nút Tài khoản & Đăng xuất riêng) | (1) `app/admin/layout.tsx`, `app/profile/page.tsx`, `app/admin/profile/page.tsx` đặt `export const dynamic = "force-dynamic"`, đổi `overflow-x-hidden` sang `overflow-x-clip` để không kẹt sticky/hit-test; (2) `middleware.ts` gộp (coalesce) các lần refresh token đồng thời (`inflightRefreshByToken` + cache ngắn 8 giây) tránh race làm hỏng `refresh_token` dùng một lần khi `AdminNav` tải dữ liệu; (3) `components/admin/admin-nav.tsx` tách fetch `/api/auth/me` & `/api/admin/announcements` chạy 1 lần lúc mount, dời banner thông báo ra khỏi `<header>` cố định xuống đầu `<main>` tránh nhảy bố cục lúc bấm, đổi nút tài khoản trên header thành `<Link href="/admin/profile" prefetch={false}>` trực tiếp và bổ sung nút `"Đăng xuất"` đứng độc lập ở cả header lẫn chân sidebar; gắn `prefetch={false}` ở các link động `/admin/*` & `"← Quay lại làm việc"` (`components/auth/profile-panel.tsx`) | §10.9, Lệnh S3 |
-| BT-70 (Đánh số section 1–10 trên `/super` khớp §10.8) | Đối chiếu §10.8 (10 nhóm chức năng Super Admin): chuẩn hoá toàn bộ `/super` thành đúng một dãy liên tục `1.` → `10.`: **1.** Tổng quan vận hành nền tảng, **2.** Quản lý khách thuê, **3.** Quản lý gói dịch vụ (4 gói cố định), **4.** Tài khoản toàn hệ thống, **5.** Cấu hình hệ thống & Kho mẫu thiệp (6 mục con bên trong dùng `5.1.` → `5.6.`, bỏ đánh số `1..6` trùng Tổng quan/Giám sát), **6.** Giám sát & Vận hành hệ thống, **7.** Bảo mật, Tuân thủ & Nhật ký Kiểm toán, **8.** Hỗ trợ & Truyền thông, **9.** Truy cập hỗ trợ khẩn cấp (Break-glass), **10.** Quản lý sự kiện của mọi tổ chức | §10.8, Lệnh S3 |
-| BT-73 (Đối chiếu cron `check-expiring-subscriptions` & đồng bộ số cảnh báo) | Rà toàn repo + schema + `vercel.json` + Dev DB (`mcokmxfcpbfdlqapwsov`): phase 1 chỉ định nghĩa cron duy nhất `/api/cron/jobs` (`schedule: "0 1 * * *"`); truy vấn `platform_settings.cronHealth` trên Dev DB hiện ở trạng thái `"OK"` (`lastRunAt: 2026-11-17T06:39:17.107Z`, `failed: 0`, `lastError: null`); bảng `jobs` chỉ có `7` job `FAILED` cũ ngày `2026-11-13` (lỗi `connect ECONNREFUSED 127.0.0.1:587` khi test local SMTP & `Registration not found` sau test xoá) và `git log -S "check-expiring-subscriptions"` xác nhận tên `check-expiring-subscriptions` cùng chuỗi `"0 cảnh báo · Mọi hệ thống đang hoạt động tốt"` không tồn tại trong source Phase 1 hiện tại (chỉ xuất hiện từ bản/môi trường cũ lúc chụp evidence M9). Đồng thời bổ sung cơ chế đồng bộ một nguồn `buildSuperBellAlerts(overview)` (bao gồm cả `cronHealth.lastStatus === "ERROR"`) giữa chuông header, badge hệ thống và tiêu đề panel `"Cảnh báo cần xử lý"` ở `OverviewSection` | §18.17, §10.8, Lệnh S3 |
-
----
-
-## 18. Quyết định chốt tại GÓI S4 — Nhãn, thông báo, bố cục (`20 BT`)
-
-| Mã BT | Quyết định & Căn cứ | Tham chiếu |
-|---|---|---|
-| BT-07 & BT-08 (Copy form công khai & màn hình trùng SĐT) | Dùng nguyên văn đề xuất đã khoá từ `Lenh_Sua_BT_sau_ra_soat_man_hinh.md`: lỗi sai định dạng email client/server dùng thống nhất `"Email chưa đúng định dạng"`; 2 nút ở màn hình trùng số điện thoại (`DUPLICATE`) đổi thành `"Xem thiệp của tôi"` và `"Gửi lại thiệp qua Email"` (giữ `"Tải thiệp về"` / `"Gửi qua Email"` ở màn hình đăng ký thành công mới `REGISTERED`) | §6.2, §6.5, `Lenh_Sua_BT_sau_ra_soat_man_hinh.md` |
-| BT-13 (Khung xem trước thiệp mời & độ trễ render ảnh) | Thay khung nền tối `bg-slate-900` ở màn hình sau đăng ký (`components/registration-form.tsx`) bằng nền sáng `bg-slate-50` kèm spinner trạng thái `"Đang hiển thị thiệp mời của bạn…"` tới khi `onLoad` hoàn tất (và nút `"Thử tải lại ảnh"` khi `onError`). Lý do ảnh trên form công khai hiển thị chậm hơn `/t/[ticketCode]` (~0.5–1.5s lần đầu): route `/api/public/tickets/[ticketCode]/image` render PNG động (sharp + QR) theo yêu cầu lần đầu trong khi `/t/[ticketCode]` hưởng lợi từ cache trình duyệt & `Cache-Control: public, max-age=86400, stale-while-revalidate=3600` đã có từ lần mở trước | §6.2, §8.2, `Lenh_Sua_BT_sau_ra_soat_man_hinh.md` |
-| BT-43 & BT-44 (Phân cấp mục & Breadcrumb trên `/super`) | Giữ cấu trúc điều hướng 5 nhóm gọn (`§18.17`) bao gồm đủ 10 nhóm chức năng `§10.8` và đồng bộ 1-1 tên gọi giữa sidebar, tab phụ và breadcrumb (`<nav aria-label="Breadcrumb">`): **1. Tổng quan** → `Bảng điều khiển nền tảng`; **2. Khách thuê** → `Danh sách tổ chức` / `Gói dịch vụ (4 gói)`; **3. Sự kiện** → `Tất cả sự kiện` / `Đã xoá (30 ngày)`; **4. Tài khoản** → `Người dùng theo tổ chức` / `Tài khoản Super Admin`; **5. Hệ thống** → `Cấu hình nền tảng (6 nhóm)` / `Giám sát vận hành` / `Bảo mật & Kiểm toán` / `Thông báo & Hỗ trợ` / `Break-glass`. Tránh trùng lặp mơ hồ giữa tên sidebar (`"Giám sát"`, `"Super Admin"`, `"Tất cả người dùng"`) với tiêu đề nội dung | §10.8, §10.9, §18.17 |
-| BT-61 (Quy tắc thống nhất ẩn/hiện Số điện thoại) | Thống nhất quy tắc theo vai trò trên toàn hệ thống: các vai trò quản trị tổ chức (`ADMIN`, `EVENT_MANAGER`, `VIEWER` — phù hợp `/admin/events/[id]/registrations`) được xem **đầy đủ SĐT** ở cả danh sách đăng ký lẫn bảng `"Khách check-in mới nhất"` (`getAdminEventStats` / `GET /api/admin/events/[id]/stats`); chỉ `RECEPTIONIST` và màn hình công khai / LCD (`maskPhone()` ở `lib/checkin/service.ts`, chuẩn 4 dấu sao `090****899`) dùng SĐT đã che, xoá bỏ format 3 dấu sao `***` cục bộ trước đây trong `lib/admin/events.ts` | §10.1, §10.4, `Lenh_Sua_BT_sau_ra_soat_man_hinh.md` |
-| BT-62 (Hậu tố `v3` sau `ticketCode` ở Danh sách đăng ký) | Xác minh `app/admin/events/[id]/registrations/page.tsx`: chuỗi `v3` (vd. `PCT-MAU-T2JPMX` + `v3`) là **nhãn phiên bản vé (`ticketVersion = 3`)** sau các lần cấp lại vé (`reissue-ticket`), KHÔNG phải một phần của `ticketCode` hay định dạng sai của mã vé. UI được tách riêng thành badge có viền/khoảng cách rõ `"Lần cấp v{ticketVersion}"` với tooltip `"Vé đã được cấp lại (lần cấp thứ {ticketVersion})"` để tránh đọc dính liền vào mã vé | §9.3, §10.5 |
-| BT-77 (Bản ghi thông báo nháp `tenant_announcements` trên Dev DB) | Đối chiếu Dev DB (`mcokmxfcpbfdlqapwsov`): tồn tại 1 bản ghi mẫu tạo ngày `2026-11-16` có `id = dfbb7a97-1c34-4bac-ab0d-1ce7defb0d1c`, `isActive = false` với chữ thử `"Gia hạn gói"` / `"Gia hạn gói nhé"`. Đã cập nhật trực tiếp trên Dev DB sang nội dung thông báo mẫu chuẩn tiếng Việt và **giữ nguyên `isActive = false`** (tuyệt đối không tự bật lại). *Lưu ý Production:* nếu DB Production có bản ghi thử tương tự trong `tenant_announcements` khi triển khai, cần sửa/xoá trực tiếp trên DB Production khi rà dữ liệu trước Go-live | §10.8, Quy tắc S4 |
-
----
-
-## 19. Bổ sung chốt `BT-73` & Điều tra card Cron `[ERROR]` sau S4
-
-| Hạng mục | Kết quả đối chiếu & Quyết định | Tham chiếu |
-|---|---|---|
-| **BT-73 (Badge `"Hệ thống"` hiện `10` trong khi chuông & panel hiện `1`)** | **Nguyên nhân sửa ở S3 chưa có hiệu lực với badge `"Hệ thống"`:** tại `63bec72`, `buildSuperBellAlerts(overview)` mới được áp dụng cho chuông header (`bellAlerts`) và panel `"Cảnh báo cần xử lý"` (`OverviewSection`), còn `alertCounts.system` ở `components/super/super-console.tsx` vẫn tính trực tiếp `(emailErrors24h + queueIssueCount + cronError)` — cộng thẳng số **10 job** (`7 FAILED + 3 overdue`) thay vì số **1 cảnh báo** (`"Jobs lỗi/quá hạn: 10"`). **Khắc phục:** bổ sung `computeSuperSidebarAlertCounts(bellAlerts)` trong `lib/super/bell-alerts.ts` và nối vào `SuperConsole` để 3 badge sidebar (`tenants`, `accounts`, `system`) đếm đúng theo từng nhóm từ `bellAlerts` (`tenants + accounts + system === bellAlerts.length`). | §18.17, `lib/super/bell-alerts.ts`, `components/super/super-console.tsx` |
-| **Điều tra card `[ERROR] "superadmin-cron (every-minute) không chạy / chưa có lịch sử trong cron_executions"`** | **Kết luận điều tra mã nguồn, Git history & Dev DB (`mcokmxfcpbfdlqapwsov`):** (1) Chuỗi `"superadmin-cron (every-minute)"`, `"cron_executions"` và `"check-expiring-subscriptions"` **không tồn tại** trong bất kỳ file nào của repo hiện tại (`app/`, `components/`, `lib/`, `db/`, `supabase/migrations/`, `vercel.json`) hay toàn bộ lịch sử Git từ `e9f6b99` đến `4e12f05`; (2) Schema & Dev DB có `31` bảng, **không có bảng `cron_executions`** — hệ thống Phase 1 chỉ chạy duy nhất `/api/cron/jobs` (`vercel.json`: `"0 1 * * *"`) và lưu `platform_settings."cronHealth"` (trên Dev DB hiện `lastStatus = "OK"`, `lastRunAt = "2026-11-17T08:53:57.738Z"`, `lastError = null`); (3) Card lỗi cron ở `components/super/overview-section.tsx:318` chỉ hiển thị khi `cron?.lastStatus === "ERROR"`, không tự sinh chuỗi trên lúc đang tải (`overview === null`). Do đó thông báo `"superadmin-cron (every-minute)... trong cron_executions"` thoáng hiện lúc tải đầu rồi biến mất khi KPI báo `cron OK` **không phải lỗi cron thật của backend Phase 1**, mà là dữ liệu/cache cũ hoặc trạng thái từ bản/nguồn khác trước khi request `/api/super/overview` trả dữ liệu `OK` mới đè lên. Đồng thời sửa tiêu đề `#super-alerts-panel` lúc `loading && !overview` thành `"Đang tải số liệu cảnh báo…"` để không nháy `"0 cảnh báo"` khi mới mở trang. | §10.8, §18.17, `vercel.json`, `components/super/overview-section.tsx` |
-
----
-
-## 20. Sửa bổ sung `BT-77` — Đồng bộ `content` và `body` bảng `tenant_announcements`
-
-| Hạng mục | Nguyên nhân & Kết quả xác minh lại | Tham chiếu |
-|---|---|---|
-| **BT-77 (`dfbb7a97-1c34-4bac-ab0d-1ce7defb0d1c`)** | Bảng `tenant_announcements` có cả 2 cột văn bản `content` và `body`, trong đó `components/super/comms-breakglass-sections.tsx` render `{a.content}`. Ở S4 mới cập nhật `title` và `body`, còn cột `content` vẫn giữ `"Gia hạn gói nhé"`. Đã chạy `UPDATE` đồng bộ cả `content` lẫn `body` trên Dev DB (`mcokmxfcpbfdlqapwsov`) thành `"Quý tổ chức vui lòng kiểm tra ngày hết hạn gói dịch vụ và liên hệ bộ phận hỗ trợ khi cần gia hạn."`, giữ nguyên `"isActive" = false`, đọc lại xác nhận đủ các cột (`title`, `content`, `body`, `isActive = false`) và bổ sung fallback `{a.content || a.body}` trên UI. | §10.8, `db/schema.ts`, `lib/super/support.ts` |
-
----
-
-## 21. Chuẩn hoá phạm vi Tích hợp Email, Fallback `TENANT → SYSTEM` & Feature Flag `customEmailServerEnabled`
-
-| Hạng mục | Quy tắc & Thay đổi đã áp dụng | Tham chiếu |
-|---|---|---|
-| **Phân biệt cấp Tổ chức vs Sự kiện ở `/admin/settings` & `/admin/settings/email`** | Làm rõ câu chữ và phân nhóm trên UI: `/admin/settings` đổi sang `"Cài đặt tổ chức & Sự kiện"` (tách nhóm *Cài đặt chung cho cả tổ chức* và *Cấu hình gắn với từng sự kiện*); `/admin/settings/email` ghi rõ áp dụng chung cho mọi sự kiện thuộc tổ chức (trừ sự kiện có tên miền riêng Mức 2); Bước 3 Wizard thêm chú thích + link trỏ về `/admin/settings/email`. Không tách ESP riêng cho từng sự kiện (giữ đúng `§10.5`, không sửa DB schema). | §10.3, §10.5, §10.9 |
-| **Feature Flag `customEmailServerEnabled` trong `/super`** | Bổ sung cờ thứ 6 `customEmailServerEnabled` vào `TenantFeatureFlags` (`tenants.featureFlags` + bảng `feature_flags`, không cần migration) để Super Admin bật/tắt quyền tự cấu hình máy chủ Email riêng (SMTP/Brevo/Resend/SendGrid/SES) cho từng tổ chức (mặc định `true` để tương thích luồng `Pi Group` và bộ test hiện tại). Khi tắt (`false`): UI `/admin/settings/email` ẩn mục kỹ thuật, `PATCH /api/admin/settings/email` trả `403 FEATURE_DISABLED` nếu cố chỉnh ESP hoặc `fromEmail` Mức 1 (vẫn cho đổi `fromName`/`replyTo`/mẫu thư), và `resolveEmailSettings()` ép dùng kết nối + `fromEmail` của tầng `SYSTEM`. | §10.5, §10.6, §10.8 |
-| **Fallback `TENANT → SYSTEM` khi `TENANT` chưa nhập credential** | Bổ sung `hasCustomEmailCredentials()` trong `lib/email/service.ts`: nếu dòng `TENANT` vừa auto-create chưa có `smtpHost`/`apiKey` riêng, `resolveEmailSettings()` tự mượn transport & `fromEmail` từ dòng `SYSTEM` (nếu `SYSTEM` đã cấu hình credential thật), đồng thời giữ `fromName`, `replyTo` và mẫu email của tổ chức. | §10.5, §17.6 |
-
----
-
-## 22. Quyết định chốt tại GÓI U2 — Thiệp mời luxury 9 mẫu & Email trực quan (`U2.1`, `U2.2`)
-
-| Hạng mục | Quyết định & Ghi nhận kỹ thuật | Căn cứ |
-|---|---|---|
-| **Mở rộng thư viện 9 mẫu hệ thống (`0015_seed_premium_invitation_templates.sql`)** | Bổ sung 5 mẫu premium (`vang-kim`, `xanh-reu`, `trang-toi-gian`, `gradient-hoang-hon`, `hong-pastel`, `sortOrder` 5..9) bên cạnh 4 mẫu mặc định (`navy-sang-trong` giữ nguyên `sortOrder = 1` làm mặc định), cập nhật `lib/templates.ts` + `scripts/seed.ts` + migration idempotent `0015` (`INSERT ... ON CONFLICT (key) DO NOTHING`, đã áp dụng trên Dev DB `mcokmxfcpbfdlqapwsov`). Tối đa 3 màu chính, kích thước `1080×1350`, QR rõ, `showPhone = false`, `showEmail = false`, không cho tenant tự tạo mẫu riêng. | §8.2, §19.2, §22, `Lenh_Cai_tien_UI_UX_va_Yeu_cau_moi_18_11.md` |
-| **Ghi nhận kỹ thuật: nối `layout` JSONB vào `render.ts` & `render-service.ts`** | Lệnh U2.1 nêu *"không đổi code render thiệp — mẫu mới chỉ là dữ liệu seed + `layout` (jsonb)"*, nhưng kiểm tra code T2 cho thấy `lib/ticket/render-service.ts` (`VALID_TEMPLATE_KEYS` / `normalizeTemplateKey`) chỉ cho phép đúng 4 key cũ (`navy-sang-trong`, `hien-dai-cyan`, `toi-gian`, `le-hoi`) + `custom-image`, và `lib/ticket/render.ts` rẽ nhánh cứng theo 4 key cũ mà **chưa đọc cột `layout` (`jsonb`)**. Nếu giữ nguyên 0 dòng, cả 5 mẫu premium mới đều bị ép thành `navy-sang-trong` và ra ảnh PNG giống hệt nhau. Đã cập nhật tối thiểu `render-service.ts`, `render.ts` và `app/api/admin/invitation-templates/route.ts` để giữ nguyên 100% cây VNode Satori + 4 mẫu cũ, đồng thời đọc màu/gradient/viền/subtitle từ `layout` (`jsonb`) cho các mẫu mới — đảm bảo từ nay thêm/bớt mẫu chỉ cần seed + `layout` mà không phải sửa code render nữa. | §16 #14, §19.2, F.4 |
-| **Email thiệp mời & Email test trực quan (`U2.2`, hành vi ban đầu)** | Cập nhật `composeInvitationEmail` (`lib/email/composer.ts`) hiển thị khối bảng `<table>` **"Thông tin sự kiện"** (tên sự kiện, ngày giờ, địa điểm + link `Xem bản đồ →`, mã vé, hotline BTC, hướng dẫn đưa QR check-in), giữ nút CTA `"Xem thiệp mời"` và lúc đó có ảnh inline theo §19.1; nếu `customBodyHtml` chỉ là lời nhắn ngắn, lời nhắn hiển thị phía trên và vẫn giữ khối bảng + CTA. `sendRegistrationEmail` truyền `hotline` và `mapUrl`; `testSendEmail` dùng chung renderer. **Phần ảnh inline trong quyết định ban đầu đã được thay đổi theo quyết định mới nhất ngày 2026-11-18: email chỉ giữ phần chữ và một PNG attachment, xem §19.1 hiện hành ở trên.** | §8.4, §19.1, `Lenh_Cai_tien_UI_UX_va_Yeu_cau_moi_18_11.md` |
-
----
-
-## 23. Quyết định chốt tại GÓI U3 — Công tắc tổng đẩy dữ liệu & Cấu hình trường Bước 2 (`U3.1`, `U3.2`)
-
-| Hạng mục | Quyết định & Ghi nhận kỹ thuật | Căn cứ |
-|---|---|---|
-| **Công tắc tổng `dataPushEnabled` ở Super Admin (`U3.1`)** | Bổ sung trường `dataPushEnabled: boolean` (mặc định `true`) vào `operationalDefaults` trong `platform_settings` (`lib/super/system-settings.ts`, API #33 `GET/PATCH /api/super/settings` — không cần migration vì `operational_defaults` đã là `jsonb`). Giao diện `/super` mục `5.4` thêm công tắc **"Đẩy dữ liệu ra ngoài"** với câu giải thích đúng spec. Khi tắt (`false`): (1) huỷ ngay mọi job `PUSH_REGISTRATION` và `integration_deliveries` đang `QUEUED`; (2) `dispatchDataPush` và `worker.ts` dừng đẩy ngay lập tức (không retry); (3) các endpoint Admin integration (`PATCH`, `POST`, `/test`, `/retry`) chặn bật/gửi thử bằng `422 DATA_PUSH_DISABLED_BY_SUPER_ADMIN`; (4) giữ nguyên `event_integrations.enabled` trong DB và hiển thị cảnh báo **"Tính năng đẩy dữ liệu đang tắt bởi Super Admin"** trên Bước 3 Wizard & Dashboard sự kiện; (5) khi bật lại `true`, cấu hình từng sự kiện tự hoạt động tiếp mà không cần cấu hình lại. Mọi lần bật/tắt ghi `audit_logs` `system.config.change`. | §25.8, §10.6 nhóm 5, API #33 |
-| **Cấu hình trường Bước 2 Wizard 2 nhóm (`U3.2`)** | Cập nhật `components/admin/wizard-step2-setup.tsx` (và lối tắt `"Trường đăng ký"` ở `components/admin/event-tabs-bar.tsx`): chia rõ 2 nhóm **"Trường bắt buộc (khoá, không tắt được)"** (Họ tên, Số điện thoại, Email, Sàn — luôn Bật + Bắt buộc khoá) và **"Trường tuỳ chọn"** (Ảnh đại diện khách mời, Mã nhân viên Sale, Khung giờ tham quan, Số người đi cùng, và các trường tuỳ chỉnh). Mỗi trường có tên, 1 dòng giải thích ngắn khách thấy gì trên form, công tắc `Bật/Tắt`, công tắc `Bắt buộc` và nút **"Xem trên form khách"** mở preview trực quan. Trường **"Ảnh đại diện khách mời"** ghi rõ điều khiển mục `'Ảnh đại diện của bạn'` trên form khách (§6.3 — hỗ trợ `avatarEnabled` mặc định `true` và `requireAvatar` mặc định `false` để giữ nguyên U1.2). Giữ công tắc **"Cho phép 1 SĐT đăng ký nhiều lần"** (mặc định tắt) kèm câu giải thích chuẩn ở Bước 2. | §10.3 bước 2, §10.4, §6.3, `Lenh_Cai_tien_UI_UX_va_Yeu_cau_moi_18_11.md` |
-
----
-
-## 24. Quyết định chốt tại GÓI U4 — Tinh chỉnh UI/UX Wizard 5 bước & Dashboard (`U4.1`–`U4.7`)
-
-| Hạng mục | Quyết định & Phạm vi UI/UX thuần túy | Căn cứ |
-|---|---|---|
-| **Sticky footer, Progress bar & Banner dữ liệu ví dụ (`U4.1`)** | Bổ sung thanh hành động cố định dưới đáy (`sticky bottom-0 z-30`) xuyên suốt Bước 1–5 với 1 nút Lưu chính + 1 nút Quay lại; thu gọn nhãn `STEP_META` (`Thông tin`, `Trường & Khách`, `Thiệp & Nhắc`, `Màn hình & Lễ tân`, `Kiểm tra & Mở`) bỏ `truncate` và gắn `scroll-mt-24` + cuộn mượt lên `#wizard-progress-bar` khi chuyển bước để header sticky không đè thanh tiến trình; thêm `WizardExampleBanner` (`"Đang dùng dữ liệu ví dụ — sửa lại thành thông tin thật trước khi mở đăng ký"`, nút `"Xoá dữ liệu ví dụ"`) và `ExampleFieldBadge` (`"Ví dụ"`). Không đổi thứ tự 5 bước hay API. | §18, `Lenh_Cai_tien_UI_UX_va_Yeu_cau_moi_18_11.md`, `De_xuat_cai_tien_UI_UX_Wizard_5_buoc.md` |
-| **Lưu ảnh chào màn hình lớn (`U4.5`) vào `lcdConfig` JSONB không đổi DB** | Tuỳ chọn `Ảnh chào trên màn hình lớn` (3 mức: `Dùng ảnh bìa sự kiện` / `Tải ảnh khác lên` qua `POST /api/uploads/avatar` / `Không dùng ảnh (chỉ chữ)`) được lưu trong `events.lcdConfig` (`welcomeImageMode`, `welcomeImageUrl`) sẵn có dạng `jsonb` (`sanitizeLcdConfigForResponse` tự giữ nguyên khóa), nên không cần migration hay sửa schema DB. | §10.3 bước 4, §18 U4.5 |
-| **Nội dung lời nhắc & xem trước điện thoại ở Bước 3 (`U4.4`)** | Phần nhập lời nhắc `≤ 160` ký tự, bộ đếm `.../160`, bộ chọn `Mẫu lời nhắc` và khung xem trước màn hình điện thoại trên `wizard-step3-templates.tsx` giữ hoàn toàn ở tầng UI/UX xem trước và định hướng nội dung (không đổi schema DB `reminder_config` hay payload API). Đồng thời sửa bug đọc response ở `CustomInvitationEditor` (`data.avatarUrl \|\| data.url`) khớp hợp đồng `POST /api/uploads/avatar`. | §10.3 bước 3, §25.7, `Lenh_Cai_tien_UI_UX_va_Yeu_cau_moi_18_11.md` |
-
----
-
-## 25. Quyết định chốt tại GÓI U5 — Gộp 1 ô đồng ý `PRIVACY_POLICY` & Trang Chính sách quyền riêng tư (§25.9, §25.11, `0016`)
-
-| Hạng mục | Quyết định & Cách xử lý dữ liệu đồng ý lịch sử | Căn cứ |
-|---|---|---|
-| **Gộp 3 ô đồng ý cũ thành 1 ô `PRIVACY_POLICY` & Trang `/privacy` 9 mục** | Trên mọi bề mặt đăng ký (công khai `/e/[slug]`, bản nhúng `/e/[slug]/embed` §26, đăng ký tại quầy `/checkin/[eventId]`), bỏ 3 ô đồng ý cũ và thay bằng **1 ô duy nhất** không tích sẵn: `"Tôi đã đọc và đồng ý với Chính sách quyền riêng tư"` (cụm `"Chính sách quyền riêng tư"` mở `/privacy` ở tab mới; đặt thêm link `/privacy` ở chân trang landing và chân form). Trang công khai `/privacy` viết chi tiết đủ 9 mục theo Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP (ghi chú `"chờ pháp chế duyệt"` trong code/seed/cấu hình, không hiển thị chữ nháp ra giao diện khách). | §6.1, §25.9, §25.11, §26 |
-| **Migration `0016_unify_privacy_policy_consent.sql` & Giữ nguyên bằng chứng đồng ý lịch sử** | Trong PostgreSQL, nếu xoá các nhãn enum cũ (`EVENT_PROCESSING`, `LCD_DISPLAY`, `MARKETING`) khỏi kiểu vật lý `public.consent_purpose_key` thì bắt buộc phải xoá hoặc sửa các dòng lịch sử đang tham chiếu các nhãn đó trong bảng `registration_consents` — vi phạm nguyên tắc bất biến của bằng chứng đồng ý. Do đó: (1) ở tầng DB vật lý (`0016_unify_privacy_policy_consent.sql`), thực hiện `ALTER TYPE public.consent_purpose_key ADD VALUE IF NOT EXISTS 'PRIVACY_POLICY'` và giữ nguyên 100% các bản ghi cũ (`EVENT_PROCESSING`, `LCD_DISPLAY`, `MARKETING`) trong `registration_consents` không sửa/xoá bất kỳ cột nào (`textVersion`, `textHash`, `granted`, `createdAt`, `ip`, `userAgent`); (2) ở tầng Drizzle schema (`db/schema.ts`), khoá cứng `consentPurposeKeyEnum = pgEnum("consent_purpose_key", ["PRIVACY_POLICY"])` để mọi luồng ghi mới (API #2, API #29, rút đồng ý API #12, dry-run) chỉ dùng `PRIVACY_POLICY`; (3) chuyển `events.consentConfig` sang `{ textVersion, checkboxLabel }`; (4) khi Admin xem/xuất các đăng ký lịch sử tạo trước GÓI U5 chưa có dòng `PRIVACY_POLICY`, hệ thống đọc dòng `EVENT_PROCESSING` lịch sử làm bằng chứng tương đương mà không sửa dữ liệu gốc. | §21, §25.9, §25.11, `0016_unify_privacy_policy_consent.sql` |
-| **Hiển thị ảnh trên LCD & Lễ tân (API #6, #8) và `validateOnly` (API #2)** | Bỏ toàn bộ kiểm tra `"đồng ý hiện ảnh"` (`LCD_DISPLAY`) ở `verifyAndCheckIn` (API #6/#7), `walkInRegisterAndCheckIn` (API #29) và `getLcdState` / `getLatestLcdWelcomeSnapshot` (API #8): `avatarUrl` trả về ảnh thật khi khách đã tải ảnh đại diện lên, và trả về `NULL` (hiện avatar initials) khi khách chưa tải ảnh lên. Ở chế độ `validateOnly` (API #2 §6.5), khi request gửi kèm `consents` thì kiểm tra `PRIVACY_POLICY` (`granted === true`, thiếu trả `422 CONSENT_REQUIRED`) giống hệt lúc submit; khi chỉ gửi `{ validateOnly: true, phone }` lúc rời ô SĐT thì giữ nguyên kiểm tra trùng SĐT tức thì. | §6.3, §6.5, §10.2, §25.9, API #1, #2, #6, #8 |
-
----
-
-## 26. Kiểm tra cấu hình dự phòng `EMAIL_FALLBACK_*` & Đối chiếu §13 (`Lenh_Cai_Bien_Moi_Truong_EMAIL_FALLBACK_Vercel.md`)
-
-| Hạng mục | Thực tế quan sát trong Repo / Dev DB | Đối chiếu Spec §13 & Lưu ý vận hành |
-|---|---|---|
-| **Tên biến thật trong code (`lib/email/service.ts:92–108`, `lib/super/tenants.ts:1574–1576`, `.env.example:66–74`)** | Code đọc đủ 9 biến `EMAIL_FALLBACK_*`: `EMAIL_FALLBACK_PROVIDER`, `EMAIL_FALLBACK_FROM_NAME`, `EMAIL_FALLBACK_FROM_EMAIL`, `EMAIL_FALLBACK_REPLY_TO`, `EMAIL_FALLBACK_SMTP_HOST`, `EMAIL_FALLBACK_SMTP_PORT`, `EMAIL_FALLBACK_SMTP_USER`, `EMAIL_FALLBACK_SMTP_PASS`, `EMAIL_FALLBACK_API_KEY`. Ngoài ra `service.ts` có đọc 3 bí danh phụ ngoài bảng §13: `EMAIL_FALLBACK_FROM`, `EMAIL_PROVIDER`, `EMAIL_API_KEY` (không tự đổi tên biến). | Nhóm tiền tố `EMAIL_FALLBACK_*` khớp §13; ghi nhận 3 bí danh phụ không liệt kê trong §13 (`EMAIL_FALLBACK_FROM`, `EMAIL_PROVIDER`, `EMAIL_API_KEY`). |
-| **Gói sửa SMTP chưa có / chưa làm trong repo (`lib/email/service.ts:104, 285–374, 395`)** | (1) `defaultFallback.smtpHost` (`service.ts:104`) và `sendEmailWithProvider` (`service.ts:395`) **vẫn mặc định fallback sang `"localhost"`** khi thiếu `EMAIL_FALLBACK_SMTP_HOST`, chưa trả lỗi cấu hình rõ ràng khi cả DB và env đều thiếu; (2) Ở nhánh `3. Check SYSTEM scope` (`service.ts:348–371`), nếu đã tồn tại dòng `scope = 'SYSTEM'` trong DB (`sys !== null`) nhưng bị thiếu `smtpHost` hoặc thiếu `smtpUser`/`smtpPassEncrypted`, code vẫn trả thẳng `sys` mà **không fallback sang `EMAIL_FALLBACK_*`** (tương tự nhánh `TENANT → SYSTEM` ở `service.ts:285–320` nếu `sys !== null` nhưng thiếu `smtpUser`/`smtpPassEncrypted`, hoặc khi `sys` rỗng `smtpHost` mà `customEmailServerEnabled = true`); (3) File `Lenh_Sua_SMTP_SYSTEM_Khong_Mac_Dinh_Localhost.md` hiện chưa có trong repo. | **Lưới an toàn `EMAIL_FALLBACK_*` hiện chỉ hoạt động khi DB không có dòng `SYSTEM` (và không có dòng `TENANT`)**. Để lưới an toàn có tác dụng cả khi dòng `SYSTEM` trong DB bị rỗng/hỏng `host`/`user`/`pass` và không kết nối `localhost`, cần làm gói sửa SMTP trước (theo đúng lưu ý Mục 1 & Mục 2 của `Lenh_Cai_Bien_Moi_Truong_EMAIL_FALLBACK_Vercel.md`). |
-| **Giá trị không bí mật đối chiếu từ Dev DB `email_settings` (`scope = 'SYSTEM'`)** | `providerType = "SMTP"`, `fromName = "Check-In Event"`, `fromEmail = "no-reply@picity.vn"`, `replyTo = "support@picity.vn"`, `smtpHost = "smtp-relay.brevo.com"`, `smtpPort = 587`, `smtpUser = "c2d76d001@smtp-brevo.com"`, `smtpPassEncrypted` có giá trị (user tự giữ SMTP key để nhập trực tiếp lên Vercel, tuyệt đối không ghi vào repo). | Ghi nhận thêm lệch nhỏ ở default code: `service.ts:95` fallback `fromEmail` là `"events@picity.vn"` trong khi `tenants.ts:1575` và dòng `SYSTEM` thật trong DB dùng `"no-reply@picity.vn"`. |
-
-
-
-
-
-
+# DECISIONS-LOG.md — Phase 2 Batch 2 (Bán SaaS)
+
+> Tài liệu ghi nhận các thông số thực tế xác minh từ repo ở bước **B2-0** (theo `spec-phase-2-batch2-ban-saas-FINAL-2026-11-18-v2.md`) và các điểm lệch / quyết định kỹ thuật cần lưu ý.
+
+## 1. Hiện trạng repo Phase 1 (B2-0 — xác minh 2026-11-18)
+
+- **Commit nền:** `ae45e62` (`Polish tenant admin UI and simplify email`).
+- **Số đường dẫn API (`app/api/**/route.ts`):** **147** file `route.ts`.
+  - Spec Phase 1 liệt kê nhóm `#1–#58` (47 gốc + 11 từ §28), cộng thêm `POST /api/admin/events/[id]/test-email` (S2) $\rightarrow$ số nhóm thực tế $N \ge 58$ (59 nhóm nếu tách `test-email`). Do đó API Batch 2 đánh số `B2-01 = N + 1` ($\ge$ #59), giữ cố định nhãn `B2-01`…`B2-23`.
+- **Migration cuối cùng:** `0018_u7_snapshots_restore_dsr.sql` (tổng **18** file migration `0001`–`0018` trong `supabase/migrations/`). Migration tiếp theo của Batch 2 (Gói a) bắt đầu từ `0019_...`.
+- **Danh sách bảng thực tế trong `db/schema.ts` (35 bảng `pgTable`):**
+  1. `tenants`
+  2. `users`
+  3. `invitation_templates`
+  4. `events`
+  5. `event_domains`
+  6. `event_assignments`
+  7. `agencies`
+  8. `attendee_types`
+  9. `event_time_slots`
+  10. `invite_imports`
+  11. `invite_list_entries`
+  12. `registrations`
+  13. `email_logs`
+  14. `email_settings`
+  15. `jobs`
+  16. `audit_logs`
+  17. `event_integrations`
+  18. `integration_deliveries`
+  19. `registration_consents`
+  20. `platform_settings` *(tồn tại ở `db/schema.ts` dòng 691, migration `0008_platform_settings.sql`; có `key`, `operationalDefaults`, `systemBranding`, `cronHealth`, `securityPolicy`)*
+  21. `user_sessions`
+  22. `auth_tokens`
+  23. `auth_rate_limits`
+  24. `plan_catalog`
+  25. `tenant_announcements`
+  26. `support_requests`
+  27. `break_glass_sessions`
+  28. `support_tickets`
+  29. `login_history`
+  30. `feature_flags`
+  31. `tenant_data_requests`
+  32. `totp_backup_codes`
+  33. `data_snapshots`
+  34. `restore_requests`
+  35. `data_subject_requests`
+- **Build & Trang tĩnh (64/64 vs 75/75 vs 85/85):** Khác biệt số lượng trang tĩnh trong output `next build` (lần build baseline 2026-11-18 là `85/85` route workers) chỉ do các route chuyển giữa static và `force-dynamic`, không thiếu route.
+- **Trạng thái test Phase 1 khi nhận repo:** `npm run typecheck` PASS; `npm test` hiện thiếu `.env.local` (`DATABASE_URL` chưa cấu hình trong workspace local) nên các test tích hợp DB báo lỗi thiếu `DATABASE_URL` khi chạy local không env.
+
+## 2. Xác nhận hành vi Phase 1 liên quan Batch 2
+
+- **`maskPhone()` (`lib/checkin/service.ts` dòng 76–81):** Giữ 3 số đầu + 4 dấu sao `****` + 3 số cuối (ví dụ `090****899`; chuỗi `< 7` ký tự giữ nguyên). Chỉ che ở màn hình/API `RECEPTIONIST` (`lib/admin/registrations.ts`) và cổng công khai / LCD (`lib/checkin/service.ts`); `ADMIN` / `EVENT_MANAGER` / `VIEWER` xem đầy đủ.
+- **Nhúng BẬT (`next.config.ts`, `middleware.ts`, `lib/security/embed-csp.ts`):** `next.config.ts` loại trừ `/e/*/embed`, `/embed`, `/embed.js` khỏi header `X-Frame-Options: DENY` và `frame-ancestors 'none'`. `middleware.ts` gọi `/api/public/events/[slug]` với `x-embed-policy: 1`, dùng `buildEmbedFrameAncestorsHeader` trả **chỉ** `Content-Security-Policy: frame-ancestors <allowedOrigins>;` (không gửi `X-Frame-Options`) khi `embedEnabled = true`, và trả HTTP 403 + `frame-ancestors 'none'` + `X-Frame-Options: DENY` khi tắt.
+- **Cấu trúc menu Super Admin (`components/super/super-console.tsx`):** Hiện có **5 mục chính**: `Tổng quan`, `Khách thuê`, `Sự kiện`, `Tài khoản`, `Hệ thống` (tối đa 2 cấp theo §18.17). Khi triển khai nhóm 11 `"Bán hàng"` ở Gói d, để không vượt quá 5 mục chính, sẽ gộp `Tài khoản` vào `Khách thuê` (hoặc `Hệ thống`) để giữ đúng 5 mục chính: `Tổng quan`, `Khách thuê`, `Sự kiện`, `Bán hàng`, `Hệ thống`.
+- **Xử lý `CUSTOM` khi `planLimits` là `NULL`:** Code Phase 1 (`lib/saas/limits.ts`) hiện dùng `DEFAULT_PLAN_LIMITS.CUSTOM` (`50 / 50000 / 5 / 100`). Theo §2.2 v2, `getEffectiveLimits()` ở Batch 2 dùng hạn mức **`PREMIUM`** (`20` sự kiện OPEN / `5000` đăng ký / `2` custom domain / `50` tài khoản) làm lưới an toàn tạm thời khi `tenants.planLimits` chưa được đặt cho `CUSTOM`.
+- **Chế độ bảo trì (`maintenanceMode`):** Khi triển khai trang bán & đăng ký thử ở Gói b, tuân thủ §0.2: form đăng ký thử (`B2-02`) tuân theo `maintenanceMode`, còn trang bán/bảng giá (`B2-01`) là trang marketing vẫn hiển thị bình thường.
+
+## 3. Nơi lưu cấu hình Batch 2 (không thêm cột vào bảng Phase 1)
+
+- Tận dụng bảng `platform_settings` (`key = 'default'`) đã có trong DB:
+  - `trialDays` (§7.2, mặc định `14`, preset `7/10/14`, trần `30`): lưu tại `platform_settings.operationalDefaults.trialDays`.
+  - Ngưỡng hoàn tiền cần 2 người duyệt (§7.6, đề xuất `500000` VNĐ — chờ user chốt §16 #12): lưu tại `platform_settings.operationalDefaults.refundApprovalThresholdVnd`.
+  - Thông tin người bán trên biên nhận (§8): lưu tại `platform_settings.operationalDefaults.sellerInfo`.
+  - Số khách/sự kiện từng bậc (§2.2, §7.2): lưu tại `platform_settings.operationalDefaults.tierLimits` (khởi tạo mặc định: Dùng thử `30`, Miễn phí `30`, Cơ bản `500`, Nâng cao `5000`).
+  - Nội dung dòng branding `"Check-in bởi …"` (§5.6, §7.2): lưu tại `platform_settings.systemBranding.poweredByText` (mặc định `"Check-in bởi Picity"`).
+- Giá gói tháng/năm lưu tại bảng mới `plan_prices` (tạo ở Gói a).
+- Giá & cấu hình mức gói lẻ duy nhất (`tier = 'SINGLE'`, mặc định `29.000đ` / `100` khách) lưu tại bảng mới `event_tier_prices` (tạo ở Gói c).
+
+## 4. Đối chiếu kỹ thuật payOS, Vercel, CAPTCHA, GA4
+
+- **payOS (`POST /v2/payment-requests` & Webhook):**
+  - `orderCode`: số nguyên `int64` dương (dùng số ngẫu nhiên 52-bit `< 2^53` để an toàn JSON).
+  - `description`: tối đa **9 ký tự** với tài khoản ngân hàng thường (ví dụ `"PICITY1A2"`).
+  - `expiredAt`: Unix timestamp `Int32` (giây), đặt = `now + 15 phút`.
+  - Trạng thái link thanh toán payOS: `PENDING`, `PAID`, `PROCESSING`, `CANCELLED` (và hết hạn theo `expiredAt`).
+  - Chữ ký (`signature`): `HMAC-SHA256` với `PAYOS_CHECKSUM_KEY` trên chuỗi key-value sắp xếp theo alphabet.
+  - Mức chuyển tối thiểu: VietQR qua payOS thường tối thiểu **2.000đ–3.000đ** tuỳ ngân hàng (chốt dùng ngưỡng kiểm tra `2.000đ` cho validate promo / test P2-05).
+  - Tạo link mới cho phần còn thiếu của cùng đơn (§6.3): payOS yêu cầu mỗi payment link có `orderCode` duy nhất, **không** tạo được 2 link trùng `orderCode`. Do đó ở Gói c: nếu chuyển thiếu, phần tiền đã nhận được cộng vào `paidAmount` và đi vào `unmatched_payments` (kèm `tenantId` + `orderId`) để Super Admin áp tay, hoặc sinh `payosOrderCode` phụ riêng cho lần thu bù (ưu tiên đường `unmatched_payments` theo §6.3 để tránh lệch `orderCode` đơn gốc nếu không cần phức tạp thêm).
+  - Đối chiếu lại API payOS trước khi kích hoạt (§6.4 bước 6): **Bật** — gọi `getPaymentLinkInformation(orderCode)` để đối chiếu `status === 'PAID'` và `amountPaid` trước khi chạy `activateOrder`.
+- **Vercel Cron (§9.2):** `vercel.json` hiện chỉ có 1 cron `"0 1 * * *"` (`/api/cron/jobs`, phù hợp gói Vercel Hobby). Do đó cron billing 15 phút (`/api/cron/billing-maintenance`) và mỗi giờ (`/api/cron/billing-reminders`) ở Gói d sẽ cấu hình gọi qua **cron-job.org** với header `CRON_SECRET` (hoặc Vercel Cron nếu nâng cấp Pro).
+- **CAPTCHA (§16 #7):** Chưa chốt nhà cung cấp $\rightarrow$ tạm dùng persistent rate limit + interface `CaptchaVerifier` chờ `CAPTCHA_PROVIDER`.
+- **GA4 (§16 #9):** Mặc định tắt khi `NEXT_PUBLIC_GA4_MEASUREMENT_ID` / `GA4_API_SECRET` để trống; bật khi user cấu hình biến môi trường.
+
+## 5. Lệch spec ghi nhận ở B2-0 & Gói a
+
+- **BT-77 / S4 unit test (`tests/goi-s4-fixes.test.ts`):** Khi chạy baseline Phase 1 trước khi tạo `DECISIONS-LOG.md`, test này fail do thiếu file `DECISIONS-LOG.md` và một số assertion UI S4/P0. Sẽ kiểm tra lại sau khi tạo `DECISIONS-LOG.md`.
+- **Môi trường local thiếu `.env.local`:** Các test cần kết nối Postgres (`DATABASE_URL`) không chạy được trực tiếp trên máy local nếu chưa có `.env.local`; các unit test logic thuần + static scan vẫn chạy đầy đủ bằng `vitest`.
