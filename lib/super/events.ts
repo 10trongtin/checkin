@@ -531,6 +531,7 @@ export interface SuperUpdateEventInput {
   registrationMode?: "OPEN" | "APPROVAL" | "INVITE_ONLY";
   slotsEnabled?: boolean;
   companionsEnabled?: boolean;
+  allowDuplicatePhone?: boolean;
   formConfig?: any;
   invitationConfig?: any;
   landingConfig?: any;
@@ -558,6 +559,7 @@ const FIELD_LABELS_VI: Record<string, string> = {
   registrationMode: "Chế độ đăng ký",
   slotsEnabled: "Khung giờ",
   companionsEnabled: "Người đi cùng",
+  allowDuplicatePhone: "Cho phép trùng SĐT",
   formConfig: "Trường đăng ký",
   invitationConfig: "Mẫu thiệp",
   landingConfig: "Nội dung landing",
@@ -669,6 +671,7 @@ export async function updateSuperEvent(
     "registrationMode",
     "slotsEnabled",
     "companionsEnabled",
+    "allowDuplicatePhone",
     "formConfig",
     "invitationConfig",
     "landingConfig",

@@ -498,7 +498,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       ? rawAvatar
       : null;
 
-  // 1b. Duplicate phone check (§6.5)
+  // 1b. Duplicate phone check (§6.4, §6.5)
   const existingPhoneRegs = await db
     .select({ id: schema.registrations.id, status: schema.registrations.status })
     .from(schema.registrations)
@@ -508,17 +508,27 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
         eq(schema.registrations.phone, cleanPhone),
         notInArray(schema.registrations.status, ["CANCELLED", "REJECTED", "EXPIRED"])
       )
-    )
-    .limit(1);
+    );
 
   if (existingPhoneRegs.length > 0) {
-    return {
-      success: false,
-      error: {
-        code: "DUPLICATE_PHONE",
-        message: "Số điện thoại này đã đăng ký cho sự kiện",
-      },
-    };
+    if (!event.allowDuplicatePhone) {
+      return {
+        success: false,
+        error: {
+          code: "DUPLICATE_PHONE",
+          message: "Số điện thoại này đã đăng ký cho sự kiện",
+        },
+      };
+    }
+    if (existingPhoneRegs.length >= 3) {
+      return {
+        success: false,
+        error: {
+          code: "PHONE_REGISTRATION_LIMIT",
+          message: "Số điện thoại này đã đạt tối đa 3 lần đăng ký cho sự kiện này.",
+        },
+      };
+    }
   }
 
   // 1c. Validate Agency, AttendeeType (within tenant), and optional TimeSlot (within event)

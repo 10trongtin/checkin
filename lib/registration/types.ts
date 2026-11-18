@@ -83,6 +83,7 @@ export interface PublicEventData {
   registrationMode: "OPEN" | "APPROVAL" | "INVITE_ONLY";
   companionsEnabled: boolean;
   slotsEnabled: boolean;
+  allowDuplicatePhone?: boolean;
   consentPurposes: PublicConsentPurpose[];
   landingConfig: Record<string, any>;
   branding: ResolvedBranding;

@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getEventRegistrationContextBySlug, registerAttendee } from "@/lib/registration/service";
+import {
+  getEventRegistrationContextBySlug,
+  registerAttendee,
+  validatePublicRegistrationFields,
+} from "@/lib/registration/service";
 import { RegistrationInput } from "@/lib/registration/types";
 import { uploadAvatarImage, validateImageBuffer } from "@/lib/storage";
 import {
@@ -20,22 +24,6 @@ export async function POST(
     const ip = getClientIp(request);
     const allowlisted = isRateLimitAllowlistedIp(ip);
 
-    // Rate limit per SPEC v3 §12.3: max 5 submits / 10 minutes / IP -> 429
-    const ipLimitCheck = allowlisted
-      ? { allowed: true, remaining: 5, resetAt: Date.now() + 600_000 }
-      : checkRateLimit(`register:ip:${ip}`, 5, 600);
-    if (!ipLimitCheck.allowed) {
-      return NextResponse.json(
-        {
-          error: {
-            code: "RATE_LIMITED",
-            message: "Bạn đã gửi quá 5 lượt đăng ký trong 10 phút từ địa chỉ mạng này. Vui lòng thử lại sau.",
-          },
-        },
-        { status: 429 }
-      );
-    }
-
     const { slug } = await context.params;
     if (!slug) {
       return NextResponse.json(
@@ -44,7 +32,7 @@ export async function POST(
       );
     }
 
-    // Parse body before file upload / DB query so invalid or spam requests exit early
+    // Parse body before applying rate-limit tier so `validateOnly` uses its own check bucket
     const contentType = request.headers.get("content-type") || "";
     let body: any = {};
     let pendingAvatarFile: File | null = null;
@@ -80,6 +68,7 @@ export async function POST(
       }
 
       body = {
+        validateOnly: formData.get("validateOnly") === "true",
         fullName: formData.get("fullName"),
         phone: formData.get("phone"),
         email: formData.get("email"),
@@ -88,7 +77,7 @@ export async function POST(
         timeSlotId: formData.get("timeSlotId") || null,
         plannedGuestCount: formData.get("plannedGuestCount")
           ? Number(formData.get("plannedGuestCount"))
-          : 0,
+          : undefined,
         avatarUrl: (formData.get("avatarUrl") as string) || null,
         customFields: parsedCustomFields,
         consents: parsedConsents,
@@ -99,6 +88,117 @@ export async function POST(
       };
     } else {
       body = await request.json();
+    }
+
+    const isValidateOnly = body?.validateOnly === true || body?.validateOnly === "true";
+
+    if (isValidateOnly) {
+      const validateIpLimit = allowlisted
+        ? { allowed: true, remaining: 60, resetAt: Date.now() + 600_000 }
+        : checkRateLimit(`register:validate-only:ip:${ip}`, 60, 600);
+      if (!validateIpLimit.allowed) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "RATE_LIMITED",
+              message: "Bạn kiểm tra quá nhiều lần trong thời gian ngắn. Vui lòng thử lại sau.",
+            },
+          },
+          { status: 429 }
+        );
+      }
+
+      const ev = await getEventRegistrationContextBySlug(slug);
+      if (!ev) {
+        return NextResponse.json(
+          { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+          { status: 404 }
+        );
+      }
+
+      const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+      const hostCheck = await assertHostAllowsEvent(host, ev.id, ev.slug, ev.tenantId, ev.tenantStatus);
+      if (!hostCheck.allowed) {
+        return NextResponse.json(
+          { error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } },
+          { status: 404 }
+        );
+      }
+      if (hostCheck.suspended || ev.tenantStatus === "SUSPENDED") {
+        return NextResponse.json(
+          { error: { code: "TENANT_SUSPENDED", message: "Tạm dừng" } },
+          { status: 403 }
+        );
+      }
+
+      const validationRes = await validatePublicRegistrationFields(
+        slug,
+        {
+          phone: typeof body.phone === "string" ? body.phone : undefined,
+          fullName: typeof body.fullName === "string" ? body.fullName : undefined,
+          email: typeof body.email === "string" ? body.email : undefined,
+          plannedGuestCount:
+            body.plannedGuestCount !== undefined ? Number(body.plannedGuestCount) : undefined,
+        },
+        { prefetchedContext: ev }
+      );
+
+      if (validationRes.valid) {
+        return NextResponse.json(
+          {
+            valid: true,
+            validateOnly: true,
+            duplicatePhone: validationRes.duplicatePhone,
+            allowDuplicatePhone: validationRes.allowDuplicatePhone,
+            ...(validationRes.duplicateCount !== undefined
+              ? { duplicateCount: validationRes.duplicateCount }
+              : {}),
+            ...(validationRes.message ? { message: validationRes.message } : {}),
+          },
+          { status: 200 }
+        );
+      }
+
+      if (validationRes.code === "DUPLICATE_PHONE" && validationRes.existing) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "DUPLICATE_PHONE",
+              message: validationRes.message,
+            },
+            existingTicketUrl: validationRes.existing.existingTicketUrl,
+            existing: validationRes.existing,
+          },
+          { status: 409 }
+        );
+      }
+
+      return NextResponse.json(
+        {
+          error: {
+            code: validationRes.code,
+            message: validationRes.message,
+            ...(validationRes.fields ? { fields: validationRes.fields } : {}),
+          },
+        },
+        { status: validationRes.statusCode }
+      );
+    }
+
+    // Rate limit per SPEC v3 §12.3: max 5 submits / 10 minutes / IP -> 429
+    const ipLimitCheck = allowlisted
+      ? { allowed: true, remaining: 5, resetAt: Date.now() + 600_000 }
+      : checkRateLimit(`register:ip:${ip}`, 5, 600);
+    if (!ipLimitCheck.allowed) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: "Bạn đã gửi quá 5 lượt đăng ký trong 10 phút từ địa chỉ mạng này. Vui lòng thử lại sau.",
+          },
+        },
+        { status: 429 }
+      );
     }
 
     // Tiered anti-spam rate limit (§12.2): strict per-IP+phone spam limit (5/10min) + invalid-payload limit (10/1min)

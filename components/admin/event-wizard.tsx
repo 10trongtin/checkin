@@ -138,6 +138,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
   );
   const [slotsEnabled, setSlotsEnabled] = useState(false);
   const [companionsEnabled, setCompanionsEnabled] = useState(false);
+  const [allowDuplicatePhone, setAllowDuplicatePhone] = useState(false);
   const [initialAgencies] = useState<string[]>([
     "Sàn Picity Miền Nam",
     "Sàn Picity Miền Bắc",
@@ -315,6 +316,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     setRegistrationMode(ev.registrationMode || "OPEN");
     setSlotsEnabled(Boolean(ev.slotsEnabled));
     setCompanionsEnabled(Boolean(ev.companionsEnabled));
+    setAllowDuplicatePhone(Boolean(ev.allowDuplicatePhone));
 
     const bo =
       typeof ev.brandOverride === "object" && ev.brandOverride ? (ev.brandOverride as any) : null;
@@ -528,6 +530,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
             registrationMode,
             slotsEnabled,
             companionsEnabled,
+            allowDuplicatePhone,
             reminder24h,
             reminder3h,
             integrationEnabled,
@@ -578,6 +581,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     registrationMode,
     slotsEnabled,
     companionsEnabled,
+    allowDuplicatePhone,
     reminder24h,
     reminder3h,
     integrationEnabled,
@@ -618,6 +622,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     if (d.registrationMode) setRegistrationMode(d.registrationMode);
     if (d.slotsEnabled !== undefined) setSlotsEnabled(d.slotsEnabled);
     if (d.companionsEnabled !== undefined) setCompanionsEnabled(d.companionsEnabled);
+    if (d.allowDuplicatePhone !== undefined) setAllowDuplicatePhone(Boolean(d.allowDuplicatePhone));
     if (d.reminder24h !== undefined) setReminder24h(d.reminder24h);
     if (d.reminder3h !== undefined) setReminder3h(d.reminder3h);
     if (d.integrationEnabled !== undefined) setIntegrationEnabled(d.integrationEnabled);
@@ -761,6 +766,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
         registrationMode,
         slotsEnabled,
         companionsEnabled,
+        allowDuplicatePhone,
         reminderConfig: {
           autoEnabled: reminderOffsets.length > 0,
           offsetsHours: reminderOffsets,
@@ -841,6 +847,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           registrationMode,
           slotsEnabled,
           companionsEnabled,
+          allowDuplicatePhone,
           formConfig,
         }),
       });
@@ -2048,6 +2055,8 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           setSlotsEnabled={setSlotsEnabled}
           companionsEnabled={companionsEnabled}
           setCompanionsEnabled={setCompanionsEnabled}
+          allowDuplicatePhone={allowDuplicatePhone}
+          setAllowDuplicatePhone={setAllowDuplicatePhone}
           formConfig={formConfig}
           setFormConfig={setFormConfig}
           agencies={dbAgencies}

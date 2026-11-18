@@ -270,6 +270,7 @@ export const events = pgTable(
     registrationMode: registrationModeEnum("registrationMode").notNull().default("OPEN"),
     slotsEnabled: boolean("slotsEnabled").notNull().default(false),
     companionsEnabled: boolean("companionsEnabled").notNull().default(false),
+    allowDuplicatePhone: boolean("allowDuplicatePhone").notNull().default(false),
     reminderConfig: jsonb("reminderConfig").notNull().default({ autoEnabled: false, offsetsHours: [] }),
     notifyOnRejection: boolean("notifyOnRejection").notNull().default(false),
     consentConfig: jsonb("consentConfig").notNull().default({ textVersion: "DRAFT-0.0", purposes: [] }),
@@ -501,6 +502,7 @@ export const registrations = pgTable(
     index("registrations_invite_entry_id_idx").on(table.inviteEntryId),
     index("registrations_checked_in_by_idx").on(table.checkedInBy),
     index("registrations_approved_by_idx").on(table.approvedBy),
+    index("registrations_event_phone_idx").on(table.eventId, table.phone),
   ]
 );
 

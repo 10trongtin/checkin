@@ -8,12 +8,22 @@ interface RegistrationFormProps {
   isEmbed?: boolean;
 }
 
+interface PhoneDuplicateState {
+  blocked: boolean;
+  mode: "BLOCK" | "ALLOW_INFO" | "LIMIT";
+  message: string;
+  maskedFullName?: string;
+  existingTicketUrl?: string | null;
+}
+
 function resolveEmbedTargetOrigin(allowedOrigins: string[]): string | null {
   if (typeof window === "undefined" || allowedOrigins.length === 0) return null;
 
   let parentOrigin: string | null = null;
   try {
-    const ancestor = (window.location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins;
+    const ancestor = (
+      window.location as Location & { ancestorOrigins?: DOMStringList }
+    ).ancestorOrigins;
     if (ancestor && ancestor.length > 0 && ancestor[0]) {
       parentOrigin = new URL(ancestor[0]).origin.toLowerCase();
     } else if (document.referrer) {
@@ -45,6 +55,50 @@ function emitEmbedMessage(
   if (targetOrigin) {
     window.parent.postMessage(data, targetOrigin);
   }
+}
+
+function normalizePhoneCandidate(raw: string): { valid: boolean; normalized: string } {
+  const cleanPhone = raw.replace(/[\s\-\.\(\)]/g, "");
+  const normalized = cleanPhone.startsWith("+84")
+    ? "0" + cleanPhone.slice(3)
+    : cleanPhone.startsWith("84") && cleanPhone.length === 11
+    ? "0" + cleanPhone.slice(2)
+    : cleanPhone;
+  return {
+    valid: /^0[0-9]{9}$/.test(normalized),
+    normalized,
+  };
+}
+
+function isValidEmailFormat(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 120) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+function maskEmailAddress(raw: string): string {
+  const parts = raw.trim().toLowerCase().split("@");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return "***";
+  const local = parts[0];
+  const visible = local.length <= 2 ? local[0] : local.slice(0, 2);
+  return `${visible}***@${parts[1]}`;
+}
+
+function FieldErrorBanner({ message }: { message: string }) {
+  return (
+    <p
+      role="alert"
+      className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-rose-600"
+    >
+      <span
+        aria-hidden="true"
+        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-rose-100 text-[10px] font-bold text-rose-700"
+      >
+        !
+      </span>
+      <span>{message}</span>
+    </p>
+  );
 }
 
 export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFormProps) {
@@ -80,7 +134,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   const primaryConsentRequired =
     displayConsentPurposes.find((p) => p.key === "EVENT_PROCESSING")?.required ?? true;
 
-  // Self-selectable attendee types only (Sale / Khách / Đối tác; hide VIP / Nhân sự)
+  // Self-selectable attendee types only (hide VIP / Nhân sự)
   const selectableAttendeeTypes = attendeeTypes.filter(
     (t) => !["VIP", "NHAN_SU"].includes((t.code || "").toUpperCase())
   );
@@ -110,24 +164,34 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       ""
   );
 
-  // Advanced / optional fields collapsed inside "Thêm thông tin" (default closed)
+  // Collapsible optional section ("Thêm thông tin" — companions & custom fields only)
   const [showMoreInfo, setShowMoreInfo] = useState(false);
   const [plannedGuestCount, setPlannedGuestCount] = useState(0);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
+
+  // Avatar always visible on main form (§6.3)
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [isDraggingAvatar, setIsDraggingAvatar] = useState(false);
 
   // Consents (NONE pre-checked) & anti-spam
   const [consents, setConsents] = useState<Record<string, boolean>>({});
   const [honeypot, setHoneypot] = useState("");
   const [formStartedAt] = useState<number>(Date.now());
 
-  // Submit states
+  // Validation, duplicate check & submit states
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [checkingPhoneDuplicate, setCheckingPhoneDuplicate] = useState(false);
+  const [phoneDuplicateInfo, setPhoneDuplicateInfo] = useState<PhoneDuplicateState | null>(null);
+
+  const lastCheckedPhoneRef = useRef<string>("");
   const avatarInputRef = useRef<HTMLInputElement>(null);
-  const [invitationImgStatus, setInvitationImgStatus] = useState<"loading" | "loaded" | "error">("loading");
+  const globalErrorRef = useRef<HTMLDivElement>(null);
+  const [invitationImgStatus, setInvitationImgStatus] = useState<"loading" | "loaded" | "error">(
+    "loading"
+  );
   const [invitationImgRetryKey, setInvitationImgRetryKey] = useState(0);
 
   const clearFieldError = (fieldKey: string) => {
@@ -140,9 +204,28 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     setGlobalError(null);
   };
 
+  const setSingleFieldError = (fieldKey: string, message: string | null) => {
+    setErrors((prev) => {
+      if (!message) {
+        if (!prev[fieldKey]) return prev;
+        const next = { ...prev };
+        delete next[fieldKey];
+        return next;
+      }
+      if (prev[fieldKey] === message) return prev;
+      return { ...prev, [fieldKey]: message };
+    });
+  };
+
   // Result states
   const [resultState, setResultState] = useState<
-    | { type: "REGISTERED"; ticketCode: string; ticketUrl: string; invitationImageUrl: string }
+    | {
+        type: "REGISTERED";
+        ticketCode: string;
+        ticketUrl: string;
+        invitationImageUrl: string;
+        maskedEmail: string;
+      }
     | { type: "PENDING_APPROVAL"; message: string }
     | {
         type: "DUPLICATE";
@@ -156,9 +239,36 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   // Email sending states
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [emailSentStatus, setEmailSentStatus] = useState<string | null>(null);
+  const [emailSendFailed, setEmailSendFailed] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const primaryColor = branding.primaryColor || "#0A2969";
+
+  const isFullCapacity = event.capacityLeft !== null && event.capacityLeft <= 0;
+  const isDeadlinePassed = new Date() > new Date(event.registrationDeadline);
+  const isClosed = event.status !== "OPEN" || isDeadlinePassed || isFullCapacity;
+
+  // Capacity computed by headcount = 1 + companions (§6.6, §25.5)
+  const partySize = 1 + (eventData.companionsEnabled ? plannedGuestCount : 0);
+  const selectedSlot = timeSlots.find((s) => s.id === timeSlotId) || null;
+  const eventSeatsLeft = event.capacityLeft;
+  const slotSeatsLeft =
+    eventData.slotsEnabled && selectedSlot ? selectedSlot.capacityLeft : null;
+  const eventOverCapacity = eventSeatsLeft !== null && partySize > eventSeatsLeft;
+  const slotOverCapacity = slotSeatsLeft !== null && partySize > slotSeatsLeft;
+  const isPartyOverCapacity = eventOverCapacity || slotOverCapacity;
+  const effectiveSeatsLeft =
+    eventSeatsLeft !== null && slotSeatsLeft !== null
+      ? Math.min(eventSeatsLeft, slotSeatsLeft)
+      : eventSeatsLeft !== null
+      ? eventSeatsLeft
+      : slotSeatsLeft;
+  const maxAllowedCompanions =
+    effectiveSeatsLeft !== null
+      ? Math.min(10, Math.max(0, effectiveSeatsLeft - 1))
+      : 10;
 
   useEffect(() => {
     if (isEmbed || typeof window === "undefined") return;
@@ -196,23 +306,58 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     const interval = setInterval(reportHeight, 500);
 
     return () => clearInterval(interval);
-  }, [isEmbed, event.slug, resultState, errors, showMoreInfo, eventData.embedConfig.allowedOrigins]);
+  }, [
+    isEmbed,
+    event.slug,
+    resultState,
+    errors,
+    phoneDuplicateInfo,
+    showMoreInfo,
+    avatarPreview,
+    eventData.embedConfig.allowedOrigins,
+  ]);
 
-  // Handle avatar selection
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const scrollToErrorField = (fieldKeys: string[]) => {
+    if (typeof document === "undefined") return;
+    const idMap: Record<string, string> = {
+      fullName: "reg-fullName",
+      phone: "reg-phone",
+      email: "reg-email",
+      agencyId: "reg-agencyId",
+      timeSlotId: "reg-timeSlotId",
+      attendeeTypeId: "reg-attendeeType",
+      plannedGuestCount: "reg-plannedGuestCount",
+      avatar: "reg-avatar-dropzone",
+      consents: "reg-consents",
+    };
 
+    for (const key of fieldKeys) {
+      const targetId = key.startsWith("customFields.")
+        ? `reg-cf-${key.slice("customFields.".length)}`
+        : idMap[key];
+      const el = targetId ? document.getElementById(targetId) : null;
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+    }
+
+    if (globalErrorRef.current && typeof globalErrorRef.current.scrollIntoView === "function") {
+      globalErrorRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  };
+
+  // Shared file validation & preview builder for click & drag-and-drop (§6.3)
+  const applyAvatarFile = (file: File) => {
     const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
     const hasAllowedType = file.type
       ? allowedTypes.includes(file.type.toLowerCase())
       : /\.(jpe?g|png|webp)$/i.test(file.name);
 
     if (!hasAllowedType) {
-      e.target.value = "";
+      if (avatarInputRef.current) avatarInputRef.current.value = "";
       setAvatarFile(null);
       setAvatarPreview(null);
-      setShowMoreInfo(true);
       setGlobalError(null);
       setErrors((prev) => ({
         ...prev,
@@ -222,10 +367,9 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      e.target.value = "";
+      if (avatarInputRef.current) avatarInputRef.current.value = "";
       setAvatarFile(null);
       setAvatarPreview(null);
-      setShowMoreInfo(true);
       setGlobalError(null);
       setErrors((prev) => ({
         ...prev,
@@ -237,6 +381,167 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     setAvatarFile(file);
     setAvatarPreview(URL.createObjectURL(file));
     clearFieldError("avatar");
+  };
+
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    applyAvatarFile(file);
+  };
+
+  const handleAvatarDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingAvatar(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) {
+      applyAvatarFile(file);
+    }
+  };
+
+  // Validate single field on blur (§6.2)
+  const validateFieldOnBlur = (fieldKey: string) => {
+    if (fieldKey === "fullName") {
+      const len = fullName.trim().length;
+      setSingleFieldError(
+        "fullName",
+        len < 2 || len > 80 ? "Vui lòng nhập họ và tên (tối thiểu 2 ký tự)" : null
+      );
+      return;
+    }
+
+    if (fieldKey === "email") {
+      setSingleFieldError(
+        "email",
+        !isValidEmailFormat(email) ? "Email chưa đúng định dạng" : null
+      );
+      return;
+    }
+
+    if (fieldKey === "agencyId") {
+      setSingleFieldError("agencyId", !agencyId ? "Vui lòng chọn Sàn / Đại lý" : null);
+      return;
+    }
+
+    if (fieldKey === "timeSlotId" && eventData.slotsEnabled && timeSlots.length > 0) {
+      const slot = timeSlots.find((s) => s.id === timeSlotId);
+      if (!timeSlotId) {
+        setSingleFieldError("timeSlotId", "Vui lòng chọn khung giờ tham dự");
+      } else if (slot && slot.capacityLeft !== null && slot.capacityLeft <= 0) {
+        setSingleFieldError("timeSlotId", "Khung giờ đã chọn đã hết chỗ");
+      } else {
+        setSingleFieldError("timeSlotId", null);
+      }
+      return;
+    }
+
+    if (fieldKey === "attendeeTypeId" && displayAttendeeTypes.length > 0) {
+      setSingleFieldError(
+        "attendeeTypeId",
+        !attendeeTypeId ? "Vui lòng chọn loại người tham dự" : null
+      );
+      return;
+    }
+
+    if (fieldKey === "plannedGuestCount" && eventData.companionsEnabled) {
+      if (isPartyOverCapacity) {
+        setSingleFieldError(
+          "plannedGuestCount",
+          `Không đủ chỗ: chỉ còn ${effectiveSeatsLeft} chỗ, bạn đang chọn tổng ${partySize} người (bao gồm người đi cùng).`
+        );
+      } else {
+        setSingleFieldError("plannedGuestCount", null);
+      }
+      return;
+    }
+
+    if (fieldKey.startsWith("customFields.")) {
+      const cfKey = fieldKey.slice("customFields.".length);
+      const cf = customFieldsConfig.find((item) => item.key === cfKey);
+      if (cf) {
+        const val = (customFieldValues[cf.key] || "").trim();
+        if (cf.required && !val) {
+          setSingleFieldError(fieldKey, `Vui lòng nhập ${cf.label || cf.key}`);
+        } else if (cf.type === "number" && val !== "" && isNaN(Number(val))) {
+          setSingleFieldError(fieldKey, `${cf.label || cf.key} phải là số hợp lệ`);
+        } else {
+          setSingleFieldError(fieldKey, null);
+        }
+      }
+    }
+  };
+
+  // Validate phone format AND call API #2 validateOnly duplicate check on blur (§6.2, §6.5)
+  const handlePhoneBlur = async () => {
+    const phoneCheck = normalizePhoneCandidate(phone);
+    if (!phoneCheck.valid) {
+      setPhoneDuplicateInfo(null);
+      setSingleFieldError(
+        "phone",
+        "Số điện thoại chưa đúng định dạng 10 số (ví dụ: 0901234567)"
+      );
+      return;
+    }
+
+    setSingleFieldError("phone", null);
+
+    if (lastCheckedPhoneRef.current === phoneCheck.normalized) {
+      return;
+    }
+
+    const requestedNormalized = phoneCheck.normalized;
+    lastCheckedPhoneRef.current = requestedNormalized;
+    setCheckingPhoneDuplicate(true);
+
+    try {
+      const res = await fetch(`/api/public/events/${event.slug}/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ validateOnly: true, phone: requestedNormalized }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      // Ignore stale response if user kept typing
+      if (normalizePhoneCandidate(phone).normalized !== requestedNormalized) {
+        return;
+      }
+
+      if (res.status === 409 && data.error?.code === "DUPLICATE_PHONE") {
+        setPhoneDuplicateInfo({
+          blocked: true,
+          mode: "BLOCK",
+          message: data.error?.message || "Số điện thoại này đã đăng ký cho sự kiện",
+          maskedFullName: data.existing?.maskedFullName || undefined,
+          existingTicketUrl:
+            data.existingTicketUrl || data.existing?.existingTicketUrl || null,
+        });
+      } else if (res.status === 429 && data.error?.code === "PHONE_REGISTRATION_LIMIT") {
+        setPhoneDuplicateInfo({
+          blocked: true,
+          mode: "LIMIT",
+          message:
+            data.error?.message ||
+            "Số điện thoại này đã đạt tối đa 3 lần đăng ký cho sự kiện này.",
+        });
+      } else if (res.status === 422 && data.error?.fields?.phone) {
+        setPhoneDuplicateInfo(null);
+        setSingleFieldError("phone", data.error.fields.phone);
+      } else if (res.ok && data.duplicatePhone) {
+        setPhoneDuplicateInfo({
+          blocked: false,
+          mode: "ALLOW_INFO",
+          message:
+            data.message || "SĐT này đã đăng ký trước đó — bạn vẫn có thể đăng ký thêm",
+        });
+      } else {
+        setPhoneDuplicateInfo(null);
+      }
+    } catch {
+      // Non-blocking fallback if network momentarily drops; server submit re-checks atomically
+      lastCheckedPhoneRef.current = "";
+    } finally {
+      setCheckingPhoneDuplicate(false);
+    }
   };
 
   // Handle consent checkbox toggle
@@ -264,18 +569,12 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       clientErrors.fullName = "Vui lòng nhập họ và tên (tối thiểu 2 ký tự)";
     }
 
-    const cleanPhone = phone.replace(/[\s\-\.\(\)]/g, "");
-    const normalizedPhoneCandidate = cleanPhone.startsWith("+84")
-      ? "0" + cleanPhone.slice(3)
-      : cleanPhone.startsWith("84") && cleanPhone.length === 11
-      ? "0" + cleanPhone.slice(2)
-      : cleanPhone;
-
-    if (!/^0[0-9]{9}$/.test(normalizedPhoneCandidate)) {
+    const phoneCheck = normalizePhoneCandidate(phone);
+    if (!phoneCheck.valid) {
       clientErrors.phone = "Số điện thoại chưa đúng định dạng 10 số (ví dụ: 0901234567)";
     }
 
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    if (!isValidEmailFormat(email)) {
       clientErrors.email = "Email chưa đúng định dạng";
     }
 
@@ -283,12 +582,16 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       clientErrors.agencyId = "Vui lòng chọn Sàn / Đại lý";
     }
 
-    if (!attendeeTypeId) {
+    if (displayAttendeeTypes.length > 0 && !attendeeTypeId) {
       clientErrors.attendeeTypeId = "Vui lòng chọn loại người tham dự";
     }
 
-    if (eventData.slotsEnabled && timeSlots.length > 0 && !timeSlotId) {
-      clientErrors.timeSlotId = "Vui lòng chọn khung giờ tham dự";
+    if (eventData.slotsEnabled && timeSlots.length > 0) {
+      if (!timeSlotId) {
+        clientErrors.timeSlotId = "Vui lòng chọn khung giờ tham dự";
+      } else if (selectedSlot && selectedSlot.capacityLeft !== null && selectedSlot.capacityLeft <= 0) {
+        clientErrors.timeSlotId = "Khung giờ đã chọn đã hết chỗ";
+      }
     }
 
     if (isPartyOverCapacity) {
@@ -296,23 +599,28 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     }
 
     for (const cf of customFieldsConfig) {
-      if (cf.required && !(customFieldValues[cf.key] || "").trim()) {
+      const cfVal = (customFieldValues[cf.key] || "").trim();
+      if (cf.required && !cfVal) {
         clientErrors[`customFields.${cf.key}`] = `Vui lòng nhập ${cf.label || cf.key}`;
+      } else if (cf.type === "number" && cfVal !== "" && isNaN(Number(cfVal))) {
+        clientErrors[`customFields.${cf.key}`] = `${cf.label || cf.key} phải là số hợp lệ`;
       }
     }
 
-    if (!consents["EVENT_PROCESSING"]) {
+    if (primaryConsentRequired && !consents["EVENT_PROCESSING"]) {
       clientErrors.consents = "Vui lòng tích đồng ý xử lý dữ liệu để tham dự sự kiện";
     }
 
     if (Object.keys(clientErrors).length > 0) {
       setErrors(clientErrors);
-      const hasAdvancedError = Object.keys(clientErrors).some(
-        (k) => k === "attendeeTypeId" || k === "avatar" || k.startsWith("customFields.")
+      const keys = Object.keys(clientErrors);
+      const hasOptionalSectionError = keys.some(
+        (k) => k === "plannedGuestCount" || k.startsWith("customFields.")
       );
-      if (hasAdvancedError) {
+      if (hasOptionalSectionError) {
         setShowMoreInfo(true);
       }
+      setTimeout(() => scrollToErrorField(keys), 50);
       return;
     }
 
@@ -357,14 +665,18 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       const data = await response.json();
 
       if (response.status === 201) {
+        const masked = maskEmailAddress(email);
         setInvitationImgStatus("loading");
         setInvitationImgRetryKey(0);
+        setEmailSendFailed(false);
+        setEmailSentStatus(`Đã gửi thiệp tới email ${masked}`);
         setResultState({
           type: "REGISTERED",
           ticketCode: data.ticketCode,
           ticketUrl: data.ticketUrl || `/t/${data.ticketCode}`,
           invitationImageUrl:
             data.invitationImageUrl || `/api/public/tickets/${data.ticketCode}/image`,
+          maskedEmail: masked,
         });
 
         emitEmbedMessage(isEmbed, eventData.embedConfig.allowedOrigins || [], {
@@ -395,40 +707,50 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       } else {
         if (data.error?.fields) {
           setErrors(data.error.fields);
+          setGlobalError(
+            data.error?.message || "Thông tin đăng ký chưa hợp lệ, vui lòng kiểm tra trường được đánh dấu."
+          );
           if (data.error.fields.avatar) {
             setAvatarFile(null);
             setAvatarPreview(null);
             if (avatarInputRef.current) avatarInputRef.current.value = "";
           }
-          const hasAdv = Object.keys(data.error.fields).some(
-            (k) => k === "attendeeTypeId" || k === "avatar" || k.startsWith("customFields.")
+          const keys = Object.keys(data.error.fields);
+          const hasOptErr = keys.some(
+            (k) => k === "plannedGuestCount" || k.startsWith("customFields.")
           );
-          if (hasAdv) setShowMoreInfo(true);
+          if (hasOptErr) setShowMoreInfo(true);
+          setTimeout(() => scrollToErrorField(keys), 50);
         } else if (data.error?.code === "INVALID_AVATAR") {
           setAvatarFile(null);
           setAvatarPreview(null);
           if (avatarInputRef.current) avatarInputRef.current.value = "";
-          setShowMoreInfo(true);
-          setErrors({
-            avatar: data.error?.message || "Ảnh đại diện chưa hợp lệ. Vui lòng chọn ảnh JPG, PNG hoặc WebP.",
-          });
+          const msg =
+            data.error?.message ||
+            "Ảnh đại diện chưa hợp lệ. Vui lòng chọn ảnh JPG, PNG hoặc WebP.";
+          setErrors({ avatar: msg });
+          setGlobalError(msg);
+          setTimeout(() => scrollToErrorField(["avatar"]), 50);
         } else {
           setGlobalError(
-            data.error?.message || "Chưa thể hoàn tất đăng ký, vui lòng kiểm tra lại thông tin."
+            data.error?.message ||
+              "Chưa thể hoàn tất đăng ký, vui lòng kiểm tra lại thông tin."
           );
+          setTimeout(() => scrollToErrorField([]), 50);
         }
       }
     } catch {
       setGlobalError("Không thể kết nối mạng, vui lòng kiểm tra đường truyền và thử lại.");
+      setTimeout(() => scrollToErrorField([]), 50);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Send Email Handler
+  // Send Email Handler (server-side only, never mailto:)
   const handleSendEmail = async (ticketCode: string) => {
     setIsSendingEmail(true);
-    setEmailSentStatus(null);
+    setEmailSendFailed(false);
     try {
       const res = await fetch(`/api/public/tickets/${ticketCode}/send-email`, {
         method: "POST",
@@ -437,45 +759,23 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       });
       const data = await res.json();
       if (res.ok) {
-        setEmailSentStatus("Đã gửi thiệp mời vào email của bạn!");
+        setEmailSendFailed(false);
+        setEmailSentStatus(
+          `Đã gửi thiệp tới email ${resultState?.type === "REGISTERED" ? resultState.maskedEmail : maskEmailAddress(email)}`
+        );
       } else {
+        setEmailSendFailed(true);
         setEmailSentStatus(
           data.error?.message || "Chưa gửi được email, vui lòng thử lại sau ít phút."
         );
       }
     } catch {
+      setEmailSendFailed(true);
       setEmailSentStatus("Không thể kết nối máy chủ để gửi email.");
     } finally {
       setIsSendingEmail(false);
     }
   };
-
-  const primaryColor = branding.primaryColor || "#0A2969";
-  const secondaryColor = branding.secondaryColor || "#00D2D3";
-
-  const isFullCapacity = event.capacityLeft !== null && event.capacityLeft <= 0;
-  const isDeadlinePassed = new Date() > new Date(event.registrationDeadline);
-  const isClosed = event.status !== "OPEN" || isDeadlinePassed || isFullCapacity;
-
-  // Sức chứa tính theo tổng số người = 1 + người đi cùng (§6.6, §25.5)
-  const partySize = 1 + (eventData.companionsEnabled ? plannedGuestCount : 0);
-  const selectedSlot = timeSlots.find((s) => s.id === timeSlotId) || null;
-  const eventSeatsLeft = event.capacityLeft;
-  const slotSeatsLeft =
-    eventData.slotsEnabled && selectedSlot ? selectedSlot.capacityLeft : null;
-  const eventOverCapacity = eventSeatsLeft !== null && partySize > eventSeatsLeft;
-  const slotOverCapacity = slotSeatsLeft !== null && partySize > slotSeatsLeft;
-  const isPartyOverCapacity = eventOverCapacity || slotOverCapacity;
-  const effectiveSeatsLeft =
-    eventSeatsLeft !== null && slotSeatsLeft !== null
-      ? Math.min(eventSeatsLeft, slotSeatsLeft)
-      : eventSeatsLeft !== null
-      ? eventSeatsLeft
-      : slotSeatsLeft;
-  const maxAllowedCompanions =
-    effectiveSeatsLeft !== null
-      ? Math.min(10, Math.max(0, effectiveSeatsLeft - 1))
-      : 10;
 
   const customSubmitLabel =
     typeof eventData.formConfig?.submitLabel === "string"
@@ -484,6 +784,95 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
   const submitButtonLabel = customSubmitLabel || "Đăng ký & Nhận thiệp mời";
   const showRemainingCapacity =
     eventData.formConfig?.showRemainingCapacity !== false && event.capacityLeft !== null;
+
+  // Compute exact lock status & clear Vietnamese explanation right under submit button (§6.2)
+  const getSubmitLockReason = (): string | null => {
+    if (isSubmitting) return null;
+    if (phoneDuplicateInfo?.blocked) {
+      return `Không thể gửi: ${phoneDuplicateInfo.message}`;
+    }
+    if (isPartyOverCapacity) {
+      return `Còn thiếu: Chỉ còn ${effectiveSeatsLeft} chỗ, vui lòng giảm số người đi cùng`;
+    }
+
+    const orderedErrorKeys = [
+      "fullName",
+      "phone",
+      "email",
+      "agencyId",
+      "timeSlotId",
+      "attendeeTypeId",
+      "plannedGuestCount",
+      "avatar",
+      ...customFieldsConfig.map((cf) => `customFields.${cf.key}`),
+      "consents",
+    ];
+    for (const k of orderedErrorKeys) {
+      if (errors[k]) {
+        return `Còn thiếu: ${errors[k]}`;
+      }
+    }
+
+    if (!fullName.trim() || fullName.trim().length < 2) {
+      return "Còn thiếu: Họ và tên (tối thiểu 2 ký tự)";
+    }
+    const phoneCheck = normalizePhoneCandidate(phone);
+    if (!phone.trim() || !phoneCheck.valid) {
+      return "Còn thiếu: Số điện thoại chưa đúng định dạng";
+    }
+    if (checkingPhoneDuplicate) {
+      return "Đang kiểm tra số điện thoại…";
+    }
+    if (!email.trim() || !isValidEmailFormat(email)) {
+      return "Còn thiếu: Email chưa đúng định dạng";
+    }
+    if (!agencyId) {
+      return "Còn thiếu: Vui lòng chọn Sàn";
+    }
+    if (eventData.slotsEnabled && timeSlots.length > 0) {
+      if (!timeSlotId) {
+        return "Còn thiếu: Khung giờ tham dự";
+      }
+      if (selectedSlot && selectedSlot.capacityLeft !== null && selectedSlot.capacityLeft <= 0) {
+        return "Còn thiếu: Khung giờ đã chọn đã hết chỗ";
+      }
+    }
+    if (displayAttendeeTypes.length > 0 && !attendeeTypeId) {
+      return "Còn thiếu: Loại người tham dự";
+    }
+    for (const cf of customFieldsConfig) {
+      if (cf.required && !(customFieldValues[cf.key] || "").trim()) {
+        return `Còn thiếu: ${cf.label || cf.key}`;
+      }
+    }
+    if (primaryConsentRequired && !Boolean(consents["EVENT_PROCESSING"])) {
+      return "Tick vào ô đồng ý để gửi đăng ký";
+    }
+    return null;
+  };
+
+  const submitLockReason = getSubmitLockReason();
+  const isSubmitDisabled =
+    isSubmitting ||
+    isPartyOverCapacity ||
+    checkingPhoneDuplicate ||
+    Boolean(phoneDuplicateInfo?.blocked) ||
+    Object.keys(errors).length > 0 ||
+    (primaryConsentRequired && !Boolean(consents["EVENT_PROCESSING"])) ||
+    Boolean(submitLockReason);
+
+  const hasOptionalDetails = eventData.companionsEnabled || customFieldsConfig.length > 0;
+  const moreInfoLabel =
+    eventData.companionsEnabled && customFieldsConfig.length > 0
+      ? "Thêm thông tin (số người đi cùng, thông tin bổ sung)"
+      : eventData.companionsEnabled
+      ? "Thêm thông tin (số người đi cùng)"
+      : "Thêm thông tin (thông tin bổ sung)";
+
+  const inputBorderClass = (hasError: boolean) =>
+    hasError
+      ? "border-rose-500 ring-1 ring-rose-200 focus:border-rose-500 focus:ring-rose-200"
+      : "border-slate-300 focus:border-slate-800 focus:ring-slate-100";
 
   return (
     <div
@@ -514,25 +903,14 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
         </div>
       )}
 
-      {/* Post-Registration Screen: 1 single screen = Invitation card + 2 buttons */}
+      {/* Post-Registration Screen (§8.1 — U1.4): Strictly 3 items fitting 1 mobile screen */}
       {resultState?.type === "REGISTERED" && (
-        <div className="text-center py-4">
-          <div
-            className="w-12 h-12 mx-auto mb-3 rounded-full flex items-center justify-center text-white text-xl font-bold"
-            style={{ backgroundColor: secondaryColor }}
-          >
-            ✓
-          </div>
-          <h2 className="text-2xl font-bold text-slate-900 mb-1">Đăng ký thành công!</h2>
-          <p className="text-slate-600 text-sm mb-5">
-            Mã vé tham dự của bạn:{" "}
-            <span className="font-mono font-bold text-base text-slate-900 tabular-nums">
-              {resultState.ticketCode}
-            </span>
-          </p>
-
-          {/* Invitation card image */}
-          <div className="mb-6 rounded-2xl overflow-hidden border border-slate-200 shadow-md bg-slate-50 relative min-h-[260px] flex items-center justify-center">
+        <div
+          data-testid="registration-success-screen"
+          className="text-center space-y-4 py-2"
+        >
+          {/* (1) Thiệp xem trước */}
+          <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-md bg-slate-50 relative min-h-[240px] flex items-center justify-center">
             {invitationImgStatus === "loading" && (
               <div
                 data-testid="invitation-loading-state"
@@ -570,7 +948,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 height={1350}
                 onLoad={() => setInvitationImgStatus("loaded")}
                 onError={() => setInvitationImgStatus("error")}
-                className={`w-full h-auto object-contain max-h-[440px] mx-auto transition-opacity duration-200 ${
+                className={`w-full h-auto object-contain max-h-[380px] mx-auto transition-opacity duration-200 ${
                   invitationImgStatus === "loaded"
                     ? "opacity-100"
                     : "opacity-0 absolute inset-0"
@@ -579,13 +957,18 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             )}
           </div>
 
-          {/* 2 action buttons: "Tải thiệp về" & "Gửi qua Email" */}
+          {/* (2) 2 nút chính: Tải thiệp về & Gửi qua Email (cao >= 48px) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <a
-              href={resultState.ticketUrl}
+              href={
+                isEmbed
+                  ? resultState.ticketUrl
+                  : `${resultState.invitationImageUrl}?download=true`
+              }
               target={isEmbed ? "_blank" : "_self"}
+              download={isEmbed ? undefined : `Thiep-moi-${resultState.ticketCode}.png`}
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center h-12 px-6 rounded-xl text-white font-bold text-sm shadow-md transition-opacity hover:opacity-95"
+              className="inline-flex items-center justify-center min-h-[48px] h-12 px-6 rounded-xl text-white font-bold text-sm shadow-md transition-opacity hover:opacity-95"
               style={{ backgroundColor: primaryColor }}
             >
               Tải thiệp về
@@ -594,17 +977,47 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               type="button"
               disabled={isSendingEmail}
               onClick={() => handleSendEmail(resultState.ticketCode)}
-              className="inline-flex items-center justify-center h-12 px-6 rounded-xl border border-slate-300 bg-white text-slate-800 font-semibold text-sm hover:bg-slate-50 transition-colors disabled:opacity-50"
+              className="inline-flex items-center justify-center min-h-[48px] h-12 px-6 rounded-xl border border-slate-300 bg-white text-slate-800 font-semibold text-sm hover:bg-slate-50 transition-colors disabled:opacity-50 cursor-pointer"
             >
               {isSendingEmail ? "Đang gửi…" : "Gửi qua Email"}
             </button>
           </div>
 
-          {emailSentStatus && (
-            <p aria-live="polite" className="mt-3 text-sm font-medium text-emerald-700">
-              {emailSentStatus}
+          {/* (3) Dòng trạng thái gửi email + link thiệp /t/[ticketCode] */}
+          <div className="text-xs text-slate-600 space-y-1.5 pt-1">
+            {emailSentStatus && (
+              <p
+                aria-live="polite"
+                className={`font-medium ${
+                  emailSendFailed ? "text-rose-700" : "text-emerald-700"
+                }`}
+              >
+                {emailSentStatus}
+                {emailSendFailed && (
+                  <button
+                    type="button"
+                    disabled={isSendingEmail}
+                    onClick={() => handleSendEmail(resultState.ticketCode)}
+                    className="ml-2 underline font-bold text-rose-800 cursor-pointer disabled:opacity-50"
+                  >
+                    Gửi lại
+                  </button>
+                )}
+              </p>
+            )}
+            <p>
+              Link thiệp của bạn:{" "}
+              <a
+                href={resultState.ticketUrl}
+                target={isEmbed ? "_blank" : "_self"}
+                rel="noopener noreferrer"
+                className="font-mono font-bold underline break-all"
+                style={{ color: primaryColor }}
+              >
+                {resultState.ticketUrl}
+              </a>
             </p>
-          )}
+          </div>
         </div>
       )}
 
@@ -698,11 +1111,19 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
 
           {globalError && (
             <div
+              ref={globalErrorRef}
+              id="global-form-error"
               role="alert"
               aria-live="polite"
-              className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-medium"
+              className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-medium flex items-start gap-2"
             >
-              {globalError}
+              <span
+                aria-hidden="true"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-rose-200 text-xs font-bold text-rose-800"
+              >
+                !
+              </span>
+              <span>{globalError}</span>
             </div>
           )}
 
@@ -735,16 +1156,13 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 setFullName(e.target.value);
                 clearFieldError("fullName");
               }}
+              onBlur={() => validateFieldOnBlur("fullName")}
               placeholder="Nguyễn Văn A…"
-              className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
-                errors.fullName
-                  ? "border-rose-400 focus:ring-rose-200"
-                  : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
-              }`}
+              className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${inputBorderClass(
+                Boolean(errors.fullName)
+              )}`}
             />
-            {errors.fullName && (
-              <p className="mt-1 text-xs text-rose-600">{errors.fullName}</p>
-            )}
+            {errors.fullName && <FieldErrorBanner message={errors.fullName} />}
           </div>
 
           {/* 2. Số điện thoại * */}
@@ -759,20 +1177,73 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               inputMode="tel"
               autoComplete="tel"
               required
-              aria-invalid={Boolean(errors.phone)}
+              aria-invalid={Boolean(errors.phone || phoneDuplicateInfo?.blocked)}
               value={phone}
               onChange={(e) => {
                 setPhone(e.target.value);
                 clearFieldError("phone");
+                lastCheckedPhoneRef.current = "";
+                if (phoneDuplicateInfo) {
+                  setPhoneDuplicateInfo(null);
+                }
               }}
+              onBlur={handlePhoneBlur}
               placeholder="0901234567…"
-              className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
-                errors.phone
-                  ? "border-rose-400 focus:ring-rose-200"
-                  : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
-              }`}
+              className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${inputBorderClass(
+                Boolean(errors.phone || phoneDuplicateInfo?.blocked)
+              )}`}
             />
-            {errors.phone && <p className="mt-1 text-xs text-rose-600">{errors.phone}</p>}
+            {errors.phone && <FieldErrorBanner message={errors.phone} />}
+
+            {checkingPhoneDuplicate && (
+              <p className="mt-1.5 text-xs text-slate-500">Đang kiểm tra số điện thoại…</p>
+            )}
+
+            {!errors.phone && phoneDuplicateInfo && phoneDuplicateInfo.blocked && (
+              <div
+                data-testid="phone-duplicate-warning"
+                role="alert"
+                className="mt-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900 space-y-1"
+              >
+                <div className="font-bold flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-rose-200 text-[10px] font-bold text-rose-800"
+                  >
+                    !
+                  </span>
+                  <span>{phoneDuplicateInfo.message}</span>
+                </div>
+                {phoneDuplicateInfo.maskedFullName && (
+                  <p className="text-rose-800">
+                    Khách đã đăng ký:{" "}
+                    <strong className="text-rose-950">{phoneDuplicateInfo.maskedFullName}</strong>
+                  </p>
+                )}
+                {phoneDuplicateInfo.existingTicketUrl && (
+                  <p>
+                    <a
+                      href={phoneDuplicateInfo.existingTicketUrl}
+                      target={isEmbed ? "_blank" : "_self"}
+                      rel="noopener noreferrer"
+                      className="font-bold underline hover:opacity-80"
+                      style={{ color: primaryColor }}
+                    >
+                      Xem thiệp của tôi →
+                    </a>
+                  </p>
+                )}
+              </div>
+            )}
+
+            {!errors.phone && phoneDuplicateInfo && !phoneDuplicateInfo.blocked && (
+              <div
+                data-testid="phone-duplicate-allow-note"
+                className="mt-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900"
+              >
+                {phoneDuplicateInfo.message}
+              </div>
+            )}
           </div>
 
           {/* 3. Email * */}
@@ -793,14 +1264,13 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 setEmail(e.target.value);
                 clearFieldError("email");
               }}
+              onBlur={() => validateFieldOnBlur("email")}
               placeholder="ten@example.com…"
-              className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
-                errors.email
-                  ? "border-rose-400 focus:ring-rose-200"
-                  : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
-              }`}
+              className={`w-full h-12 px-4 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${inputBorderClass(
+                Boolean(errors.email)
+              )}`}
             />
-            {errors.email && <p className="mt-1 text-xs text-rose-600">{errors.email}</p>}
+            {errors.email && <FieldErrorBanner message={errors.email} />}
           </div>
 
           {/* 4. Sàn (chọn từ danh sách) * */}
@@ -812,15 +1282,15 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               id="reg-agencyId"
               name="agencyId"
               value={agencyId}
+              aria-invalid={Boolean(errors.agencyId)}
               onChange={(e) => {
                 setAgencyId(e.target.value);
                 clearFieldError("agencyId");
               }}
-              className={`w-full h-12 px-4 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
-                errors.agencyId
-                  ? "border-rose-400 focus:ring-rose-200"
-                  : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
-              }`}
+              onBlur={() => validateFieldOnBlur("agencyId")}
+              className={`w-full h-12 px-4 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${inputBorderClass(
+                Boolean(errors.agencyId)
+              )}`}
             >
               <option value="">— Chọn sàn —</option>
               {agencies.map((agency) => (
@@ -829,60 +1299,23 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 </option>
               ))}
             </select>
-            {errors.agencyId && (
-              <p className="mt-1 text-xs text-rose-600">{errors.agencyId}</p>
-            )}
+            {errors.agencyId && <FieldErrorBanner message={errors.agencyId} />}
           </div>
 
-          {/* 5. Khung giờ (chỉ hiện khi sự kiện bật khung giờ) * */}
-          {eventData.slotsEnabled && timeSlots.length > 0 && (
-            <div>
-              <label htmlFor="reg-timeSlotId" className="block text-sm font-semibold text-slate-800 mb-1">
-                Khung giờ tham dự <span className="text-rose-500">*</span>
-              </label>
-              <select
-                id="reg-timeSlotId"
-                name="timeSlotId"
-                value={timeSlotId}
-                onChange={(e) => {
-                  setTimeSlotId(e.target.value);
-                  clearFieldError("timeSlotId");
-                }}
-                className={`w-full h-12 px-4 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
-                  errors.timeSlotId
-                    ? "border-rose-400 focus:ring-rose-200"
-                    : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
-                }`}
-              >
-                {timeSlots.map((slot) => {
-                  const isFull = slot.capacityLeft !== null && slot.capacityLeft <= 0;
-                  const statusLabel = isFull
-                    ? "Đã hết chỗ"
-                    : slot.capacityLeft !== null
-                    ? `Còn ${slot.capacityLeft} chỗ`
-                    : "Còn chỗ";
-                  return (
-                    <option key={slot.id} value={slot.id} disabled={isFull}>
-                      {slot.label} ({statusLabel})
-                    </option>
-                  );
-                })}
-              </select>
-              {errors.timeSlotId && (
-                <p className="mt-1 text-xs text-rose-600">{errors.timeSlotId}</p>
-              )}
-            </div>
-          )}
-
-          {/* Loại người tham dự * (chỉ hiện các loại khách cho phép tự chọn, không mặc định sẵn) */}
+          {/* 5. Loại người tham dự * (không mặc định sẵn) */}
           {displayAttendeeTypes.length > 0 && (
-            <div>
+            <div id="reg-attendeeType">
               <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                 Loại người tham dự <span className="text-rose-500">*</span>
               </label>
               <div
                 role="radiogroup"
                 aria-label="Loại người tham dự"
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    validateFieldOnBlur("attendeeTypeId");
+                  }
+                }}
                 className="grid grid-cols-1 sm:grid-cols-3 gap-2"
               >
                 {displayAttendeeTypes.map((type) => {
@@ -895,18 +1328,13 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                       aria-checked={isSelected}
                       onClick={() => {
                         setAttendeeTypeId(type.id);
-                        setErrors((prev) => {
-                          if (!prev.attendeeTypeId) return prev;
-                          const next = { ...prev };
-                          delete next.attendeeTypeId;
-                          return next;
-                        });
+                        clearFieldError("attendeeTypeId");
                       }}
-                      className={`flex items-center px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                      className={`flex items-center min-h-[48px] px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
                         isSelected
                           ? "border-slate-900 bg-slate-100 text-slate-900 shadow-sm"
                           : errors.attendeeTypeId
-                          ? "border-rose-300 bg-white text-slate-700 hover:border-rose-400"
+                          ? "border-rose-400 bg-white text-slate-700 hover:border-rose-500"
                           : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
                       }`}
                     >
@@ -928,110 +1356,87 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                   );
                 })}
               </div>
-              {errors.attendeeTypeId && (
-                <p className="mt-1 text-xs text-rose-600">{errors.attendeeTypeId}</p>
-              )}
+              {errors.attendeeTypeId && <FieldErrorBanner message={errors.attendeeTypeId} />}
             </div>
           )}
 
-          {/* Mục thu gọn "Thêm thông tin" (mặc định đóng) */}
-          <details
-            open={showMoreInfo}
-            onToggle={(e) => setShowMoreInfo((e.currentTarget as HTMLDetailsElement).open)}
-            className="group rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden"
-          >
-            <summary className="flex items-center justify-between px-4 py-3 cursor-pointer select-none text-sm font-semibold text-slate-700 hover:text-slate-900 list-none">
-              <span>
-                {eventData.companionsEnabled
-                  ? "Thêm thông tin (người đi cùng, ảnh đại diện…)"
-                  : "Thêm thông tin (ảnh đại diện…)"}
-              </span>
-              <span
-                aria-hidden="true"
-                className="text-xs text-slate-500 transition-transform duration-200 group-open:rotate-180"
+          {/* 6. Khung giờ (chỉ hiện khi sự kiện bật khung giờ) * */}
+          {eventData.slotsEnabled && timeSlots.length > 0 && (
+            <div>
+              <label htmlFor="reg-timeSlotId" className="block text-sm font-semibold text-slate-800 mb-1">
+                Khung giờ tham dự <span className="text-rose-500">*</span>
+              </label>
+              <select
+                id="reg-timeSlotId"
+                name="timeSlotId"
+                value={timeSlotId}
+                aria-invalid={Boolean(errors.timeSlotId)}
+                onChange={(e) => {
+                  setTimeSlotId(e.target.value);
+                  clearFieldError("timeSlotId");
+                }}
+                onBlur={() => validateFieldOnBlur("timeSlotId")}
+                className={`w-full h-12 px-4 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${inputBorderClass(
+                  Boolean(errors.timeSlotId)
+                )}`}
               >
-                ▼
-              </span>
-            </summary>
+                {timeSlots.map((slot) => {
+                  const isFull = slot.capacityLeft !== null && slot.capacityLeft <= 0;
+                  const statusLabel = isFull
+                    ? "Đã hết chỗ"
+                    : slot.capacityLeft !== null
+                    ? `Còn ${slot.capacityLeft} chỗ`
+                    : "Còn chỗ";
+                  return (
+                    <option key={slot.id} value={slot.id} disabled={isFull}>
+                      {slot.label} ({statusLabel})
+                    </option>
+                  );
+                })}
+              </select>
+              {errors.timeSlotId && <FieldErrorBanner message={errors.timeSlotId} />}
+            </div>
+          )}
 
-            <div className="px-4 pb-4 pt-2 border-t border-slate-200/80 space-y-4 bg-white">
+          {/* 7. Ảnh đại diện của bạn — luôn hiện sẵn trên form (§6.3, U1.2) */}
+          <div id="reg-avatar-dropzone" data-testid="avatar-upload-section" className="space-y-2">
+            <label className="block text-sm font-semibold text-slate-800">
+              Ảnh đại diện của bạn{" "}
+              <span className="text-xs font-normal text-slate-500">(không bắt buộc)</span>
+            </label>
 
-              {/* Số người đi cùng dự kiến */}
-              {eventData.companionsEnabled && (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                    Số người đi cùng dự kiến (0–10)
-                  </label>
-                  <div className="flex items-center space-x-3">
-                    <button
-                      type="button"
-                      aria-label="Giảm số người đi cùng dự kiến"
-                      onClick={() => setPlannedGuestCount((prev) => Math.max(0, prev - 1))}
-                      className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center"
-                    >
-                      -
-                    </button>
-                    <span className="w-10 text-center text-base font-bold text-slate-900 tabular-nums">
-                      {plannedGuestCount}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="Tăng số người đi cùng dự kiến"
-                      disabled={plannedGuestCount >= maxAllowedCompanions}
-                      onClick={() =>
-                        setPlannedGuestCount((prev) =>
-                          Math.min(maxAllowedCompanions, prev + 1)
-                        )
-                      }
-                      className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      +
-                    </button>
-                    <span className="text-xs text-slate-500">
-                      {effectiveSeatsLeft !== null
-                        ? `(Tổng ${partySize} người • còn ${effectiveSeatsLeft} chỗ)`
-                        : "(Tối đa 10 người)"}
-                    </span>
-                  </div>
-                  {(isPartyOverCapacity || errors.plannedGuestCount) && (
-                    <p className="mt-1.5 text-xs font-semibold text-rose-600">
-                      {errors.plannedGuestCount ||
-                        `Không đủ chỗ: chỉ còn ${effectiveSeatsLeft} chỗ, bạn đang chọn tổng ${partySize} người (gồm người đi cùng). Vui lòng giảm số người đi cùng.`}
-                    </p>
-                  )}
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              aria-label="Tải ảnh đại diện lên"
+              className="hidden"
+              onChange={handleAvatarChange}
+            />
+
+            {avatarPreview ? (
+              <div className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-4 flex flex-col sm:flex-row items-center gap-4">
+                <div className="w-32 h-32 min-w-[128px] min-h-[128px] rounded-full bg-white border-2 border-slate-200 overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
+                  <img
+                    src={avatarPreview}
+                    alt="Xem trước ảnh đại diện"
+                    width={128}
+                    height={128}
+                    className="w-full h-full object-cover"
+                  />
                 </div>
-              )}
-
-              {/* Upload avatar */}
-              <div>
-                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                  Ảnh đại diện (không bắt buộc)
-                </label>
-                <div className="flex items-center space-x-3">
-                  <div className="w-12 h-12 rounded-full bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center flex-shrink-0">
-                    {avatarPreview ? (
-                      <img
-                        src={avatarPreview}
-                        alt="Xem trước ảnh"
-                        width={48}
-                        height={48}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <span className="text-slate-400 text-lg font-bold">👤</span>
-                    )}
-                  </div>
-                  <label className="cursor-pointer inline-flex items-center px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 transition-colors">
-                    Chọn ảnh tải lên
-                    <input
-                      ref={avatarInputRef}
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      className="hidden"
-                      onChange={handleAvatarChange}
-                    />
-                  </label>
-                  {avatarPreview && (
+                <div className="flex flex-col items-center sm:items-start gap-2.5 text-center sm:text-left">
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Ảnh của bạn sẽ hiện trên màn hình chào đón khi check-in — giúp lễ tân nhận ra bạn nhanh hơn.
+                  </p>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Đổi ảnh
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -1040,89 +1445,223 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                         if (avatarInputRef.current) avatarInputRef.current.value = "";
                         clearFieldError("avatar");
                       }}
-                      className="text-xs text-rose-600 hover:underline"
+                      className="px-4 py-2 rounded-xl border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                     >
                       Xoá ảnh
                     </button>
-                  )}
+                  </div>
                 </div>
-                {errors.avatar && <p className="mt-1 text-xs text-rose-600">{errors.avatar}</p>}
               </div>
-
-              {/* Trường tuỳ biến */}
-              {customFieldsConfig.length > 0 && (
-                <div className="space-y-3 pt-1">
-                  {customFieldsConfig.map((cf) => {
-                    const fieldError = errors[`customFields.${cf.key}`];
-                    const fieldVal = customFieldValues[cf.key] || "";
-                    const fieldId = `reg-cf-${cf.key}`;
-
-                    return (
-                      <div key={cf.key}>
-                        <label
-                          htmlFor={fieldId}
-                          className="block text-sm font-semibold text-slate-800 mb-1"
-                        >
-                          {cf.label || cf.key}{" "}
-                          {cf.required && <span className="text-rose-500">*</span>}
-                        </label>
-                        {cf.type === "select" ? (
-                          <select
-                            id={fieldId}
-                            required={Boolean(cf.required)}
-                            value={fieldVal}
-                            onChange={(e) => {
-                              setCustomFieldValues((prev) => ({
-                                ...prev,
-                                [cf.key]: e.target.value,
-                              }));
-                              clearFieldError(`customFields.${cf.key}`);
-                            }}
-                            className={`w-full h-11 px-3.5 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${
-                              fieldError
-                                ? "border-rose-400 focus:ring-rose-200"
-                                : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
-                            }`}
-                          >
-                            <option value="">-- Chọn {cf.label || cf.key} --</option>
-                            {(Array.isArray(cf.options) ? cf.options : []).map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            id={fieldId}
-                            type={cf.type === "number" ? "number" : "text"}
-                            required={Boolean(cf.required)}
-                            value={fieldVal}
-                            onChange={(e) => {
-                              setCustomFieldValues((prev) => ({
-                                ...prev,
-                                [cf.key]: e.target.value,
-                              }));
-                              clearFieldError(`customFields.${cf.key}`);
-                            }}
-                            placeholder={`Nhập ${cf.label || cf.key}…`}
-                            className={`w-full h-11 px-3.5 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
-                              fieldError
-                                ? "border-rose-400 focus:ring-rose-200"
-                                : "border-slate-300 focus:border-slate-800 focus:ring-slate-100"
-                            }`}
-                          />
-                        )}
-                        {fieldError && <p className="mt-1 text-xs text-rose-600">{fieldError}</p>}
-                      </div>
-                    );
-                  })}
+            ) : (
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => avatarInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    avatarInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingAvatar(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingAvatar(false);
+                }}
+                onDrop={handleAvatarDrop}
+                className={`w-full min-h-[168px] rounded-2xl border-2 border-dashed p-5 flex flex-col items-center justify-center text-center gap-2 cursor-pointer transition-colors ${
+                  errors.avatar
+                    ? "border-rose-400 bg-rose-50/40"
+                    : isDraggingAvatar
+                    ? "border-blue-700 bg-blue-50/60"
+                    : "border-slate-300 bg-slate-50/70 hover:border-slate-400 hover:bg-slate-50"
+                }`}
+              >
+                <div
+                  aria-hidden="true"
+                  className="w-12 h-12 rounded-full bg-white border border-slate-200 shadow-xs flex items-center justify-center text-slate-700"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="w-6 h-6"
+                  >
+                    <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                    <circle cx="12" cy="13" r="3" />
+                  </svg>
                 </div>
-              )}
-            </div>
-          </details>
+                <div className="text-sm font-semibold text-slate-800">
+                  Tải ảnh đại diện lên — kéo thả ảnh vào đây hoặc bấm để chọn
+                </div>
+                <div className="text-xs text-slate-500">
+                  Ảnh vuông, rõ mặt. JPG/PNG, tối đa 5MB.
+                </div>
+                <p className="text-[11px] text-slate-600 max-w-md leading-relaxed">
+                  Ảnh của bạn sẽ hiện trên màn hình chào đón khi check-in — giúp lễ tân nhận ra bạn nhanh hơn.
+                </p>
+              </div>
+            )}
+
+            {errors.avatar && <FieldErrorBanner message={errors.avatar} />}
+          </div>
+
+          {/* 8. Mục thu gọn "Thêm thông tin" — CHỈ hiện khi bật người đi cùng hoặc có trường tuỳ biến (§6.1, U1.2) */}
+          {hasOptionalDetails && (
+            <details
+              open={showMoreInfo}
+              onToggle={(e) => setShowMoreInfo((e.currentTarget as HTMLDetailsElement).open)}
+              className="group rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden"
+            >
+              <summary className="flex items-center justify-between px-4 py-3 cursor-pointer select-none text-sm font-semibold text-slate-700 hover:text-slate-900 list-none">
+                <span>{moreInfoLabel}</span>
+                <span
+                  aria-hidden="true"
+                  className="text-xs text-slate-500 transition-transform duration-200 group-open:rotate-180"
+                >
+                  ▼
+                </span>
+              </summary>
+
+              <div className="px-4 pb-4 pt-2 border-t border-slate-200/80 space-y-4 bg-white">
+                {eventData.companionsEnabled && (
+                  <div id="reg-plannedGuestCount">
+                    <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                      Số người đi cùng dự kiến (0–10)
+                    </label>
+                    <div className="flex items-center space-x-3">
+                      <button
+                        type="button"
+                        aria-label="Giảm số người đi cùng dự kiến"
+                        onClick={() => {
+                          setPlannedGuestCount((prev) => Math.max(0, prev - 1));
+                          clearFieldError("plannedGuestCount");
+                        }}
+                        className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center cursor-pointer"
+                      >
+                        -
+                      </button>
+                      <span className="w-10 text-center text-base font-bold text-slate-900 tabular-nums">
+                        {plannedGuestCount}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Tăng số người đi cùng dự kiến"
+                        disabled={plannedGuestCount >= maxAllowedCompanions}
+                        onClick={() => {
+                          setPlannedGuestCount((prev) =>
+                            Math.min(maxAllowedCompanions, prev + 1)
+                          );
+                          clearFieldError("plannedGuestCount");
+                        }}
+                        className="w-10 h-10 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        +
+                      </button>
+                      <span className="text-xs text-slate-500">
+                        {effectiveSeatsLeft !== null
+                          ? `(Tổng ${partySize} người • còn ${effectiveSeatsLeft} chỗ)`
+                          : "(Tối đa 10 người)"}
+                      </span>
+                    </div>
+                    {(isPartyOverCapacity || errors.plannedGuestCount) && (
+                      <FieldErrorBanner
+                        message={
+                          errors.plannedGuestCount ||
+                          `Không đủ chỗ: chỉ còn ${effectiveSeatsLeft} chỗ, bạn đang chọn tổng ${partySize} người (gồm người đi cùng). Vui lòng giảm số người đi cùng.`
+                        }
+                      />
+                    )}
+                  </div>
+                )}
+
+                {customFieldsConfig.length > 0 && (
+                  <div className="space-y-3 pt-1">
+                    {customFieldsConfig.map((cf) => {
+                      const fieldError = errors[`customFields.${cf.key}`];
+                      const fieldVal = customFieldValues[cf.key] || "";
+                      const fieldId = `reg-cf-${cf.key}`;
+
+                      return (
+                        <div key={cf.key}>
+                          <label
+                            htmlFor={fieldId}
+                            className="block text-sm font-semibold text-slate-800 mb-1"
+                          >
+                            {cf.label || cf.key}{" "}
+                            {cf.required && <span className="text-rose-500">*</span>}
+                          </label>
+                          {cf.type === "select" ? (
+                            <select
+                              id={fieldId}
+                              required={Boolean(cf.required)}
+                              aria-invalid={Boolean(fieldError)}
+                              value={fieldVal}
+                              onChange={(e) => {
+                                setCustomFieldValues((prev) => ({
+                                  ...prev,
+                                  [cf.key]: e.target.value,
+                                }));
+                                clearFieldError(`customFields.${cf.key}`);
+                              }}
+                              onBlur={() => validateFieldOnBlur(`customFields.${cf.key}`)}
+                              className={`w-full h-12 px-3.5 rounded-xl border text-slate-900 bg-white transition-colors focus:outline-none focus:ring-2 ${inputBorderClass(
+                                Boolean(fieldError)
+                              )}`}
+                            >
+                              <option value="">-- Chọn {cf.label || cf.key} --</option>
+                              {(Array.isArray(cf.options) ? cf.options : []).map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              id={fieldId}
+                              type={cf.type === "number" ? "number" : "text"}
+                              required={Boolean(cf.required)}
+                              aria-invalid={Boolean(fieldError)}
+                              value={fieldVal}
+                              onChange={(e) => {
+                                setCustomFieldValues((prev) => ({
+                                  ...prev,
+                                  [cf.key]: e.target.value,
+                                }));
+                                clearFieldError(`customFields.${cf.key}`);
+                              }}
+                              onBlur={() => validateFieldOnBlur(`customFields.${cf.key}`)}
+                              placeholder={`Nhập ${cf.label || cf.key}…`}
+                              className={`w-full h-12 px-3.5 rounded-xl border text-slate-900 placeholder-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${inputBorderClass(
+                                Boolean(fieldError)
+                              )}`}
+                            />
+                          )}
+                          {fieldError && <FieldErrorBanner message={fieldError} />}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </details>
+          )}
 
           {/* 3 Ô đồng ý tách biệt theo từng mục đích §25.9 (KHÔNG tích sẵn) */}
-          <div className="pt-2 border-t border-slate-200 space-y-2.5" data-testid="public-consent-group">
+          <div
+            id="reg-consents"
+            className="pt-2 border-t border-slate-200 space-y-2.5"
+            data-testid="public-consent-group"
+          >
             {displayConsentPurposes.map((purpose) => {
               const isEvent = purpose.key === "EVENT_PROCESSING";
               return (
@@ -1163,12 +1702,10 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
               );
             })}
 
-            {errors.consents && (
-              <p className="text-xs font-semibold text-rose-600">{errors.consents}</p>
-            )}
+            {errors.consents && <FieldErrorBanner message={errors.consents} />}
           </div>
 
-          {/* 1 Nút chính duy nhất (navy #0A2969, to, cố định dưới cùng trên mobile khi cuộn vào form) */}
+          {/* 1 Nút chính duy nhất + lý do rõ khi bị khoá */}
           <div
             className={`${
               isScrolled
@@ -1183,11 +1720,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             )}
             <button
               type="submit"
-              disabled={
-                isSubmitting ||
-                isPartyOverCapacity ||
-                (primaryConsentRequired && !Boolean(consents["EVENT_PROCESSING"]))
-              }
+              disabled={isSubmitDisabled}
               className="w-full h-14 flex items-center justify-center rounded-xl text-white font-bold text-base shadow-lg transition-opacity hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               style={{ backgroundColor: primaryColor }}
             >
@@ -1200,9 +1733,12 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 submitButtonLabel
               )}
             </button>
-            {primaryConsentRequired && !Boolean(consents["EVENT_PROCESSING"]) && (
-              <p className="mt-1.5 text-center text-xs font-medium text-slate-600">
-                Tick vào ô đồng ý để gửi đăng ký
+            {submitLockReason && (
+              <p
+                data-testid="submit-lock-reason"
+                className="mt-1.5 text-center text-xs font-medium text-slate-600"
+              >
+                {submitLockReason}
               </p>
             )}
           </div>

@@ -38,6 +38,7 @@ export interface CreateEventInput {
   registrationMode?: "OPEN" | "APPROVAL" | "INVITE_ONLY";
   slotsEnabled?: boolean;
   companionsEnabled?: boolean;
+  allowDuplicatePhone?: boolean;
   reminderConfig?: any;
   embedConfig?: any;
   formConfig?: any;
@@ -74,6 +75,7 @@ export interface UpdateEventInput {
   registrationMode?: "OPEN" | "APPROVAL" | "INVITE_ONLY";
   slotsEnabled?: boolean;
   companionsEnabled?: boolean;
+  allowDuplicatePhone?: boolean;
   reminderConfig?: any;
   embedConfig?: any;
   notifyOnRejection?: boolean;
@@ -482,6 +484,7 @@ export async function createAdminEvent(
         registrationMode: input.registrationMode ?? preset.registrationMode,
         slotsEnabled: input.slotsEnabled ?? preset.slotsEnabled,
         companionsEnabled: input.companionsEnabled ?? preset.companionsEnabled,
+        allowDuplicatePhone: Boolean(input.allowDuplicatePhone ?? false),
         reminderConfig: input.reminderConfig ?? preset.reminderConfig,
         formConfig: input.formConfig ?? preset.formConfig,
         embedConfig: input.embedConfig ?? preset.embedConfig,
@@ -709,6 +712,7 @@ export async function cloneAdminEvent(
         registrationMode: src.registrationMode,
         slotsEnabled: src.slotsEnabled,
         companionsEnabled: src.companionsEnabled,
+        allowDuplicatePhone: Boolean(src.allowDuplicatePhone),
         reminderConfig: src.reminderConfig,
         notifyOnRejection: src.notifyOnRejection,
         consentConfig: src.consentConfig,
@@ -1047,6 +1051,9 @@ export async function updateAdminEvent(
   if (input.registrationMode !== undefined) updateData.registrationMode = input.registrationMode;
   if (input.slotsEnabled !== undefined) updateData.slotsEnabled = input.slotsEnabled;
   if (input.companionsEnabled !== undefined) updateData.companionsEnabled = input.companionsEnabled;
+  if (input.allowDuplicatePhone !== undefined) {
+    updateData.allowDuplicatePhone = Boolean(input.allowDuplicatePhone);
+  }
   if (input.reminderConfig !== undefined) updateData.reminderConfig = input.reminderConfig;
   if (input.embedConfig !== undefined) updateData.embedConfig = input.embedConfig;
   if (input.notifyOnRejection !== undefined) updateData.notifyOnRejection = input.notifyOnRejection;

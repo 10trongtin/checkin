@@ -1,4 +1,4 @@
-import { eq, and, ne, notInArray, sql, inArray } from "drizzle-orm";
+import { eq, and, ne, notInArray, sql, inArray, desc } from "drizzle-orm";
 import { db, withTenantContext } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { generateTicketCode } from "@/lib/ticket/code";
@@ -267,6 +267,7 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
     registrationMode: event.registrationMode,
     companionsEnabled: event.companionsEnabled,
     slotsEnabled: event.slotsEnabled,
+    allowDuplicatePhone: Boolean(event.allowDuplicatePhone),
     consentPurposes,
     landingConfig: (event.landingConfig as Record<string, any>) || {},
     branding,
@@ -352,6 +353,7 @@ export interface EventRegistrationContext {
   registrationMode: "OPEN" | "APPROVAL" | "INVITE_ONLY";
   slotsEnabled: boolean;
   companionsEnabled: boolean;
+  allowDuplicatePhone: boolean;
   formConfig?: Record<string, any> | null;
   consentConfig: unknown;
   tenantStatus: "ACTIVE" | "SUSPENDED";
@@ -379,6 +381,7 @@ export async function getEventRegistrationContextBySlug(
       registrationMode: schema.events.registrationMode,
       slotsEnabled: schema.events.slotsEnabled,
       companionsEnabled: schema.events.companionsEnabled,
+      allowDuplicatePhone: schema.events.allowDuplicatePhone,
       formConfig: schema.events.formConfig,
       consentConfig: schema.events.consentConfig,
       tenantStatus: schema.tenants.status,
@@ -404,11 +407,212 @@ export async function getEventRegistrationContextBySlug(
     registrationMode: r.registrationMode,
     slotsEnabled: r.slotsEnabled,
     companionsEnabled: r.companionsEnabled,
+    allowDuplicatePhone: Boolean(r.allowDuplicatePhone),
     formConfig: (r.formConfig as Record<string, any> | null) || {},
     consentConfig: r.consentConfig,
     tenantStatus: (r.tenantStatus as "ACTIVE" | "SUSPENDED") || "ACTIVE",
     tenantPlan: r.tenantPlan || "INTERNAL",
     tenantPlanLimits: (r.tenantPlanLimits as Record<string, unknown> | null) || null,
+  };
+}
+
+export type ValidateOnlyRegistrationResult =
+  | {
+      valid: true;
+      statusCode: 200;
+      validateOnly: true;
+      duplicatePhone: boolean;
+      allowDuplicatePhone: boolean;
+      duplicateCount?: number;
+      message?: string;
+    }
+  | {
+      valid: false;
+      statusCode: 400 | 403 | 404 | 409 | 422 | 429;
+      code: string;
+      message: string;
+      fields?: Record<string, string>;
+      existing?: {
+        maskedFullName: string;
+        status: string;
+        ticketCode: null;
+        existingTicketUrl: string | null;
+      };
+    };
+
+/**
+ * Real-time validation & duplicate phone check (API #2 `validateOnly: true`, §6.5).
+ * Checks only submitted fields + duplicate phone status without creating registrations or logs.
+ */
+export async function validatePublicRegistrationFields(
+  slug: string,
+  payload: {
+    phone?: string;
+    fullName?: string;
+    email?: string;
+    plannedGuestCount?: number;
+  },
+  options?: { prefetchedContext?: EventRegistrationContext }
+): Promise<ValidateOnlyRegistrationResult> {
+  const initialEvent =
+    options?.prefetchedContext ?? (await getEventRegistrationContextBySlug(slug));
+
+  if (!initialEvent) {
+    return {
+      valid: false,
+      statusCode: 404,
+      code: "EVENT_NOT_FOUND",
+      message: "Sự kiện không tồn tại",
+    };
+  }
+
+  if (initialEvent.tenantStatus === "SUSPENDED") {
+    return {
+      valid: false,
+      statusCode: 403,
+      code: "TENANT_SUSPENDED",
+      message: "Tạm dừng",
+    };
+  }
+
+  if (initialEvent.status !== "OPEN") {
+    return {
+      valid: false,
+      statusCode: 400,
+      code: "EVENT_NOT_OPEN",
+      message: "Sự kiện chưa mở hoặc đã đóng đăng ký",
+    };
+  }
+
+  if (Date.now() > new Date(initialEvent.registrationDeadline).getTime()) {
+    return {
+      valid: false,
+      statusCode: 400,
+      code: "REGISTRATION_CLOSED",
+      message: "Đã qua thời hạn đăng ký sự kiện",
+    };
+  }
+
+  const fieldErrors: Record<string, string> = {};
+
+  if (payload.fullName !== undefined) {
+    const cleanName = stripHtml(String(payload.fullName || ""));
+    if (!cleanName || cleanName.length < 2 || cleanName.length > 80) {
+      fieldErrors.fullName = "Họ và tên phải từ 2 đến 80 ký tự";
+    }
+  }
+
+  if (payload.email !== undefined) {
+    const emailRes = normalizeAndValidateEmail(String(payload.email || ""));
+    if (!emailRes.valid) {
+      fieldErrors.email = "Email chưa đúng định dạng";
+    }
+  }
+
+  if (payload.plannedGuestCount !== undefined && initialEvent.companionsEnabled) {
+    const parsed = Number(payload.plannedGuestCount);
+    if (isNaN(parsed) || parsed < 0 || parsed > 10) {
+      fieldErrors.plannedGuestCount = "Số người đi cùng từ 0 đến 10";
+    }
+  }
+
+  const phoneProvided = payload.phone !== undefined;
+  let normalizedPhone = "";
+  if (phoneProvided) {
+    const phoneRes = normalizePhone(String(payload.phone || ""));
+    if (!phoneRes.valid) {
+      fieldErrors.phone = "Số điện thoại chưa đúng định dạng";
+    } else {
+      normalizedPhone = phoneRes.normalized;
+    }
+  }
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return {
+      valid: false,
+      statusCode: 422,
+      code: "VALIDATION_ERROR",
+      message: "Thông tin đăng ký chưa hợp lệ",
+      fields: fieldErrors,
+    };
+  }
+
+  if (!normalizedPhone) {
+    return {
+      valid: true,
+      statusCode: 200,
+      validateOnly: true,
+      duplicatePhone: false,
+      allowDuplicatePhone: initialEvent.allowDuplicatePhone,
+    };
+  }
+
+  const activeRows = await withTenantContext(initialEvent.tenantId, async (tx) =>
+    tx
+      .select({
+        id: schema.registrations.id,
+        fullName: schema.registrations.fullName,
+        status: schema.registrations.status,
+        ticketCode: schema.registrations.ticketCode,
+      })
+      .from(schema.registrations)
+      .where(
+        and(
+          eq(schema.registrations.eventId, initialEvent.id),
+          eq(schema.registrations.tenantId, initialEvent.tenantId),
+          eq(schema.registrations.phone, normalizedPhone),
+          notInArray(schema.registrations.status, ["CANCELLED", "REJECTED", "EXPIRED"])
+        )
+      )
+      .orderBy(desc(schema.registrations.createdAt))
+  );
+
+  if (activeRows.length > 0) {
+    if (!initialEvent.allowDuplicatePhone) {
+      const latest = activeRows[0];
+      const hasTicket =
+        (latest.status === "REGISTERED" || latest.status === "CHECKED_IN") &&
+        Boolean(latest.ticketCode);
+      return {
+        valid: false,
+        statusCode: 409,
+        code: "DUPLICATE_PHONE",
+        message: "Số điện thoại này đã đăng ký cho sự kiện",
+        existing: {
+          maskedFullName: maskFullName(latest.fullName),
+          status: latest.status,
+          ticketCode: null,
+          existingTicketUrl: hasTicket ? `/t/${latest.ticketCode}` : null,
+        },
+      };
+    }
+
+    if (activeRows.length >= 3) {
+      return {
+        valid: false,
+        statusCode: 429,
+        code: "PHONE_REGISTRATION_LIMIT",
+        message: "Số điện thoại này đã đạt tối đa 3 lần đăng ký cho sự kiện này.",
+      };
+    }
+
+    return {
+      valid: true,
+      statusCode: 200,
+      validateOnly: true,
+      duplicatePhone: true,
+      allowDuplicatePhone: true,
+      duplicateCount: activeRows.length,
+      message: "SĐT này đã đăng ký trước đó — bạn vẫn có thể đăng ký thêm",
+    };
+  }
+
+  return {
+    valid: true,
+    statusCode: 200,
+    validateOnly: true,
+    duplicatePhone: false,
+    allowDuplicatePhone: initialEvent.allowDuplicatePhone,
   };
 }
 
@@ -623,6 +827,7 @@ export async function registerAttendee(
         e."registrationMode",
         e."slotsEnabled",
         e."companionsEnabled",
+        e."allowDuplicatePhone",
         e."consentConfig"
       FROM "events" e
       WHERE e."id" = ${initialEvent.id}::uuid
@@ -643,6 +848,7 @@ export async function registerAttendee(
             registrationMode: "OPEN" | "APPROVAL" | "INVITE_ONLY";
             slotsEnabled: boolean;
             companionsEnabled: boolean;
+            allowDuplicatePhone: boolean;
             consentConfig: unknown;
           }
         | undefined) ?? null;
@@ -706,12 +912,18 @@ export async function registerAttendee(
         LIMIT 1
       ),
       dup_reg AS (
-        SELECT r."id", r."fullName", r."status", r."ticketCode"
+        SELECT
+          r."id",
+          r."fullName",
+          r."status",
+          r."ticketCode",
+          COUNT(*) OVER ()::int AS dup_count
         FROM "registrations" r
         WHERE r."eventId" = ${initialEvent.id}::uuid
           AND r."tenantId" = ${tenantId}::uuid
           AND r."phone" = ${normalizedPhone}::text
           AND r."status" NOT IN ('CANCELLED', 'REJECTED', 'EXPIRED')
+        ORDER BY r."createdAt" DESC
         LIMIT 1
       ),
       inv_entry AS (
@@ -754,7 +966,13 @@ export async function registerAttendee(
           agency: { id: string; quota: number | null } | null;
           attendeeType: { id: string; quota: number | null; publicSelectable: boolean } | null;
           timeSlot: { id: string; capacity: number | null } | null;
-          dupReg: { id: string; fullName: string; status: string; ticketCode: string | null } | null;
+          dupReg: {
+            id: string;
+            fullName: string;
+            status: string;
+            ticketCode: string | null;
+            dup_count: number;
+          } | null;
           inviteEntryId: string | null;
           stats: {
             event_people: number;
@@ -793,25 +1011,36 @@ export async function registerAttendee(
       };
     }
 
-    // 4. Duplicate Phone Check (§6.5)
+    // 4. Duplicate Phone Check (§6.4, §6.5)
     if (row?.dupReg) {
-      const existing = row.dupReg;
-      const hasTicket =
-        (existing.status === "REGISTERED" || existing.status === "CHECKED_IN") &&
-        Boolean(existing.ticketCode);
+      if (!event.allowDuplicatePhone) {
+        const existing = row.dupReg;
+        const hasTicket =
+          (existing.status === "REGISTERED" || existing.status === "CHECKED_IN") &&
+          Boolean(existing.ticketCode);
 
-      return {
-        success: false,
-        statusCode: 409,
-        code: "DUPLICATE_PHONE",
-        message: "Số điện thoại này đã đăng ký cho sự kiện",
-        existing: {
-          maskedFullName: maskFullName(existing.fullName),
-          status: existing.status,
-          ticketCode: hasTicket ? existing.ticketCode : null,
-          existingTicketUrl: hasTicket ? `/t/${existing.ticketCode}` : null,
-        },
-      };
+        return {
+          success: false,
+          statusCode: 409,
+          code: "DUPLICATE_PHONE",
+          message: "Số điện thoại này đã đăng ký cho sự kiện",
+          existing: {
+            maskedFullName: maskFullName(existing.fullName),
+            status: existing.status,
+            ticketCode: hasTicket ? existing.ticketCode : null,
+            existingTicketUrl: hasTicket ? `/t/${existing.ticketCode}` : null,
+          },
+        };
+      }
+
+      if (!options?.isWalkIn && (row.dupReg.dup_count ?? 0) >= 3) {
+        return {
+          success: false,
+          statusCode: 429,
+          code: "PHONE_REGISTRATION_LIMIT",
+          message: "Số điện thoại này đã đạt tối đa 3 lần đăng ký cho sự kiện này.",
+        };
+      }
     }
 
     // 5. Invite List check for INVITE_ONLY Mode (§25.4)

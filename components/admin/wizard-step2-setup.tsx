@@ -68,6 +68,8 @@ interface WizardStep2SetupProps {
   setSlotsEnabled: (val: boolean) => void;
   companionsEnabled: boolean;
   setCompanionsEnabled: (val: boolean) => void;
+  allowDuplicatePhone?: boolean;
+  setAllowDuplicatePhone?: (val: boolean) => void;
   formConfig: WizardFormConfig;
   setFormConfig: (val: WizardFormConfig) => void;
   agencies: WizardAgency[];
@@ -97,6 +99,8 @@ export function WizardStep2Setup({
   setSlotsEnabled,
   companionsEnabled,
   setCompanionsEnabled,
+  allowDuplicatePhone = false,
+  setAllowDuplicatePhone,
   formConfig,
   setFormConfig,
   agencies,
@@ -596,6 +600,26 @@ export function WizardStep2Setup({
             </div>
           </div>
         </label>
+
+        {setAllowDuplicatePhone && (
+          <label className="flex items-start space-x-3 cursor-pointer sm:col-span-2 pt-2 border-t border-slate-200/80">
+            <input
+              type="checkbox"
+              data-testid="wizard-step2-allow-duplicate-phone"
+              checked={allowDuplicatePhone}
+              onChange={(e) => setAllowDuplicatePhone(e.target.checked)}
+              className="w-4 h-4 mt-0.5 rounded text-blue-900"
+            />
+            <div>
+              <div className="text-xs font-bold text-slate-800">
+                Cho phép 1 SĐT đăng ký nhiều lần
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Tắt: 1 SĐT chỉ đăng ký 1 lần, khách nhập trùng sẽ được cảnh báo ngay. Bật: cho phép đăng ký lại, tối đa 3 lần/SĐT.
+              </div>
+            </div>
+          </label>
+        )}
       </div>
 
       {/* 3. Time Slots CRUD (#26 — chỉ hiện khi bật Chia theo khung giờ) */}
