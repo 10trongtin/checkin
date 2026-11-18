@@ -53,15 +53,15 @@ export async function POST(request: NextRequest) {
 
     await requireEventAccess(ctx, eventId, ["ADMIN", "EVENT_MANAGER", "RECEPTIONIST"]);
 
-    const hasEventConsent =
+    const hasPrivacyConsent =
       Array.isArray(consents) &&
-      consents.some((c: any) => c?.purposeKey === "EVENT_PROCESSING" && c?.granted === true);
-    if (!hasEventConsent) {
+      consents.some((c: any) => c?.purposeKey === "PRIVACY_POLICY" && c?.granted === true);
+    if (!hasPrivacyConsent) {
       return NextResponse.json(
         {
           error: {
             code: "CONSENT_REQUIRED",
-            message: "Khách cần đồng ý mục đích xử lý dữ liệu tổ chức sự kiện trước khi đăng ký tại quầy",
+            message: "Khách cần đồng ý với Chính sách quyền riêng tư trước khi đăng ký tại quầy",
           },
         },
         { status: 422 }

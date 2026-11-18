@@ -232,22 +232,8 @@ function buildDryRunPayloadFields(
   return { customFields, missingSelectField, fieldLabelsByKey };
 }
 
-function buildRequiredConsents(consentConfig: any) {
-  const consents: Array<{ purposeKey: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING"; granted: boolean }> = [
-    { purposeKey: "EVENT_PROCESSING", granted: true },
-    { purposeKey: "LCD_DISPLAY", granted: true },
-  ];
-  const purposes = Array.isArray(consentConfig?.purposes) ? consentConfig.purposes : [];
-  for (const p of purposes) {
-    if (
-      p?.key === "MARKETING" &&
-      p?.required === true &&
-      !consents.some((c) => c.purposeKey === "MARKETING")
-    ) {
-      consents.push({ purposeKey: "MARKETING", granted: true });
-    }
-  }
-  return consents;
+function buildRequiredConsents(_consentConfig?: any) {
+  return [{ purposeKey: "PRIVACY_POLICY" as const, granted: true }];
 }
 
 function pickPublicSelectableType(

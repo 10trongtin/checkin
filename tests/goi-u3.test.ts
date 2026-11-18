@@ -126,7 +126,7 @@ describe("GÓI U3 — Tích hợp đẩy dữ liệu (dataPushEnabled) & Cấu h
         textVersion: "DRAFT-0.0",
         purposes: [
           {
-            purposeKey: "EVENT_PROCESSING",
+            purposeKey: "PRIVACY_POLICY",
             label: "Xử lý dữ liệu sự kiện",
             required: true,
             text: "Đồng ý xử lý dữ liệu để tham dự sự kiện.",
@@ -494,7 +494,7 @@ describe("GÓI U3 — Tích hợp đẩy dữ liệu (dataPushEnabled) & Cấu h
       email: `u3-guest-${suffix}@example.com`,
       agencyId,
       attendeeTypeId,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(missingAvatarRes.success).toBe(false);
     expect(missingAvatarRes.statusCode).toBe(422);
@@ -522,7 +522,7 @@ describe("GÓI U3 — Tích hợp đẩy dữ liệu (dataPushEnabled) & Cấu h
       email: `u3-guest2-${suffix}@example.com`,
       agencyId,
       attendeeTypeId,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(okWithDisabledCustomField.success).toBe(true);
     expect(okWithDisabledCustomField.statusCode).toBe(201);

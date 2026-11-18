@@ -196,7 +196,7 @@ describe("Deployment Readiness Fixes from Test Case Audit (v3 Final)", () => {
             email: `lr${i}-${suffix}@picity.vn`,
             agencyId,
             attendeeTypeId: typeId,
-            consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+            consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
           }),
         }
       );
@@ -222,7 +222,7 @@ describe("Deployment Readiness Fixes from Test Case Audit (v3 Final)", () => {
             email: `nu${i}-${suffix}@picity.vn`,
             agencyId,
             attendeeTypeId: typeId,
-            consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+            consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
           }),
         }
       );

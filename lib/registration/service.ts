@@ -23,6 +23,10 @@ import {
   hashConsentText,
   validateAndSanitizeCustomFields,
 } from "./validation";
+import {
+  DEFAULT_CONSENT_CHECKBOX_LABEL,
+  DEFAULT_CONSENT_TEXT_VERSION,
+} from "@/lib/presets";
 
 const DEFAULT_BRANDING: ResolvedBranding = {
   logoUrl: null,
@@ -184,55 +188,29 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
     }
   }
 
-  // Resolve consent purposes (§25.9)
-  const consentPurposes: PublicConsentPurpose[] = [];
+  // Resolve single privacy policy consent (§25.9, GÓI U5)
   const rawConsentConfig = (event.consentConfig as any) || {};
-  const textVersion = rawConsentConfig.textVersion || "DRAFT-0.0";
-
-  const defaultPurposes: PublicConsentPurpose[] = [
+  const textVersion =
+    typeof rawConsentConfig.textVersion === "string" && rawConsentConfig.textVersion.trim()
+      ? rawConsentConfig.textVersion.trim()
+      : DEFAULT_CONSENT_TEXT_VERSION;
+  const checkboxLabel =
+    typeof rawConsentConfig.checkboxLabel === "string" && rawConsentConfig.checkboxLabel.trim()
+      ? rawConsentConfig.checkboxLabel.trim()
+      : DEFAULT_CONSENT_CHECKBOX_LABEL;
+  const consentConfig = {
+    textVersion,
+    checkboxLabel,
+  };
+  const consentPurposes: PublicConsentPurpose[] = [
     {
-      key: "EVENT_PROCESSING",
-      label: "Xử lý dữ liệu tổ chức sự kiện",
+      key: "PRIVACY_POLICY",
+      label: checkboxLabel,
       required: true,
-      text: "Đồng ý xử lý họ tên, SĐT, email, ảnh để tạo vé, gửi thiệp, nhắc lịch và check-in.",
-      textVersion,
-    },
-    {
-      key: "LCD_DISPLAY",
-      label: "Hiển thị màn hình chào LCD",
-      required: false,
-      text: "Đồng ý hiển thị họ tên và ảnh đại diện trên màn hình chào đón khi check-in tại sự kiện.",
-      textVersion,
-    },
-    {
-      key: "MARKETING",
-      label: "Nhận thông tin & ưu đãi",
-      required: false,
-      text: "Đồng ý nhận thông tin về các sự kiện và ưu đãi liên quan từ ban tổ chức.",
+      text: checkboxLabel,
       textVersion,
     },
   ];
-
-  if (Array.isArray(rawConsentConfig.purposes) && rawConsentConfig.purposes.length > 0) {
-    for (const def of defaultPurposes) {
-      const configured = rawConsentConfig.purposes.find(
-        (p: any) => (p.purposeKey || p.key) === def.key
-      );
-      if (configured) {
-        consentPurposes.push({
-          key: def.key,
-          label: configured.label || def.label,
-          required: configured.required ?? def.required,
-          text: configured.text || def.text,
-          textVersion,
-        });
-      } else {
-        consentPurposes.push(def);
-      }
-    }
-  } else {
-    consentPurposes.push(...defaultPurposes);
-  }
 
   const rawEmbedConfig = (event.embedConfig as any) || {};
   const embedConfig = {
@@ -268,6 +246,7 @@ export async function getPublicEventData(slug: string): Promise<PublicEventData 
     companionsEnabled: event.companionsEnabled,
     slotsEnabled: event.slotsEnabled,
     allowDuplicatePhone: Boolean(event.allowDuplicatePhone),
+    consentConfig,
     consentPurposes,
     landingConfig: (event.landingConfig as Record<string, any>) || {},
     branding,
@@ -451,6 +430,7 @@ export async function validatePublicRegistrationFields(
     fullName?: string;
     email?: string;
     plannedGuestCount?: number;
+    consents?: Array<{ purposeKey?: string; granted?: boolean }>;
   },
   options?: { prefetchedContext?: EventRegistrationContext }
 ): Promise<ValidateOnlyRegistrationResult> {
@@ -524,6 +504,20 @@ export async function validatePublicRegistrationFields(
       fieldErrors.phone = "Số điện thoại chưa đúng định dạng";
     } else {
       normalizedPhone = phoneRes.normalized;
+    }
+  }
+
+  if (payload.consents !== undefined) {
+    const privacyConsent = Array.isArray(payload.consents)
+      ? payload.consents.find((c) => c?.purposeKey === "PRIVACY_POLICY")
+      : undefined;
+    if (!privacyConsent || privacyConsent.granted !== true) {
+      return {
+        valid: false,
+        statusCode: 422,
+        code: "CONSENT_REQUIRED",
+        message: "Vui lòng đọc và đồng ý với Chính sách quyền riêng tư",
+      };
     }
   }
 
@@ -751,15 +745,15 @@ export async function registerAttendee(
     }
   }
 
-  const eventProcessingConsent = input.consents?.find(
-    (c) => c.purposeKey === "EVENT_PROCESSING"
+  const privacyConsent = input.consents?.find(
+    (c) => c.purposeKey === "PRIVACY_POLICY"
   );
-  if (!eventProcessingConsent || eventProcessingConsent.granted !== true) {
+  if (!privacyConsent || privacyConsent.granted !== true) {
     return {
       success: false,
       statusCode: 422,
       code: "CONSENT_REQUIRED",
-      message: "Vui lòng đồng ý mục đích xử lý dữ liệu tổ chức sự kiện",
+      message: "Vui lòng đọc và đồng ý với Chính sách quyền riêng tư",
     };
   }
 
@@ -1175,26 +1169,17 @@ export async function registerAttendee(
       invitationImageUrl = `/api/public/tickets/${ticketCode}/image`;
     }
 
-    // 8. Single Write CTE: registration + invite claim + 3 consents + email_log + 3 jobs
+    // 8. Single Write CTE: registration + invite claim + 1 privacy consent + email_log + 3 jobs
     const rawConsentConfig = (event.consentConfig as any) || {};
-    const textVersion = rawConsentConfig.textVersion || "DRAFT-0.0";
-    const consentChoices = input.consents || [];
-
-    const epChoice = consentChoices.find((c) => c.purposeKey === "EVENT_PROCESSING");
-    const lcdChoice = consentChoices.find((c) => c.purposeKey === "LCD_DISPLAY");
-    const mktChoice = consentChoices.find((c) => c.purposeKey === "MARKETING");
-
-    const epGranted = Boolean(epChoice?.granted);
-    const lcdGranted = Boolean(lcdChoice?.granted);
-    const mktGranted = Boolean(mktChoice?.granted);
-
-    const epIncluded = epChoice !== undefined;
-    const lcdIncluded = lcdChoice !== undefined;
-    const mktIncluded = mktChoice !== undefined;
-
-    const epHash = hashConsentText(`EVENT_PROCESSING consent text ${textVersion}`);
-    const lcdHash = hashConsentText(`LCD_DISPLAY consent text ${textVersion}`);
-    const mktHash = hashConsentText(`MARKETING consent text ${textVersion}`);
+    const textVersion =
+      typeof rawConsentConfig.textVersion === "string" && rawConsentConfig.textVersion.trim()
+        ? rawConsentConfig.textVersion.trim()
+        : DEFAULT_CONSENT_TEXT_VERSION;
+    const checkboxLabel =
+      typeof rawConsentConfig.checkboxLabel === "string" && rawConsentConfig.checkboxLabel.trim()
+        ? rawConsentConfig.checkboxLabel.trim()
+        : DEFAULT_CONSENT_CHECKBOX_LABEL;
+    const privacyHash = hashConsentText(`PRIVACY_POLICY:${textVersion}:${checkboxLabel}`);
 
     const registrationSource = options?.isWalkIn ? "WALK_IN" : "PUBLIC";
     const consentSource = options?.isWalkIn ? "WALK_IN" : "PUBLIC";
@@ -1255,21 +1240,14 @@ export async function registerAttendee(
         SELECT
           ${tenantId}::uuid,
           ins_reg."id",
-          v.purpose::consent_purpose_key,
-          v.granted,
+          'PRIVACY_POLICY'::consent_purpose_key,
+          true,
           ${textVersion}::text,
-          v.text_hash,
+          ${privacyHash}::text,
           ${consentSource}::consent_source,
           ${sourceIpVal}::text,
           ${userAgentVal}::text
         FROM ins_reg
-        CROSS JOIN (
-          VALUES
-            ('EVENT_PROCESSING', ${epGranted}::boolean, ${epHash}::text, ${epIncluded}::boolean),
-            ('LCD_DISPLAY', ${lcdGranted}::boolean, ${lcdHash}::text, ${lcdIncluded}::boolean),
-            ('MARKETING', ${mktGranted}::boolean, ${mktHash}::text, ${mktIncluded}::boolean)
-        ) AS v(purpose, granted, text_hash, included)
-        WHERE v.included = true
       ),
       ins_email AS (
         INSERT INTO "email_logs" (

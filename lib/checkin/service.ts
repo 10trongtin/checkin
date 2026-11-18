@@ -115,21 +115,13 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     return { result: "INVALID", message: "Mã không hợp lệ" };
   }
 
-  // 1. Look up registration by ticket code (+ inline LCD_DISPLAY consent to eliminate extra RTT)
+  // 1. Look up registration by ticket code
   const regList = await db
     .select({
       reg: schema.registrations,
       event: schema.events,
       agency: schema.agencies,
       attendeeType: schema.attendeeTypes,
-      lcdConsentGranted: sql<boolean | null>`(
-        SELECT rc."granted"
-        FROM "registration_consents" rc
-        WHERE rc."registrationId" = ${schema.registrations.id}
-          AND rc."purposeKey" = 'LCD_DISPLAY'
-        ORDER BY rc."createdAt" DESC
-        LIMIT 1
-      )`,
     })
     .from(schema.registrations)
     .innerJoin(schema.events, eq(schema.registrations.eventId, schema.events.id))
@@ -149,7 +141,7 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     return { result: "INVALID", message: "Mã không hợp lệ" };
   }
 
-  const { reg, event, agency, attendeeType, lcdConsentGranted } = regList[0];
+  const { reg, event, agency, attendeeType } = regList[0];
 
   // If status is CANCELLED, REJECTED, or PENDING_APPROVAL
   if (reg.status === "CANCELLED" || reg.status === "REJECTED") {
@@ -275,9 +267,8 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
     };
   }
 
-  // 7. Consent-gated avatar URL + fast direct signed URL for LCD display (§25.9, §10.2)
-  const consentLcd = Boolean(lcdConsentGranted);
-  const displayAvatar = consentLcd ? reg.avatarUrl : null;
+  // 7. Avatar URL + fast direct signed URL for LCD display (§10.2, §25.9: shown when uploaded, NULL otherwise)
+  const displayAvatar = reg.avatarUrl || null;
   const avatarSignedUrl = await resolveSignedAvatarFast(displayAvatar);
 
   // 8. Publish welcome event to LCD screen (§10.2)
@@ -424,7 +415,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     plannedGuestCount = 0,
     avatarUrl = null,
     checkInNow = true,
-    consents = [],
+    consents,
     customFields = {},
     checkedInBy,
     forceOverCapacity = false,
@@ -442,6 +433,20 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
     return { success: false, error: { code: "EVENT_NOT_FOUND", message: "Sự kiện không tồn tại" } };
   }
   const event = eventList[0];
+
+  const hasPrivacyConsent =
+    consents === undefined ||
+    (Array.isArray(consents) &&
+      consents.some((c) => c?.purposeKey === "PRIVACY_POLICY" && c?.granted === true));
+  if (!hasPrivacyConsent) {
+    return {
+      success: false,
+      error: {
+        code: "CONSENT_REQUIRED",
+        message: "Khách cần đồng ý với Chính sách quyền riêng tư trước khi đăng ký tại quầy",
+      },
+    };
+  }
 
   const phoneCheck = normalizePhone(phone);
   if (!phoneCheck.valid) {
@@ -746,18 +751,21 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
 
   const reg = insertedReg[0];
 
-  // 4. Save consents (§25.9)
-  for (const c of consents) {
-    await db.insert(schema.registrationConsents).values({
-      tenantId: event.tenantId,
-      registrationId: reg.id,
-      purposeKey: c.purposeKey,
-      granted: c.granted,
-      textVersion: "1.0",
-      textHash: "hash-walk-in",
-      source: "WALK_IN",
-    });
-  }
+  // 4. Save single privacy policy consent (§25.9, GÓI U5)
+  const rawConsentConfig = ((event as any).consentConfig || {}) as Record<string, any>;
+  const textVersion =
+    typeof rawConsentConfig.textVersion === "string" && rawConsentConfig.textVersion.trim()
+      ? rawConsentConfig.textVersion.trim()
+      : "DRAFT-0.0";
+  await db.insert(schema.registrationConsents).values({
+    tenantId: event.tenantId,
+    registrationId: reg.id,
+    purposeKey: "PRIVACY_POLICY",
+    granted: true,
+    textVersion,
+    textHash: "hash-walk-in",
+    source: "WALK_IN",
+  });
 
   // 4b. Enqueue background jobs (§25.6, §25.8): render invitation, email (only if given), webhook CREATED
   const walkInJobs: Array<{
@@ -833,7 +841,6 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
 
   let checkinResult: VerifyCheckinResult | undefined;
   if (checkInNow) {
-    const consentLcd = consents.find((c) => c.purposeKey === "LCD_DISPLAY")?.granted ?? false;
     const attendeeTypeSummary: AttendeeTypeSummary = {
       id: typeRow.id,
       code: typeRow.code,
@@ -842,7 +849,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       receptionNote: typeRow.receptionNote,
     };
 
-    const displayAvatar = consentLcd ? reg.avatarUrl : null;
+    const displayAvatar = reg.avatarUrl || null;
     const avatarSignedUrl = await resolveSignedAvatarFast(displayAvatar);
 
     const welcomeMsg: LcdWelcomeMessage = {
@@ -881,7 +888,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
       phoneMasked: maskPhone(cleanPhone),
       agencyName: agencyRow.name || "Khách mời",
       attendeeType: attendeeTypeSummary,
-      avatarUrl: consentLcd ? reg.avatarUrl : null,
+      avatarUrl: displayAvatar,
       receptionAvatarUrl: reg.avatarUrl,
       plannedGuestCount: safePlannedGuests,
       checkedInPartySize: effectivePartySize,

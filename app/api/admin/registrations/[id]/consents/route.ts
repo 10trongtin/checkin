@@ -56,17 +56,13 @@ export async function POST(
     const { ctx } = await requireRegistrationAccess(request, id, ["ADMIN", "EVENT_MANAGER"]);
 
     const body = await request.json();
-    const purposeKey = body?.purposeKey;
-    if (
-      purposeKey !== "EVENT_PROCESSING" &&
-      purposeKey !== "LCD_DISPLAY" &&
-      purposeKey !== "MARKETING"
-    ) {
+    const purposeKey = body?.purposeKey || "PRIVACY_POLICY";
+    if (purposeKey !== "PRIVACY_POLICY") {
       return NextResponse.json(
         {
           error: {
             code: "INVALID_PURPOSE_KEY",
-            message: "Mục đích đồng ý không hợp lệ (EVENT_PROCESSING | LCD_DISPLAY | MARKETING)",
+            message: "Mục đích đồng ý không hợp lệ (PRIVACY_POLICY)",
           },
         },
         { status: 422 }
@@ -77,7 +73,7 @@ export async function POST(
       tenantId: ctx.tenantId,
       actorUserId: ctx.userId,
       registrationId: id,
-      purposeKey,
+      purposeKey: "PRIVACY_POLICY",
       reason: typeof body?.reason === "string" ? body.reason : undefined,
     });
 

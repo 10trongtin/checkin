@@ -77,7 +77,7 @@ export interface WalkInRegistrationInput {
   avatarUrl?: string | null;
   checkInNow?: boolean;
   consents?: Array<{
-    purposeKey: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING";
+    purposeKey: "PRIVACY_POLICY";
     granted: boolean;
   }>;
   customFields?: Record<string, any>;

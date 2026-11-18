@@ -122,9 +122,7 @@ export default function ReceptionCheckinPage() {
     timeSlotId: "",
     plannedGuestCount: 0,
     checkInNow: true,
-    consentEvent: false,
-    consentLcd: false,
-    consentMarketing: false,
+    consentPrivacy: false,
     forceOverCapacity: false,
     overrideReason: "",
   });
@@ -895,8 +893,8 @@ export default function ReceptionCheckinPage() {
       return;
     }
 
-    if (!walkInForm.consentEvent) {
-      setWalkInError("Khách cần tích đồng ý xử lý dữ liệu sự kiện để hoàn tất đăng ký.");
+    if (!walkInForm.consentPrivacy) {
+      setWalkInError("Khách cần tích đồng ý với Chính sách quyền riêng tư để hoàn tất đăng ký.");
       return;
     }
 
@@ -925,9 +923,7 @@ export default function ReceptionCheckinPage() {
           forceOverCapacity: walkInForm.forceOverCapacity,
           overrideReason: walkInForm.forceOverCapacity ? walkInForm.overrideReason.trim() : undefined,
           consents: [
-            { purposeKey: "EVENT_PROCESSING", granted: walkInForm.consentEvent },
-            { purposeKey: "LCD_DISPLAY", granted: walkInForm.consentLcd },
-            { purposeKey: "MARKETING", granted: walkInForm.consentMarketing },
+            { purposeKey: "PRIVACY_POLICY", granted: walkInForm.consentPrivacy },
           ],
         }),
       });
@@ -948,9 +944,7 @@ export default function ReceptionCheckinPage() {
           email: "",
           plannedGuestCount: 0,
           checkInNow: true,
-          consentEvent: false,
-          consentLcd: false,
-          consentMarketing: false,
+          consentPrivacy: false,
           forceOverCapacity: false,
           overrideReason: "",
         }));
@@ -2480,11 +2474,11 @@ export default function ReceptionCheckinPage() {
                 />
               </label>
 
-              {/* 3 Consents: NONE pre-checked */}
+              {/* 1 Consent: NOT pre-checked (§25.9, GÓI U5) */}
               <div
                 style={{
                   fontSize: "12px",
-                  color: "#94A3B8",
+                  color: "#CBD5E1",
                   marginTop: "4px",
                   display: "flex",
                   flexDirection: "column",
@@ -2492,40 +2486,29 @@ export default function ReceptionCheckinPage() {
                 }}
               >
                 <label
-                  style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
+                  style={{ display: "flex", alignItems: "flex-start", gap: "8px", cursor: "pointer" }}
                 >
                   <input
                     type="checkbox"
-                    checked={walkInForm.consentEvent}
+                    data-testid="walkin-consent-checkbox-PRIVACY_POLICY"
+                    checked={walkInForm.consentPrivacy}
                     onChange={(e) =>
-                      setWalkInForm({ ...walkInForm, consentEvent: e.target.checked })
+                      setWalkInForm({ ...walkInForm, consentPrivacy: e.target.checked })
                     }
+                    style={{ marginTop: "2px" }}
                   />
-                  <span>Đồng ý xử lý dữ liệu tổ chức sự kiện (Bắt buộc) *</span>
-                </label>
-                <label
-                  style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={walkInForm.consentLcd}
-                    onChange={(e) =>
-                      setWalkInForm({ ...walkInForm, consentLcd: e.target.checked })
-                    }
-                  />
-                  <span>Đồng ý hiển thị tên và ảnh trên màn hình chào LCD</span>
-                </label>
-                <label
-                  style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={walkInForm.consentMarketing}
-                    onChange={(e) =>
-                      setWalkInForm({ ...walkInForm, consentMarketing: e.target.checked })
-                    }
-                  />
-                  <span>Đồng ý nhận thông tin ưu đãi &amp; sự kiện tiếp theo (tuỳ chọn)</span>
+                  <span>
+                    Tôi đã đọc và đồng ý với{" "}
+                    <a
+                      href="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ color: "#00D2D3", textDecoration: "underline", fontWeight: 600 }}
+                    >
+                      Chính sách quyền riêng tư
+                    </a>{" "}
+                    <span style={{ color: "#F43F5E", fontWeight: "bold" }}>*</span>
+                  </span>
                 </label>
               </div>
 

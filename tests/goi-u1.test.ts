@@ -75,7 +75,7 @@ describe("GÓI U1 — Form đăng ký khách (onBlur, Avatar luôn hiện, Trùn
         textVersion: "v1.0",
         purposes: [
           {
-            purposeKey: "EVENT_PROCESSING",
+            purposeKey: "PRIVACY_POLICY",
             label: "Xử lý dữ liệu sự kiện",
             required: true,
             text: "Đồng ý xử lý dữ liệu để tham dự sự kiện.",
@@ -150,7 +150,7 @@ describe("GÓI U1 — Form đăng ký khách (onBlur, Avatar luôn hiện, Trùn
       email: "an-u1@example.com",
       agencyId,
       attendeeTypeId,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(firstReg.success).toBe(true);
     const firstTicket = firstReg.success && "ticketCode" in firstReg ? firstReg.ticketCode : null;
@@ -188,7 +188,7 @@ describe("GÓI U1 — Form đăng ký khách (onBlur, Avatar luôn hiện, Trùn
       email: "binh-u1@example.com",
       agencyId,
       attendeeTypeId,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(regCancelTest.success).toBe(true);
     if (regCancelTest.success) {
@@ -233,7 +233,7 @@ describe("GÓI U1 — Form đăng ký khách (onBlur, Avatar luôn hiện, Trùn
       email: "an2-u1@example.com",
       agencyId,
       attendeeTypeId,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(reg2.success).toBe(true);
 
@@ -243,7 +243,7 @@ describe("GÓI U1 — Form đăng ký khách (onBlur, Avatar luôn hiện, Trùn
       email: "an3-u1@example.com",
       agencyId,
       attendeeTypeId,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(reg3.success).toBe(true);
 
@@ -261,7 +261,7 @@ describe("GÓI U1 — Form đăng ký khách (onBlur, Avatar luôn hiện, Trùn
       email: "an4-u1@example.com",
       agencyId,
       attendeeTypeId,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(reg4.success).toBe(false);
     if (!reg4.success) {

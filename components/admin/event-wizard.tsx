@@ -183,6 +183,13 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     submitLabel: "",
     customFields: [],
   });
+  const [consentConfig, setConsentConfig] = useState<{
+    textVersion: string;
+    checkboxLabel: string;
+  }>({
+    textVersion: "DRAFT-0.0",
+    checkboxLabel: "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư",
+  });
   const [confirmImportLater, setConfirmImportLater] = useState(false);
   const [inviteCount, setInviteCount] = useState(0);
 
@@ -422,6 +429,19 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
       setReminder24h(remCfg.offsetsHours.includes(24));
       setReminder3h(remCfg.offsetsHours.includes(3));
     }
+
+    const rawConsentCfg =
+      typeof ev.consentConfig === "object" && ev.consentConfig ? (ev.consentConfig as any) : {};
+    setConsentConfig({
+      textVersion:
+        typeof rawConsentCfg.textVersion === "string" && rawConsentCfg.textVersion.trim()
+          ? rawConsentCfg.textVersion.trim()
+          : "DRAFT-0.0",
+      checkboxLabel:
+        typeof rawConsentCfg.checkboxLabel === "string" && rawConsentCfg.checkboxLabel.trim()
+          ? rawConsentCfg.checkboxLabel.trim()
+          : "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư",
+    });
 
     if (data.integration) {
       setDataPushEnabled(data.integration.dataPushEnabled !== false);
@@ -955,6 +975,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           companionsEnabled,
           allowDuplicatePhone,
           formConfig,
+          consentConfig,
         }),
       });
       const data = await res.json();
@@ -2309,6 +2330,8 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
           setAllowDuplicatePhone={setAllowDuplicatePhone}
           formConfig={formConfig}
           setFormConfig={setFormConfig}
+          consentConfig={consentConfig}
+          setConsentConfig={setConsentConfig}
           agencies={dbAgencies}
           setAgencies={setDbAgencies}
           attendeeTypes={attendeeTypes}

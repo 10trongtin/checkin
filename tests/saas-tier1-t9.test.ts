@@ -467,7 +467,7 @@ describe("SaaS Tier 1 & Multi-Tenant Super Admin — Task T9 (§10.6, §11, §12
       email: "khach-a@alpha-t9.vn",
       agencyId: agenciesA[0].id,
       attendeeTypeId: typesA[0].id,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(rA.success).toBe(true);
     if (rA.success && rA.status === "REGISTERED") {
@@ -490,7 +490,7 @@ describe("SaaS Tier 1 & Multi-Tenant Super Admin — Task T9 (§10.6, §11, §12
       email: "khach-b@beta-t9.vn",
       agencyId: agenciesB[0].id,
       attendeeTypeId: typesB[0].id,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(rB.success).toBe(true);
     if (rB.success && rB.status === "REGISTERED") {

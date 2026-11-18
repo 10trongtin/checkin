@@ -387,7 +387,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
         email: "queue@picity.vn",
         agencyId: agencyOpenId,
         attendeeTypeId: typeOpenId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(regRes.success).toBe(true);
@@ -452,7 +452,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
         email: "choduyet@picity.vn",
         agencyId: agencyApprovalId,
         attendeeTypeId: typeApprovalId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(regRes.success).toBe(true);
@@ -487,7 +487,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
         email: "duocduyet@picity.vn",
         agencyId: agencyApprovalId,
         attendeeTypeId: typeApprovalId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(regRes.success).toBe(true);
       if (!regRes.success) throw new Error("Expected regRes.success to be true");
@@ -526,7 +526,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
         email: "tuchoi@picity.vn",
         agencyId: agencyApprovalId,
         attendeeTypeId: typeApprovalId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(regRes.success).toBe(true);
@@ -568,7 +568,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
         email: "dangky_lai@picity.vn",
         agencyId: agencyApprovalId,
         attendeeTypeId: typeApprovalId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(reRegisterRes.success).toBe(true);
@@ -589,7 +589,7 @@ describe("Email, Queue, Approval & Integrations — Task T4 (§8, §15, §19.1, 
         email: "nhaclich@picity.vn",
         agencyId: agencyReminderId,
         attendeeTypeId: typeReminderId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(regRes.success).toBe(true);

@@ -288,12 +288,12 @@ describe("Segment 3 Fixes (#9 Embed 403/Max10/UI + #8 Perf & LCD Signed Avatar)"
         email: "a@example.com",
         agencyId: "not-a-uuid",
         attendeeTypeId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(badUuid.success).toBe(false);
       expect(badUuid.statusCode).toBe(422);
 
-      // Valid registration creates registration, 3 consents, emailLog, and 3 jobs
+      // Valid registration creates registration, 1 privacy consent, emailLog, and 3 jobs
       const reg1 = await registerAttendee(eventSlug, {
         fullName: "Lê Thị Perf",
         phone: "0901112233",
@@ -301,9 +301,7 @@ describe("Segment 3 Fixes (#9 Embed 403/Max10/UI + #8 Perf & LCD Signed Avatar)"
         agencyId,
         attendeeTypeId,
         consents: [
-          { purposeKey: "EVENT_PROCESSING", granted: true },
-          { purposeKey: "LCD_DISPLAY", granted: false },
-          { purposeKey: "MARKETING", granted: true },
+          { purposeKey: "PRIVACY_POLICY", granted: true },
         ],
       });
       expect(reg1.success).toBe(true);
@@ -316,8 +314,9 @@ describe("Segment 3 Fixes (#9 Embed 403/Max10/UI + #8 Perf & LCD Signed Avatar)"
         .select()
         .from(schema.registrationConsents)
         .where(eq(schema.registrationConsents.registrationId, reg1.registrationId));
-      expect(consents).toHaveLength(3);
-      expect(consents.find((c) => c.purposeKey === "LCD_DISPLAY")?.granted).toBe(false);
+      expect(consents).toHaveLength(1);
+      expect(consents[0].purposeKey).toBe("PRIVACY_POLICY");
+      expect(consents[0].granted).toBe(true);
 
       const createdJobs = await db
         .select()
@@ -332,7 +331,7 @@ describe("Segment 3 Fixes (#9 Embed 403/Max10/UI + #8 Perf & LCD Signed Avatar)"
         email: "dup@example.com",
         agencyId,
         attendeeTypeId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(dup.success).toBe(false);
       if (dup.success) throw new Error("Expected duplicate phone failure");
@@ -407,7 +406,7 @@ describe("Segment 3 Fixes (#9 Embed 403/Max10/UI + #8 Perf & LCD Signed Avatar)"
             email: `race-${idx + 1}@example.com`,
             agencyId: capAg.id,
             attendeeTypeId: capAt.id,
-            consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+            consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
           })
         )
       );

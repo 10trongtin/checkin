@@ -260,10 +260,11 @@ export async function listEventRegistrations(params: {
     string,
     Array<{
       id: string;
-      purposeKey: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING";
+      purposeKey: string;
       granted: boolean;
       textVersion: string;
       source: string;
+      ip: string | null;
       createdAt: string;
     }>
   >();
@@ -301,10 +302,11 @@ export async function listEventRegistrations(params: {
       const list = consentsByReg.get(c.registrationId) || [];
       list.push({
         id: c.id,
-        purposeKey: c.purposeKey,
+        purposeKey: String(c.purposeKey),
         granted: c.granted,
         textVersion: c.textVersion,
         source: c.source,
+        ip: c.ip || null,
         createdAt: c.createdAt,
       });
       consentsByReg.set(c.registrationId, list);
@@ -326,12 +328,32 @@ export async function listEventRegistrations(params: {
 
   const items = rows.map(({ reg, agencyName, attendeeTypeName, attendeeTypeColorHex, timeSlotLabel }) => {
     const history = consentsByReg.get(reg.id) || [];
+    const latestPrivacy =
+      history.find((c) => c.purposeKey === "PRIVACY_POLICY") ||
+      history.find((c) => c.purposeKey === "EVENT_PROCESSING") ||
+      null;
     const currentConsents = {
-      EVENT_PROCESSING:
-        history.find((c) => c.purposeKey === "EVENT_PROCESSING")?.granted ?? true,
-      LCD_DISPLAY: history.find((c) => c.purposeKey === "LCD_DISPLAY")?.granted ?? false,
-      MARKETING: history.find((c) => c.purposeKey === "MARKETING")?.granted ?? false,
+      PRIVACY_POLICY: latestPrivacy ? latestPrivacy.granted : true,
     };
+    const primaryConsent = latestPrivacy
+      ? {
+          id: latestPrivacy.id,
+          purposeKey: "PRIVACY_POLICY" as const,
+          granted: latestPrivacy.granted,
+          textVersion: latestPrivacy.textVersion,
+          source: latestPrivacy.source,
+          ip: latestPrivacy.ip || reg.sourceIp || null,
+          createdAt: latestPrivacy.createdAt,
+        }
+      : {
+          id: reg.id,
+          purposeKey: "PRIVACY_POLICY" as const,
+          granted: true,
+          textVersion: "DRAFT-0.0",
+          source: reg.registrationSource,
+          ip: reg.sourceIp || null,
+          createdAt: reg.createdAt,
+        };
 
     return {
       id: reg.id,
@@ -358,7 +380,8 @@ export async function listEventRegistrations(params: {
       createdAt: reg.createdAt,
       customFields: isMaskedRole ? {} : reg.customFields,
       currentConsents,
-      consentHistory: isMaskedRole ? [] : history,
+      primaryConsent: isMaskedRole ? null : primaryConsent,
+      consentHistory: isMaskedRole ? [] : [primaryConsent],
       latestEmail: isMaskedRole ? null : latestEmailByReg.get(reg.id) || null,
     };
   });
@@ -792,7 +815,7 @@ export async function updateRegistrationPartySize(params: {
 export async function getLatestConsentState(
   tenantId: string,
   registrationId: string,
-  purposeKey: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING"
+  purposeKey: "PRIVACY_POLICY" = "PRIVACY_POLICY"
 ): Promise<boolean | null> {
   const rows = await db
     .select({ granted: schema.registrationConsents.granted })
@@ -854,13 +877,13 @@ export async function resendRegistrationEmail(params: {
   }
 
   if (type === "THANK_YOU") {
-    const marketingGranted = await getLatestConsentState(tenantId, reg.id, "MARKETING");
-    if (marketingGranted !== true) {
+    const privacyGranted = await getLatestConsentState(tenantId, reg.id, "PRIVACY_POLICY");
+    if (privacyGranted === false) {
       const err: any = new Error(
-        "Người tham dự chưa đồng ý hoặc đã rút lại đồng ý nhận tin ưu đãi/cảm ơn (MARKETING §25.9)"
+        "Người tham dự đã rút lại đồng ý Chính sách quyền riêng tư (§25.9)"
       );
       err.statusCode = 422;
-      err.code = "MARKETING_CONSENT_WITHDRAWN";
+      err.code = "CONSENT_WITHDRAWN";
       throw err;
     }
   }
@@ -905,10 +928,16 @@ export async function withdrawRegistrationConsent(params: {
   tenantId: string;
   actorUserId: string;
   registrationId: string;
-  purposeKey: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING";
+  purposeKey?: "PRIVACY_POLICY";
   reason?: string;
 }) {
-  const { tenantId, actorUserId, registrationId, purposeKey, reason } = params;
+  const {
+    tenantId,
+    actorUserId,
+    registrationId,
+    purposeKey = "PRIVACY_POLICY",
+    reason,
+  } = params;
 
   const [reg] = await db
     .select()
@@ -934,15 +963,14 @@ export async function withdrawRegistrationConsent(params: {
     .where(
       and(
         eq(schema.registrationConsents.tenantId, tenantId),
-        eq(schema.registrationConsents.registrationId, registrationId),
-        eq(schema.registrationConsents.purposeKey, purposeKey)
+        eq(schema.registrationConsents.registrationId, registrationId)
       )
     )
     .orderBy(desc(schema.registrationConsents.createdAt))
     .limit(1);
 
-  const defaultPurpose = DEFAULT_CONSENT_PURPOSES.find((p) => p.purposeKey === purposeKey);
-  const textVersion = previousRow?.textVersion || "1.0";
+  const defaultPurpose = DEFAULT_CONSENT_PURPOSES[0];
+  const textVersion = previousRow?.textVersion || "DRAFT-0.0";
   const textHash =
     previousRow?.textHash || hashConsentText(defaultPurpose?.label || purposeKey);
 
@@ -956,8 +984,8 @@ export async function withdrawRegistrationConsent(params: {
     .insert(schema.registrationConsents)
     .values({
       tenantId,
-      registrationId: purposeKey === "EVENT_PROCESSING" ? null : reg.id,
-      purposeKey,
+      registrationId: null,
+      purposeKey: "PRIVACY_POLICY",
       granted: false,
       textVersion,
       textHash,
@@ -974,23 +1002,17 @@ export async function withdrawRegistrationConsent(params: {
     entityType: "registration",
     entityId: reg.id,
     detail: {
-      purposeKey,
+      purposeKey: "PRIVACY_POLICY",
       reason: reason?.trim() || null,
       consentRecordId: insertedConsent.id,
     },
   });
 
-  if (purposeKey === "LCD_DISPLAY") {
-    lcdBus.clearWelcomeAvatar(reg.eventId, reg.id);
-  }
+  lcdBus.clearWelcomeAvatar(reg.eventId, reg.id);
 
-  let deletedPersonalData = false;
-  if (purposeKey === "EVENT_PROCESSING") {
-    // §25.9: Withdrawing EVENT_PROCESSING triggers §12.4 personal data erasure
-    // (the ADMIN_RECORD withdrawal proof row inserted above had registrationId: null so it survives erasure!)
-    await hardDeleteRegistration(tenantId, actorUserId, reg.id);
-    deletedPersonalData = true;
-  }
+  // §25.9: Withdrawing privacy policy consent triggers §12.4 personal data erasure
+  await hardDeleteRegistration(tenantId, actorUserId, reg.id);
+  const deletedPersonalData = true;
 
   return {
     consent: insertedConsent,

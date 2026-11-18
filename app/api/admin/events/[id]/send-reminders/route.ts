@@ -78,8 +78,8 @@ export async function POST(
         )
       );
 
-    // Respect §25.9 MARKETING consent withdrawal for THANK_YOU emails
-    const marketingConsentMap = new Map<string, boolean>();
+    // Respect §25.9 PRIVACY_POLICY consent for THANK_YOU emails (skip if explicitly withdrawn)
+    const privacyConsentMap = new Map<string, boolean>();
     if (type === "THANK_YOU" && registrations.length > 0) {
       const regIds = registrations.map((r) => r.id);
       const consentRows = await db
@@ -92,7 +92,7 @@ export async function POST(
         .where(
           and(
             eq(schema.registrationConsents.tenantId, ctx.tenantId),
-            eq(schema.registrationConsents.purposeKey, "MARKETING"),
+            eq(schema.registrationConsents.purposeKey, "PRIVACY_POLICY"),
             inArray(schema.registrationConsents.registrationId, regIds)
           )
         )
@@ -100,7 +100,7 @@ export async function POST(
 
       for (const c of consentRows) {
         if (c.registrationId) {
-          marketingConsentMap.set(c.registrationId, Boolean(c.granted));
+          privacyConsentMap.set(c.registrationId, Boolean(c.granted));
         }
       }
     }
@@ -116,7 +116,7 @@ export async function POST(
         continue;
       }
 
-      if (type === "THANK_YOU" && marketingConsentMap.get(reg.id) !== true) {
+      if (type === "THANK_YOU" && privacyConsentMap.get(reg.id) === false) {
         skippedConsent++;
         continue;
       }

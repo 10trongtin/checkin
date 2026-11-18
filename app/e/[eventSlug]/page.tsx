@@ -411,12 +411,21 @@ export default async function PublicEventLandingPage({ params }: PageProps) {
       </main>
 
       {/* 4. MINIMAL FOOTER */}
-      <footer className="max-w-xl mx-auto px-4 py-6 text-center text-xs text-slate-400 space-y-1">
+      <footer className="max-w-xl mx-auto px-4 py-6 text-center text-xs text-slate-400 space-y-1.5">
         {landingConfig.footerContact && (
           <p className="text-slate-500 font-medium">{landingConfig.footerContact}</p>
         )}
         <p>
-          © {new Date().getFullYear()} {event.name}. Bảo mật dữ liệu cá nhân theo quy định pháp luật.
+          © {new Date().getFullYear()} {event.name}. Bảo mật dữ liệu cá nhân theo quy định pháp luật.{" "}
+          <a
+            href="/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="landing-privacy-footer-link"
+            className="underline text-slate-500 hover:text-slate-700 font-medium"
+          >
+            Chính sách quyền riêng tư
+          </a>
         </p>
       </footer>
     </div>

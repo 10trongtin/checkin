@@ -222,8 +222,7 @@ async function main() {
       attendeeTypeId: attendeeType.id,
       plannedGuestCount: 0,
       consents: [
-        { purposeKey: "EVENT_PROCESSING" as const, granted: true },
-        { purposeKey: "LCD_DISPLAY" as const, granted: true },
+        { purposeKey: "PRIVACY_POLICY" as const, granted: true },
       ],
     };
   });

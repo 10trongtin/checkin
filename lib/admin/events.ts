@@ -1,7 +1,12 @@
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and, ne, sql, desc, asc, or, ilike, inArray } from "drizzle-orm";
-import { EVENT_PRESETS, DEFAULT_ATTENDEE_TYPES } from "@/lib/presets";
+import {
+  EVENT_PRESETS,
+  DEFAULT_ATTENDEE_TYPES,
+  DEFAULT_CONSENT_CHECKBOX_LABEL,
+  DEFAULT_CONSENT_TEXT_VERSION,
+} from "@/lib/presets";
 import { resolveBranding } from "@/lib/registration/service";
 import { validateAndNormalizeBrandConfig } from "@/lib/admin/brand-settings";
 import { checkOpenEventsLimit } from "@/lib/saas/limits";
@@ -42,6 +47,7 @@ export interface CreateEventInput {
   allowDuplicatePhone?: boolean;
   reminderConfig?: any;
   embedConfig?: any;
+  consentConfig?: any;
   formConfig?: any;
   invitationConfig?: any;
   agencies?: string[];
@@ -79,6 +85,7 @@ export interface UpdateEventInput {
   allowDuplicatePhone?: boolean;
   reminderConfig?: any;
   embedConfig?: any;
+  consentConfig?: any;
   notifyOnRejection?: boolean;
   confirmImportLater?: boolean;
 }
@@ -492,7 +499,21 @@ export async function createAdminEvent(
         reminderConfig: input.reminderConfig ?? preset.reminderConfig,
         formConfig: input.formConfig ?? preset.formConfig,
         embedConfig: input.embedConfig ?? preset.embedConfig,
-        consentConfig: preset.consentConfig,
+        consentConfig:
+          input.consentConfig && typeof input.consentConfig === "object"
+            ? {
+                textVersion:
+                  typeof input.consentConfig.textVersion === "string" &&
+                  input.consentConfig.textVersion.trim()
+                    ? input.consentConfig.textVersion.trim()
+                    : preset.consentConfig.textVersion,
+                checkboxLabel:
+                  typeof input.consentConfig.checkboxLabel === "string" &&
+                  input.consentConfig.checkboxLabel.trim()
+                    ? input.consentConfig.checkboxLabel.trim()
+                    : preset.consentConfig.checkboxLabel,
+              }
+            : preset.consentConfig,
         invitationConfig,
         landingConfig: input.landingConfig ?? {
           heroTitle: input.name,
@@ -1060,6 +1081,25 @@ export async function updateAdminEvent(
   }
   if (input.reminderConfig !== undefined) updateData.reminderConfig = input.reminderConfig;
   if (input.embedConfig !== undefined) updateData.embedConfig = input.embedConfig;
+  if (input.consentConfig !== undefined && typeof input.consentConfig === "object" && input.consentConfig) {
+    const prevConsent = ((existing.consentConfig as any) || {}) as Record<string, any>;
+    const checkboxLabel =
+      typeof input.consentConfig.checkboxLabel === "string" && input.consentConfig.checkboxLabel.trim()
+        ? input.consentConfig.checkboxLabel.trim()
+        : typeof prevConsent.checkboxLabel === "string" && prevConsent.checkboxLabel.trim()
+        ? prevConsent.checkboxLabel.trim()
+        : DEFAULT_CONSENT_CHECKBOX_LABEL;
+    const textVersion =
+      typeof input.consentConfig.textVersion === "string" && input.consentConfig.textVersion.trim()
+        ? input.consentConfig.textVersion.trim()
+        : typeof prevConsent.textVersion === "string" && prevConsent.textVersion.trim()
+        ? prevConsent.textVersion.trim()
+        : DEFAULT_CONSENT_TEXT_VERSION;
+    updateData.consentConfig = {
+      textVersion,
+      checkboxLabel,
+    };
+  }
   if (input.notifyOnRejection !== undefined) updateData.notifyOnRejection = input.notifyOnRejection;
 
   const [updatedEvent] = await db
@@ -1883,11 +1923,11 @@ export async function exportEventExcelBuffer(tenantId: string, eventId: string):
     ...extraCustomKeys,
   ];
 
-  // Fetch latest consent states per registrationId from registration_consents (#18, §25.9)
+  // Fetch latest consent states per registrationId from registration_consents (#18, §25.9, GÓI U5)
   const regIds = rows.map((r) => r.id);
   const consentMap = new Map<
     string,
-    { EVENT_PROCESSING?: boolean; LCD_DISPLAY?: boolean; MARKETING?: boolean }
+    { PRIVACY_POLICY?: boolean; EVENT_PROCESSING?: boolean }
   >();
   if (regIds.length > 0) {
     const consentRows = await db
@@ -1909,7 +1949,10 @@ export async function exportEventExcelBuffer(tenantId: string, eventId: string):
     for (const c of consentRows) {
       if (!c.registrationId) continue;
       const entry = consentMap.get(c.registrationId) || {};
-      entry[c.purposeKey] = Boolean(c.granted);
+      const key = String(c.purposeKey);
+      if (key === "PRIVACY_POLICY" || key === "EVENT_PROCESSING") {
+        entry[key] = Boolean(c.granted);
+      }
       consentMap.set(c.registrationId, entry);
     }
   }
@@ -1974,11 +2017,9 @@ export async function exportEventExcelBuffer(tenantId: string, eventId: string):
     }
 
     const consents = consentMap.get(r.id) || {};
-    rowObj["Đồng ý xử lý dữ liệu (EVENT_PROCESSING)"] = formatConsentStatus(
-      consents.EVENT_PROCESSING
+    rowObj["Đồng ý Chính sách quyền riêng tư (PRIVACY_POLICY)"] = formatConsentStatus(
+      consents.PRIVACY_POLICY ?? consents.EVENT_PROCESSING
     );
-    rowObj["Đồng ý hiển thị LCD (LCD_DISPLAY)"] = formatConsentStatus(consents.LCD_DISPLAY);
-    rowObj["Đồng ý nhận tin (MARKETING)"] = formatConsentStatus(consents.MARKETING);
 
     return rowObj;
   });

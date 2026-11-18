@@ -300,7 +300,7 @@ describe("Segment 4 Fixes (#10, #11, #12, #13, #14, #18)", () => {
       email: "cf1@picity.vn",
       agencyId: activeAgencyId,
       attendeeTypeId,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(missingCf.success).toBe(false);
     if (!missingCf.success) {
@@ -316,7 +316,7 @@ describe("Segment 4 Fixes (#10, #11, #12, #13, #14, #18)", () => {
       agencyId: activeAgencyId,
       attendeeTypeId,
       customFields: { company: "Picity Corp", tier: "PenthouseInvalid" },
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(badSelect.success).toBe(false);
     if (!badSelect.success) {
@@ -338,9 +338,7 @@ describe("Segment 4 Fixes (#10, #11, #12, #13, #14, #18)", () => {
     regForm.append(
       "consents",
       JSON.stringify([
-        { purposeKey: "EVENT_PROCESSING", granted: true },
-        { purposeKey: "LCD_DISPLAY", granted: true },
-        { purposeKey: "MARKETING", granted: true },
+        { purposeKey: "PRIVACY_POLICY", granted: true },
       ])
     );
 
@@ -364,7 +362,7 @@ describe("Segment 4 Fixes (#10, #11, #12, #13, #14, #18)", () => {
       checkedInBy: adminUserId,
     });
 
-    // Register guest 2 WITHOUT MARKETING consent, stays REGISTERED for REMINDER
+    // Register guest 2, stays REGISTERED for REMINDER
     const guest2 = await registerAttendee(eventSlug, {
       fullName: "Trần Thị Minh",
       phone: "0901112204",
@@ -373,9 +371,7 @@ describe("Segment 4 Fixes (#10, #11, #12, #13, #14, #18)", () => {
       attendeeTypeId,
       customFields: { company: "Sàn Bất Động Sản ABC", tier: "1PN" },
       consents: [
-        { purposeKey: "EVENT_PROCESSING", granted: true },
-        { purposeKey: "LCD_DISPLAY", granted: false },
-        { purposeKey: "MARKETING", granted: false },
+        { purposeKey: "PRIVACY_POLICY", granted: true },
       ],
     });
     expect(guest2.success).toBe(true);
@@ -390,9 +386,8 @@ describe("Segment 4 Fixes (#10, #11, #12, #13, #14, #18)", () => {
     expect(datRow).toBeTruthy();
     expect(datRow?.["Công ty / Tổ chức"]).toBe("Tập đoàn Picity");
     expect(datRow?.["Phân hạng quan tâm"]).toBe("2PN");
-    expect(datRow?.["Đồng ý xử lý dữ liệu (EVENT_PROCESSING)"]).toBe("Đã đồng ý");
-    expect(datRow?.["Đồng ý nhận tin (MARKETING)"]).toBe("Đã đồng ý");
-    expect(minhRow?.["Đồng ý nhận tin (MARKETING)"]).toBe("Không / Rút lại");
+    expect(datRow?.["Đồng ý Chính sách quyền riêng tư (PRIVACY_POLICY)"]).toBe("Đã đồng ý");
+    expect(minhRow?.["Đồng ý Chính sách quyền riêng tư (PRIVACY_POLICY)"]).toBe("Đã đồng ý");
 
     // 3. #12: fallback-list?format=xlsx
     const fbRes = await getFallbackListApi(
@@ -522,8 +517,8 @@ describe("Segment 4 Fixes (#10, #11, #12, #13, #14, #18)", () => {
     );
     expect(tyRes.status).toBe(200);
     const tyJson = await tyRes.json();
-    expect(tyJson.queuedCount).toBe(1); // Only Đạt consented to MARKETING
-    expect(tyJson.skippedConsent).toBe(1); // Minh did not consent to MARKETING
+    expect(tyJson.queuedCount).toBe(2); // Both Đạt and Minh consented to PRIVACY_POLICY
+    expect(tyJson.skippedConsent).toBe(0);
 
     // Verify SMTP TLS verification & Cron 15m & Apps Script template
     const smtpSource = fs.readFileSync(

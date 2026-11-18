@@ -467,11 +467,9 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
       expect(data.timeSlots[0].label).toBe("08:30 – 10:00");
       expect(data.timeSlots[0].capacityLeft).toBe(20);
 
-      // Consents
+      // Consents (§25.9, GÓI U5: single PRIVACY_POLICY purpose)
       const consentKeys = data.consentPurposes.map((c) => c.key);
-      expect(consentKeys).toContain("EVENT_PROCESSING");
-      expect(consentKeys).toContain("LCD_DISPLAY");
-      expect(consentKeys).toContain("MARKETING");
+      expect(consentKeys).toEqual(["PRIVACY_POLICY"]);
     });
   });
 
@@ -479,7 +477,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
   // 5. API #2: Registration in OPEN Mode & Mandatory Consent (§6.1, §25.9)
   // ---------------------------------------------------------------------------
   describe("API #2: Registration in OPEN Mode (§6, §25.9)", () => {
-    it("rejects registration when mandatory EVENT_PROCESSING consent is not granted (422)", async () => {
+    it("rejects registration when mandatory PRIVACY_POLICY consent is not granted (422)", async () => {
       const publicData = (await getPublicEventData("event-open-t3"))!;
 
       const result = await registerAttendee("event-open-t3", {
@@ -491,8 +489,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         timeSlotId: publicData.timeSlots[0].id,
         plannedGuestCount: 0,
         consents: [
-          { purposeKey: "EVENT_PROCESSING", granted: false }, // REJECTED
-          { purposeKey: "LCD_DISPLAY", granted: true },
+          { purposeKey: "PRIVACY_POLICY", granted: false }, // REJECTED
         ],
       });
 
@@ -515,9 +512,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         timeSlotId: publicData.timeSlots[0].id,
         plannedGuestCount: 1,
         consents: [
-          { purposeKey: "EVENT_PROCESSING", granted: true },
-          { purposeKey: "LCD_DISPLAY", granted: false },
-          { purposeKey: "MARKETING", granted: true },
+          { purposeKey: "PRIVACY_POLICY", granted: true },
         ],
       });
 
@@ -528,18 +523,15 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         expect(result.ticketUrl).toBe(`/t/${result.ticketCode}`);
         expect(result.invitationImageUrl).toContain(`/api/public/tickets/${result.ticketCode}/image`);
 
-        // Verify database consent records
+        // Verify database consent record (single PRIVACY_POLICY row per GÓI U5)
         const recordedConsents = await db
           .select()
           .from(schema.registrationConsents)
           .where(eq(schema.registrationConsents.registrationId, result.registrationId));
 
-        expect(recordedConsents.length).toBe(3);
-        const eventProcessingConsent = recordedConsents.find((c) => c.purposeKey === "EVENT_PROCESSING");
-        expect(eventProcessingConsent?.granted).toBe(true);
-
-        const lcdConsent = recordedConsents.find((c) => c.purposeKey === "LCD_DISPLAY");
-        expect(lcdConsent?.granted).toBe(false);
+        expect(recordedConsents.length).toBe(1);
+        const privacyConsent = recordedConsents.find((c) => c.purposeKey === "PRIVACY_POLICY");
+        expect(privacyConsent?.granted).toBe(true);
       }
     });
 
@@ -555,7 +547,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         attendeeTypeId: publicData.attendeeTypes[0].id,
         timeSlotId: publicData.timeSlots[0].id,
         plannedGuestCount: 0,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(dupResult.success).toBe(false);
@@ -586,7 +578,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         email: "tre@picity.vn",
         agencyId: agencies[0].id,
         attendeeTypeId: types[0].id,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(result.success).toBe(false);
@@ -606,7 +598,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         email: "quahan@picity.vn",
         agencyId: agencies[0].id,
         attendeeTypeId: types[0].id,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(result.success).toBe(false);
@@ -633,7 +625,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         agencyId: agencies[0].id,
         attendeeTypeId: types[0].id,
         plannedGuestCount: 1, // 1 + 1 = 2 people
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(reg1.success).toBe(true);
 
@@ -645,7 +637,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         agencyId: agencies[0].id,
         attendeeTypeId: types[0].id,
         plannedGuestCount: 0,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(reg2.success).toBe(false);
       if (!reg2.success) {
@@ -666,7 +658,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         agencyId: agencies[0].id,
         attendeeTypeId: types[0].id,
         timeSlotId: slotLimitedId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(reg1.success).toBe(true);
 
@@ -678,7 +670,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         agencyId: agencies[0].id,
         attendeeTypeId: types[0].id,
         timeSlotId: slotLimitedId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(reg2.success).toBe(false);
       if (!reg2.success) {
@@ -697,7 +689,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         email: "san1@picity.vn",
         agencyId: agencyLimitedId,
         attendeeTypeId: types[0].id,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(reg1.success).toBe(true);
 
@@ -708,7 +700,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         email: "san2@picity.vn",
         agencyId: agencyLimitedId,
         attendeeTypeId: types[0].id,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(reg2.success).toBe(false);
       if (!reg2.success) {
@@ -727,7 +719,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         email: "type1@picity.vn",
         agencyId: agencies[0].id,
         attendeeTypeId: typeLimitedId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(reg1.success).toBe(true);
 
@@ -738,7 +730,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         email: "type2@picity.vn",
         agencyId: agencies[0].id,
         attendeeTypeId: typeLimitedId,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(reg2.success).toBe(false);
       if (!reg2.success) {
@@ -762,7 +754,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         email: "choduyet@picity.vn",
         agencyId: agencies[0].id,
         attendeeTypeId: types[0].id,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(result.success).toBe(true);
@@ -795,7 +787,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         email: "nguoila@picity.vn",
         agencyId: agencies[0].id,
         attendeeTypeId: types[0].id,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(result.success).toBe(false);
@@ -822,7 +814,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         email: "khachmoi@picity.vn",
         agencyId: agencies[0].id,
         attendeeTypeId: types[0].id,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
 
       expect(result.success).toBe(true);
@@ -871,25 +863,20 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
       expect(content).not.toContain("data.ticketCode");
     });
 
-    it("renders 3 separate consent checkboxes (EVENT_PROCESSING required, LCD_DISPLAY & MARKETING optional, none pre-checked) with /privacy link (BT-04, BT-60)", async () => {
+    it("renders 1 single PRIVACY_POLICY consent checkbox (not pre-checked) with /privacy link (GÓI U5, §25.9)", async () => {
       const fs = await import("fs");
       const path = await import("path");
       const formSrc = fs.readFileSync(path.resolve("components/registration-form.tsx"), "utf-8");
       const step2Src = fs.readFileSync(path.resolve("components/admin/wizard-step2-setup.tsx"), "utf-8");
       const privacySrc = fs.readFileSync(path.resolve("app/privacy/page.tsx"), "utf-8");
 
-      expect(formSrc).toContain("displayConsentPurposes.map");
-      expect(formSrc).toContain("consent-checkbox-${purpose.key}");
-      expect(formSrc).toContain('"EVENT_PROCESSING"');
-      expect(formSrc).toContain('"LCD_DISPLAY"');
-      expect(formSrc).toContain('"MARKETING"');
-      expect(formSrc).toContain('consents["EVENT_PROCESSING"]');
+      expect(formSrc).toContain('data-testid="consent-checkbox-PRIVACY_POLICY"');
+      expect(formSrc).toContain('consents["PRIVACY_POLICY"]');
       expect(formSrc).toContain('href="/privacy"');
       expect(formSrc).toContain("Chính sách quyền riêng tư");
-      expect(step2Src).toContain("3 mục đồng ý riêng biệt");
+      expect(step2Src).toContain('data-testid="wizard-step2-single-consent-config"');
       expect(privacySrc).toContain("Chính sách quyền riêng tư");
 
-      // BT-60: registering with only EVENT_PROCESSING in consents writes only 1 row (no spurious LCD/MARKETING rows)
       const agencies = await db.select().from(schema.agencies).where(eq(schema.agencies.eventId, evOpenId));
       const types = await db.select().from(schema.attendeeTypes).where(eq(schema.attendeeTypes.eventId, evOpenId));
       const slots = await db.select().from(schema.eventTimeSlots).where(eq(schema.eventTimeSlots.eventId, evOpenId));
@@ -900,7 +887,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         agencyId: agencies[0].id,
         attendeeTypeId: types[0].id,
         timeSlotId: slots[0]?.id,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
       });
       expect(singleConsentRes.success).toBe(true);
       if (singleConsentRes.success && singleConsentRes.status === "REGISTERED") {
@@ -909,7 +896,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
           .from(schema.registrationConsents)
           .where(eq(schema.registrationConsents.registrationId, singleConsentRes.registrationId));
         expect(consentRows).toHaveLength(1);
-        expect(consentRows[0].purposeKey).toBe("EVENT_PROCESSING");
+        expect(consentRows[0].purposeKey).toBe("PRIVACY_POLICY");
         expect(consentRows[0].granted).toBe(true);
         expect(consentRows[0].textVersion).toBe("DRAFT-0.0");
       }

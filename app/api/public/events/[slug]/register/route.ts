@@ -40,8 +40,8 @@ export async function POST(
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
       const rawConsents = formData.get("consents");
-      let parsedConsents: any[] = [];
-      if (rawConsents && typeof rawConsents === "string") {
+      let parsedConsents: any[] | undefined = undefined;
+      if (rawConsents !== null && typeof rawConsents === "string") {
         try {
           parsedConsents = JSON.parse(rawConsents);
         } catch {
@@ -139,6 +139,7 @@ export async function POST(
           email: typeof body.email === "string" ? body.email : undefined,
           plannedGuestCount:
             body.plannedGuestCount !== undefined ? Number(body.plannedGuestCount) : undefined,
+          consents: body.consents !== undefined ? body.consents : undefined,
         },
         { prefetchedContext: ev }
       );

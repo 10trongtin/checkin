@@ -210,9 +210,7 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
           attendeeTypeId: vipTypeId,
           avatarUrl: "https://cdn.example.com/an-avatar.jpg",
           consents: [
-            { purposeKey: "EVENT_PROCESSING", granted: true },
-            { purposeKey: "LCD_DISPLAY", granted: true },
-            { purposeKey: "MARKETING", granted: true },
+            { purposeKey: "PRIVACY_POLICY", granted: true },
           ],
         },
         { skipApproval: true }
@@ -231,7 +229,7 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
           email: "tranbinh@picity.vn",
           agencyId,
           attendeeTypeId: vipTypeId,
-          consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+          consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
         },
         { skipApproval: true }
       );
@@ -248,7 +246,7 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
           email: "lerut@picity.vn",
           agencyId,
           attendeeTypeId: vipTypeId,
-          consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+          consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
         },
         { skipApproval: true }
       );
@@ -480,79 +478,18 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
       );
     });
 
-    it("§25.9 withdraws LCD_DISPLAY / MARKETING / EVENT_PROCESSING with immutable ADMIN_RECORD rows", async () => {
+    it("§25.9 withdraws PRIVACY_POLICY consent with immutable ADMIN_RECORD row and erases personal data (GÓI U5)", async () => {
       const lcdBefore = await getLcdState(eventId, eventLcdToken);
       expect(lcdBefore?.activeWelcome?.registrationId).toBe(regIdA);
       expect(lcdBefore?.activeWelcome?.avatarUrl).toBe("https://cdn.example.com/an-avatar.jpg");
 
-      // 1. Withdraw LCD_DISPLAY consent -> inserts new ADMIN_RECORD row & scrubs LCD avatar immediately
-      const withdrawLcdReq = new NextRequest(
-        `http://localhost:3000/api/admin/registrations/${regIdA}/consents`,
-        {
-          method: "POST",
-          headers: authHeaders(adminUserId),
-          body: JSON.stringify({ purposeKey: "LCD_DISPLAY", reason: "Khách yêu cầu tắt ảnh" }),
-        }
-      );
-      const withdrawLcdRes = await withdrawConsentApi(withdrawLcdReq, {
-        params: Promise.resolve({ id: regIdA }),
-      });
-      expect(withdrawLcdRes.status).toBe(200);
-
-      const lcdRows = await db
-        .select()
-        .from(schema.registrationConsents)
-        .where(
-          and(
-            eq(schema.registrationConsents.registrationId, regIdA),
-            eq(schema.registrationConsents.purposeKey, "LCD_DISPLAY")
-          )
-        )
-        .orderBy(desc(schema.registrationConsents.createdAt));
-      expect(lcdRows.length).toBe(2);
-      expect(lcdRows[0].granted).toBe(false);
-      expect(lcdRows[0].source).toBe("ADMIN_RECORD");
-      expect(lcdRows[1].granted).toBe(true);
-
-      const lcdAfter = await getLcdState(eventId, eventLcdToken);
-      expect(lcdAfter?.activeWelcome?.avatarUrl).toBeNull();
-
-      // 2. Withdraw MARKETING consent -> blocks THANK_YOU resend
-      const withdrawMktReq = new NextRequest(
-        `http://localhost:3000/api/admin/registrations/${regIdA}/consents`,
-        {
-          method: "POST",
-          headers: authHeaders(adminUserId),
-          body: JSON.stringify({ purposeKey: "MARKETING" }),
-        }
-      );
-      const withdrawMktRes = await withdrawConsentApi(withdrawMktReq, {
-        params: Promise.resolve({ id: regIdA }),
-      });
-      expect(withdrawMktRes.status).toBe(200);
-
-      const resendThankYouReq = new NextRequest(
-        `http://localhost:3000/api/admin/registrations/${regIdA}/resend-email`,
-        {
-          method: "POST",
-          headers: authHeaders(adminUserId),
-          body: JSON.stringify({ type: "THANK_YOU" }),
-        }
-      );
-      const resendThankYouRes = await resendEmailApi(resendThankYouReq, {
-        params: Promise.resolve({ id: regIdA }),
-      });
-      expect(resendThankYouRes.status).toBe(422);
-      const resendThankYouJson = await resendThankYouRes.json();
-      expect(resendThankYouJson.error.code).toBe("MARKETING_CONSENT_WITHDRAWN");
-
-      // 3. Withdraw EVENT_PROCESSING on regIdDelete -> deletes registration & preserves withdrawal proof
+      // Withdraw PRIVACY_POLICY on regIdDelete -> deletes registration & preserves withdrawal proof
       const withdrawEvReq = new NextRequest(
         `http://localhost:3000/api/admin/registrations/${regIdDelete}/consents`,
         {
           method: "POST",
           headers: authHeaders(adminUserId),
-          body: JSON.stringify({ purposeKey: "EVENT_PROCESSING" }),
+          body: JSON.stringify({ purposeKey: "PRIVACY_POLICY", reason: "Khách yêu cầu rút đồng ý" }),
         }
       );
       const withdrawEvRes = await withdrawConsentApi(withdrawEvReq, {
@@ -573,6 +510,7 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
         .from(schema.registrationConsents)
         .where(eq(schema.registrationConsents.id, withdrawEvJson.consent.id));
       expect(consentProof.length).toBe(1);
+      expect(consentProof[0].purposeKey).toBe("PRIVACY_POLICY");
       expect(consentProof[0].granted).toBe(false);
       expect(consentProof[0].source).toBe("ADMIN_RECORD");
 
@@ -592,7 +530,7 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
           agencyId,
           attendeeTypeId: vipTypeId,
           plannedGuestCount: 2,
-          consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+          consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
         },
         { skipApproval: true }
       );
@@ -627,7 +565,7 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
           agencyId,
           attendeeTypeId: vipTypeId,
           plannedGuestCount: 3,
-          consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+          consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
         },
         { skipApproval: true }
       );
@@ -787,7 +725,7 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
           email: "render@picity.vn",
           agencyId: detail!.agencies[0].id,
           attendeeTypeId: detail!.attendeeTypes.find((t) => t.publicSelectable)!.id,
-          consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+          consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
         },
         { skipApproval: true }
       );
@@ -848,7 +786,7 @@ describe("Segment 2 Fixes (#4, #5, #6, #7)", () => {
           email: "doimau@picity.vn",
           agencyId: detail!.agencies[0].id,
           attendeeTypeId: detail!.attendeeTypes.find((t) => t.publicSelectable)!.id,
-          consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+          consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
         },
         { skipApproval: true }
       );

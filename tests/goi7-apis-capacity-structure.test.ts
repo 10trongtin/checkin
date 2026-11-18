@@ -318,7 +318,7 @@ describe("SPEC v3 GÓI 7 — API #37 Sàn, API #38 LCD Token Hash, Sức chứa 
       attendeeTypeId: publicTypeId,
       timeSlotId: slot1Id,
       plannedGuestCount: 2,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(reg1.success).toBe(true);
 
@@ -339,7 +339,7 @@ describe("SPEC v3 GÓI 7 — API #37 Sàn, API #38 LCD Token Hash, Sức chứa 
       attendeeTypeId: publicTypeId,
       timeSlotId: slot1Id,
       plannedGuestCount: 0,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(regSlotFull.success).toBe(false);
     expect(regSlotFull.statusCode).toBe(409);
@@ -356,7 +356,7 @@ describe("SPEC v3 GÓI 7 — API #37 Sàn, API #38 LCD Token Hash, Sức chứa 
       attendeeTypeId: publicTypeId,
       timeSlotId: slot2Id,
       plannedGuestCount: 1,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(regEventFull.success).toBe(false);
     expect(regEventFull.statusCode).toBe(409);
@@ -373,7 +373,7 @@ describe("SPEC v3 GÓI 7 — API #37 Sàn, API #38 LCD Token Hash, Sức chứa 
       attendeeTypeId: publicTypeId,
       timeSlotId: slot2Id,
       plannedGuestCount: 0,
-      consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+      consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
     });
     expect(regLast.success).toBe(true);
 
@@ -388,7 +388,7 @@ describe("SPEC v3 GÓI 7 — API #37 Sàn, API #38 LCD Token Hash, Sức chứa 
     expect(regFormSrc).toContain("isPartyOverCapacity");
     expect(regFormSrc).toContain("maxAllowedCompanions");
     expect(regFormSrc).toContain("isSubmitting ||");
-    expect(regFormSrc).toContain('!Boolean(consents["EVENT_PROCESSING"])');
+    expect(regFormSrc).toContain('!Boolean(consents["PRIVACY_POLICY"])');
     expect(regFormSrc).toContain("Tick vào ô đồng ý để gửi đăng ký");
   });
 

@@ -485,7 +485,7 @@ describe("Security, RBAC, and SaaS Limits — Task T7 (§11, §12, §15, §17.9)
           email: "deleteme@picity.vn",
           agencyId: agency.id,
           attendeeTypeId: attendeeType.id,
-          consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+          consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
         },
         { skipApproval: true, isTest: true }
       );

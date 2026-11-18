@@ -3,7 +3,7 @@
  */
 
 export interface ConsentChoice {
-  purposeKey: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING";
+  purposeKey: "PRIVACY_POLICY";
   granted: boolean;
 }
 
@@ -53,11 +53,16 @@ export interface PublicAgency {
 }
 
 export interface PublicConsentPurpose {
-  key: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING";
+  key: "PRIVACY_POLICY";
   label: string;
   required: boolean;
   text: string;
   textVersion: string;
+}
+
+export interface PublicConsentConfig {
+  textVersion: string;
+  checkboxLabel: string;
 }
 
 export interface PublicEventData {
@@ -84,6 +89,7 @@ export interface PublicEventData {
   companionsEnabled: boolean;
   slotsEnabled: boolean;
   allowDuplicatePhone?: boolean;
+  consentConfig: PublicConsentConfig;
   consentPurposes: PublicConsentPurpose[];
   landingConfig: Record<string, any>;
   branding: ResolvedBranding;

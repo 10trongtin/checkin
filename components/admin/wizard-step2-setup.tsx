@@ -62,6 +62,11 @@ interface InviteEntrySummary {
   status: string;
 }
 
+export interface WizardConsentConfig {
+  textVersion: string;
+  checkboxLabel: string;
+}
+
 interface WizardStep2SetupProps {
   eventId: string;
   eventStartsAt: string;
@@ -76,6 +81,8 @@ interface WizardStep2SetupProps {
   setAllowDuplicatePhone?: (val: boolean) => void;
   formConfig: WizardFormConfig;
   setFormConfig: (val: WizardFormConfig) => void;
+  consentConfig?: WizardConsentConfig;
+  setConsentConfig?: (val: WizardConsentConfig) => void;
   agencies: WizardAgency[];
   setAgencies: React.Dispatch<React.SetStateAction<WizardAgency[]>>;
   attendeeTypes: WizardAttendeeType[];
@@ -107,6 +114,11 @@ export function WizardStep2Setup({
   setAllowDuplicatePhone,
   formConfig,
   setFormConfig,
+  consentConfig = {
+    textVersion: "DRAFT-0.0",
+    checkboxLabel: "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư",
+  },
+  setConsentConfig,
   agencies,
   setAgencies,
   attendeeTypes,
@@ -1523,22 +1535,60 @@ export function WizardStep2Setup({
           </div>
         </div>
 
-        {/* 3 Mục đồng ý cố định & tuỳ chọn hiển thị phụ */}
-        <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-2">
-          <div className="text-[11px] font-semibold text-slate-700">
-            3 mục đồng ý riêng biệt (không tick sẵn) cố định theo quy định:
+        {/* 1 Ô đồng ý duy nhất & cấu hình văn bản đồng ý (GÓI U5) */}
+        <div
+          data-testid="wizard-step2-single-consent-config"
+          className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] font-bold text-slate-800">
+              Ô đồng ý dữ liệu cá nhân trên form (1 ô duy nhất, không tích sẵn, bắt buộc):
+            </div>
+            <span className="text-[10px] font-mono font-semibold text-slate-500">
+              Phiên bản: {consentConfig.textVersion || "DRAFT-0.0"}
+            </span>
           </div>
-          <ul className="space-y-1 text-[11px] text-slate-600 list-disc pl-5">
-            <li>
-              <strong>Xử lý dữ liệu cá nhân để tham dự sự kiện</strong> (Bắt buộc) — kèm liên kết Chính sách quyền riêng tư
-            </li>
-            <li>
-              <strong>Hiển thị họ tên và ảnh đại diện trên màn chào khi check-in</strong> (Tuỳ chọn)
-            </li>
-            <li>
-              <strong>Nhận thông tin về các sự kiện và ưu đãi liên quan từ ban tổ chức</strong> (Tuỳ chọn)
-            </li>
-          </ul>
+
+          <div>
+            <label
+              htmlFor="step2-consent-checkbox-label"
+              className="block text-[11px] font-semibold text-slate-700 mb-1"
+            >
+              Văn bản ô đồng ý hiển thị cho khách (PRIVACY_POLICY)
+            </label>
+            <input
+              id="step2-consent-checkbox-label"
+              data-testid="wizard-step2-consent-checkbox-label"
+              type="text"
+              maxLength={180}
+              value={
+                consentConfig.checkboxLabel ??
+                "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư"
+              }
+              onChange={(e) => {
+                if (!setConsentConfig) return;
+                setConsentConfig({
+                  textVersion: consentConfig.textVersion || "DRAFT-0.0",
+                  checkboxLabel: e.target.value,
+                });
+              }}
+              placeholder="Tôi đã đọc và đồng ý với Chính sách quyền riêng tư"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-800"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              Cụm &ldquo;Chính sách quyền riêng tư&rdquo; trên form công khai tự động gắn liên kết mở trang{" "}
+              <a
+                href="/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-blue-900 underline"
+              >
+                /privacy
+              </a>{" "}
+              ở tab mới.
+            </p>
+          </div>
+
           <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-4 text-xs">
             <label className="flex items-center gap-2 cursor-pointer">
               <input

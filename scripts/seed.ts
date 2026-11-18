@@ -276,8 +276,8 @@ async function runSeed() {
           allowedOrigins: [],
         },
         consentConfig: {
-          textVersion: "DRAFT-0.0", // "chưa duyệt — không dùng mở sự kiện" (§22 mục 5)
-          purposes: thamQuanPreset.consentConfig.purposes,
+          textVersion: "DRAFT-0.0", // Bản nháp chi tiết — chờ pháp chế duyệt, không dùng mở sự kiện thật (§22 mục 5, §25.9)
+          checkboxLabel: thamQuanPreset.consentConfig.checkboxLabel,
         },
         invitationConfig: {
           templateKey: "navy-sang-trong",
@@ -305,8 +305,8 @@ async function runSeed() {
         slotsEnabled: thamQuanPreset.slotsEnabled,
         companionsEnabled: thamQuanPreset.companionsEnabled,
         consentConfig: {
-          textVersion: "DRAFT-0.0",
-          purposes: thamQuanPreset.consentConfig.purposes,
+          textVersion: "DRAFT-0.0", // chờ pháp chế duyệt
+          checkboxLabel: thamQuanPreset.consentConfig.checkboxLabel,
         },
         lcdConfig: {
           standbyMessage: "Chào mừng Quý khách đến với sự kiện",

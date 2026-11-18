@@ -193,33 +193,10 @@ export async function getLcdState(
     checkedInPeople: regCounts[0]?.totalPeople || 0,
   };
 
-  // Check consent for avatar display on LCD (§25.9)
-  const regIds = recentRows.map((r) => r.reg.id);
-  const consentsMap = new Map<string, boolean>();
-
-  if (regIds.length > 0) {
-    const consents = await db
-      .select()
-      .from(schema.registrationConsents)
-      .where(
-        and(
-          inArray(schema.registrationConsents.registrationId, regIds),
-          eq(schema.registrationConsents.purposeKey, "LCD_DISPLAY")
-        )
-      )
-      .orderBy(desc(schema.registrationConsents.createdAt));
-
-    for (const c of consents) {
-      if (c.registrationId && !consentsMap.has(c.registrationId)) {
-        consentsMap.set(c.registrationId, c.granted);
-      }
-    }
-  }
-
+  // Avatar display on LCD: shown when guest uploaded an avatar, NULL otherwise (§25.9, GÓI U5)
   const recentCheckins = await Promise.all(
     recentRows.map(async (row) => {
-      const hasConsent = consentsMap.get(row.reg.id) ?? false;
-      const displayAvatar = hasConsent ? row.reg.avatarUrl : null;
+      const displayAvatar = row.reg.avatarUrl || null;
       const avatarSignedUrl = await resolveSignedAvatarFast(displayAvatar);
       return {
         id: row.reg.id,
@@ -243,8 +220,7 @@ export async function getLcdState(
     const checkedInMs = new Date(latest.reg.checkedInAt!).getTime();
     const ageMs = Date.now() - checkedInMs;
     if (Number.isFinite(checkedInMs) && ageMs >= -5000 && ageMs <= (welcomeDurationSeconds + 2) * 1000) {
-      const hasConsent = consentsMap.get(latest.reg.id) ?? false;
-      const displayAvatar = hasConsent ? latest.reg.avatarUrl : null;
+      const displayAvatar = latest.reg.avatarUrl || null;
       const avatarSignedUrl = await resolveSignedAvatarFast(displayAvatar);
       activeWelcome = {
         id: latest.reg.id,
@@ -316,14 +292,6 @@ export async function getLatestLcdWelcomeSnapshot(
       reg: schema.registrations,
       agency: schema.agencies,
       attendeeType: schema.attendeeTypes,
-      lcdConsentGranted: sql<boolean | null>`(
-        SELECT rc."granted"
-        FROM "registration_consents" rc
-        WHERE rc."registrationId" = ${schema.registrations.id}
-          AND rc."purposeKey" = 'LCD_DISPLAY'
-        ORDER BY rc."createdAt" DESC
-        LIMIT 1
-      )`,
     })
     .from(schema.registrations)
     .leftJoin(schema.agencies, eq(schema.registrations.agencyId, schema.agencies.id))
@@ -353,7 +321,7 @@ export async function getLatestLcdWelcomeSnapshot(
     return null;
   }
 
-  const displayAvatar = latest.lcdConsentGranted ? latest.reg.avatarUrl : null;
+  const displayAvatar = latest.reg.avatarUrl || null;
   const avatarSignedUrl = await resolveSignedAvatarFast(displayAvatar);
 
   return {

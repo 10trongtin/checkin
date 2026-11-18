@@ -240,9 +240,7 @@ describe("GÓI S2 — 22 BT fixes (21 BTs from Lenh_Sua_BT + BT-79)", () => {
       attendeeTypeId: attendeeTypeSaleId,
       avatarUrl: "/api/public/uploads/avatar?path=t/s2-avatar.png",
       consents: [
-        { purposeKey: "EVENT_PROCESSING", granted: true },
-        { purposeKey: "LCD_DISPLAY", granted: false },
-        { purposeKey: "MARKETING", granted: false },
+        { purposeKey: "PRIVACY_POLICY", granted: true },
       ],
     });
     expect(reg.success).toBe(true);
@@ -268,9 +266,8 @@ describe("GÓI S2 — 22 BT fixes (21 BTs from Lenh_Sua_BT + BT-79)", () => {
       checkedInBy: adminUserId,
     });
     expect(checkedIn.result).toBe("SUCCESS");
-    // BT-17: Receptionist gets guest's photo even when LCD_DISPLAY consent is false; LCD public avatarUrl remains null (§25.9)
     expect(checkedIn.receptionAvatarUrl).toBe("/api/public/uploads/avatar?path=t/s2-avatar.png");
-    expect(checkedIn.avatarUrl).toBeNull();
+    expect(checkedIn.avatarUrl).toBe("/api/public/uploads/avatar?path=t/s2-avatar.png");
 
     // BT-27: Broadcast message + getLcdState + getLatestLcdWelcomeSnapshot carry real ticketCode
     const expectedTail = reg.ticketCode.replace(/-/g, "").toUpperCase().slice(-4);

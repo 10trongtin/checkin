@@ -10,8 +10,8 @@ export interface LcdWelcomeMessage {
   agencyName: string;
   attendeeTypeName: string;
   attendeeTypeColorHex: string;
-  avatarUrl: string | null; // NULL if no LCD_DISPLAY consent (§25.9)
-  avatarSignedUrl?: string | null; // Short-lived direct Storage URL when LCD_DISPLAY consent is granted
+  avatarUrl: string | null; // NULL when attendee has not uploaded an avatar (§25.9, GÓI U5)
+  avatarSignedUrl?: string | null; // Short-lived direct Storage URL when avatarUrl is present
   checkedInAt: string;
   checkedInPartySize: number;
   timestamp: number;

@@ -139,9 +139,7 @@ export const integrationDeliveryStatusEnum = pgEnum("integration_delivery_status
   "FAILED",
 ]);
 export const consentPurposeKeyEnum = pgEnum("consent_purpose_key", [
-  "EVENT_PROCESSING",
-  "LCD_DISPLAY",
-  "MARKETING",
+  "PRIVACY_POLICY",
 ]);
 export const consentSourceEnum = pgEnum("consent_source", [
   "PUBLIC",
@@ -273,7 +271,10 @@ export const events = pgTable(
     allowDuplicatePhone: boolean("allowDuplicatePhone").notNull().default(false),
     reminderConfig: jsonb("reminderConfig").notNull().default({ autoEnabled: false, offsetsHours: [] }),
     notifyOnRejection: boolean("notifyOnRejection").notNull().default(false),
-    consentConfig: jsonb("consentConfig").notNull().default({ textVersion: "DRAFT-0.0", purposes: [] }),
+    consentConfig: jsonb("consentConfig").notNull().default({
+      textVersion: "DRAFT-0.0",
+      checkboxLabel: "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư",
+    }),
     embedConfig: jsonb("embedConfig").notNull().default({ enabled: false, allowedOrigins: [] }),
     deletedAt: timestamp("deletedAt", { withTimezone: true, mode: "string" }),
     deletedBy: uuid("deletedBy"),

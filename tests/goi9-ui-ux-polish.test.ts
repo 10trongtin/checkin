@@ -117,7 +117,7 @@ describe("SPEC v3 GÓI 9 — Sửa UI/UX (9a–9e): LCD Preview, Wizard, Form, L
           textVersion: "1.0",
           purposes: [
             {
-              purposeKey: "EVENT_PROCESSING",
+              purposeKey: "PRIVACY_POLICY",
               label: "Đồng ý xử lý dữ liệu sự kiện",
               required: true,
             },
@@ -292,7 +292,7 @@ describe("SPEC v3 GÓI 9 — Sửa UI/UX (9a–9e): LCD Preview, Wizard, Form, L
           email: "",
           agencyId,
           attendeeTypeId,
-          consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+          consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
         }),
       }
     );

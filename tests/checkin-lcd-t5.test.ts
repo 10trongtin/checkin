@@ -205,11 +205,10 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
         })
         .returning();
 
-      // Grant LCD consent (§25.9)
       await db.insert(schema.registrationConsents).values({
         tenantId,
         registrationId: reg.id,
-        purposeKey: "LCD_DISPLAY",
+        purposeKey: "PRIVACY_POLICY",
         granted: true,
         textVersion: "1.0",
         textHash: "hash-lcd-vip",
@@ -410,7 +409,7 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
   // 4. LCD Display & Avatar Consent Rules (§10.2, §25.9)
   // =========================================================================
   describe("LCD Display & Avatar Consent Rules (§10.2, §25.9)", () => {
-    it("hides avatar on LCD when attendee did NOT grant LCD_DISPLAY consent (§25.9)", async () => {
+    it("returns NULL avatarUrl on LCD when attendee did NOT upload an avatar, and returns avatarUrl when uploaded (§10.2, §25.9, GÓI U5)", async () => {
       const ticketCode = generateTicketCode("PCT");
       const signature = signTicket(ticketCode, eventId);
 
@@ -421,30 +420,29 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
           eventId,
           agencyId,
           attendeeTypeId: attendeeTypeIdStandard,
-          fullName: "Phạm Giấu Mặt",
+          fullName: "Phạm Không Ảnh",
           phone: "0906665544",
           email: "private@picity.vn",
-          avatarUrl: "https://picity.vn/avatars/real-photo.jpg",
+          avatarUrl: null,
           ticketCode,
           ticketSignature: signature,
           status: "REGISTERED",
         })
         .returning();
 
-      // Attendee granted EVENT_PROCESSING but DENIED LCD_DISPLAY
       await db.insert(schema.registrationConsents).values({
         tenantId,
         registrationId: reg.id,
-        purposeKey: "LCD_DISPLAY",
-        granted: false, // DENIED
+        purposeKey: "PRIVACY_POLICY",
+        granted: true,
         textVersion: "1.0",
-        textHash: "hash-denied",
+        textHash: "hash-privacy",
         source: "PUBLIC",
       });
 
       const checkinRes = await verifyAndCheckIn({ ticketCode, eventId });
       expect(checkinRes.result).toBe("SUCCESS");
-      // Must be null to respect privacy (§25.9)
+      // Must be null when no avatar was uploaded so LCD renders initials (§25.9, GÓI U5)
       expect(checkinRes.avatarUrl).toBeNull();
     });
 
@@ -587,8 +585,7 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
         checkInNow: true,
         checkedInBy: userId,
         consents: [
-          { purposeKey: "EVENT_PROCESSING", granted: true },
-          { purposeKey: "LCD_DISPLAY", granted: true },
+          { purposeKey: "PRIVACY_POLICY", granted: true },
         ],
       });
 
@@ -960,7 +957,7 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
               agencyId: agCustom.id,
               attendeeTypeId: vipType.id,
               customFields: { tier: "1PN" },
-              consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+              consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
             }),
           })
         );
@@ -988,8 +985,7 @@ describe("Reception & LCD Display — Task T5 (§7.3, §7.4, §10.1, §10.2, §2
               customFields: { company: "<b>Picity Group</b>", tier: "2PN" },
               checkInNow: true,
               consents: [
-                { purposeKey: "EVENT_PROCESSING", granted: true },
-                { purposeKey: "LCD_DISPLAY", granted: true },
+                { purposeKey: "PRIVACY_POLICY", granted: true },
               ],
             }),
           })

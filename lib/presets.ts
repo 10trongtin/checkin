@@ -34,29 +34,28 @@ export interface EventPresetConfig {
   };
   consentConfig: {
     textVersion: string;
-    purposes: Array<{
-      purposeKey: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING";
-      label: string;
-      required: boolean;
-    }>;
+    checkboxLabel: string;
   };
 }
 
-export const DEFAULT_CONSENT_PURPOSES: EventPresetConfig["consentConfig"]["purposes"] = [
+export const DEFAULT_CONSENT_TEXT_VERSION = "DRAFT-0.0"; // Bản nháp chi tiết — chờ pháp chế duyệt (§22 mục 5, §25.9)
+export const DEFAULT_CONSENT_CHECKBOX_LABEL =
+  "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư";
+
+export const DEFAULT_CONSENT_CONFIG: EventPresetConfig["consentConfig"] = {
+  textVersion: DEFAULT_CONSENT_TEXT_VERSION, // chờ pháp chế duyệt
+  checkboxLabel: DEFAULT_CONSENT_CHECKBOX_LABEL,
+};
+
+export const DEFAULT_CONSENT_PURPOSES: Array<{
+  purposeKey: "PRIVACY_POLICY";
+  label: string;
+  required: boolean;
+}> = [
   {
-    purposeKey: "EVENT_PROCESSING",
-    label: "Đồng ý xử lý dữ liệu để xác nhận, cấp vé và tổ chức check-in sự kiện (bắt buộc).",
+    purposeKey: "PRIVACY_POLICY",
+    label: DEFAULT_CONSENT_CHECKBOX_LABEL,
     required: true,
-  },
-  {
-    purposeKey: "LCD_DISPLAY",
-    label: "Đồng ý hiển thị tên và ảnh chào mừng trên màn hình lớn LCD khi đón tiếp.",
-    required: false,
-  },
-  {
-    purposeKey: "MARKETING",
-    label: "Đồng ý nhận thông tin về các sự kiện và ưu đãi liên quan từ ban tổ chức.",
-    required: false,
   },
 ];
 
@@ -82,8 +81,8 @@ export const EVENT_PRESETS: Record<string, EventPresetConfig> = {
       allowedOrigins: [],
     },
     consentConfig: {
-      textVersion: "DRAFT-0.0",
-      purposes: DEFAULT_CONSENT_PURPOSES.map((p) => ({ ...p })),
+      textVersion: DEFAULT_CONSENT_TEXT_VERSION, // chờ pháp chế duyệt
+      checkboxLabel: DEFAULT_CONSENT_CHECKBOX_LABEL,
     },
   },
 
@@ -108,8 +107,8 @@ export const EVENT_PRESETS: Record<string, EventPresetConfig> = {
       allowedOrigins: [],
     },
     consentConfig: {
-      textVersion: "DRAFT-0.0",
-      purposes: DEFAULT_CONSENT_PURPOSES.map((p) => ({ ...p })),
+      textVersion: DEFAULT_CONSENT_TEXT_VERSION, // chờ pháp chế duyệt
+      checkboxLabel: DEFAULT_CONSENT_CHECKBOX_LABEL,
     },
   },
 
@@ -134,8 +133,8 @@ export const EVENT_PRESETS: Record<string, EventPresetConfig> = {
       allowedOrigins: [],
     },
     consentConfig: {
-      textVersion: "DRAFT-0.0",
-      purposes: DEFAULT_CONSENT_PURPOSES.map((p) => ({ ...p })),
+      textVersion: DEFAULT_CONSENT_TEXT_VERSION, // chờ pháp chế duyệt
+      checkboxLabel: DEFAULT_CONSENT_CHECKBOX_LABEL,
     },
   },
 };

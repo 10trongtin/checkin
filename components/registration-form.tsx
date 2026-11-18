@@ -103,36 +103,11 @@ function FieldErrorBanner({ message }: { message: string }) {
 
 export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFormProps) {
   const { event, branding, agencies, attendeeTypes, timeSlots, consentPurposes } = eventData;
-  const fallbackConsentPurposes = [
-    {
-      key: "EVENT_PROCESSING" as const,
-      label: "Xử lý dữ liệu tổ chức sự kiện",
-      required: true,
-      text: "Tôi đồng ý xử lý dữ liệu cá nhân để tham dự sự kiện",
-      textVersion: "DRAFT-0.0",
-    },
-    {
-      key: "LCD_DISPLAY" as const,
-      label: "Hiển thị trên màn hình chào",
-      required: false,
-      text: "Đồng ý hiển thị họ tên và ảnh đại diện trên màn chào khi check-in.",
-      textVersion: "DRAFT-0.0",
-    },
-    {
-      key: "MARKETING" as const,
-      label: "Nhận thông tin & ưu đãi",
-      required: false,
-      text: "Đồng ý nhận thông tin về các sự kiện và ưu đãi liên quan từ ban tổ chức.",
-      textVersion: "DRAFT-0.0",
-    },
-  ];
-  const displayConsentPurposes = (["EVENT_PROCESSING", "LCD_DISPLAY", "MARKETING"] as const).map(
-    (k) =>
-      consentPurposes.find((p) => p.key === k) ||
-      fallbackConsentPurposes.find((p) => p.key === k)!
-  );
-  const primaryConsentRequired =
-    displayConsentPurposes.find((p) => p.key === "EVENT_PROCESSING")?.required ?? true;
+  const rawCheckboxLabel =
+    eventData.consentConfig?.checkboxLabel ||
+    consentPurposes?.[0]?.label ||
+    "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư";
+  const primaryConsentRequired = true;
 
   // Self-selectable attendee types only (hide VIP / Nhân sự)
   const selectableAttendeeTypes = attendeeTypes.filter(
@@ -615,8 +590,8 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
       }
     }
 
-    if (primaryConsentRequired && !consents["EVENT_PROCESSING"]) {
-      clientErrors.consents = "Vui lòng tích đồng ý xử lý dữ liệu để tham dự sự kiện";
+    if (primaryConsentRequired && !consents["PRIVACY_POLICY"]) {
+      clientErrors.consents = "Vui lòng đọc và đồng ý với Chính sách quyền riêng tư";
     }
 
     if (Object.keys(clientErrors).length > 0) {
@@ -656,10 +631,12 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
         formData.append("avatar", avatarFile);
       }
 
-      const consentList = displayConsentPurposes.map((p) => ({
-        purposeKey: p.key,
-        granted: Boolean(consents[p.key]),
-      }));
+      const consentList = [
+        {
+          purposeKey: "PRIVACY_POLICY" as const,
+          granted: Boolean(consents["PRIVACY_POLICY"]),
+        },
+      ];
       formData.append("consents", JSON.stringify(consentList));
 
       if (honeypot) formData.append("honeypot", honeypot);
@@ -856,7 +833,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
         return `Còn thiếu: ${cf.label || cf.key}`;
       }
     }
-    if (primaryConsentRequired && !Boolean(consents["EVENT_PROCESSING"])) {
+    if (primaryConsentRequired && !Boolean(consents["PRIVACY_POLICY"])) {
       return "Tick vào ô đồng ý để gửi đăng ký";
     }
     return null;
@@ -869,7 +846,7 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
     checkingPhoneDuplicate ||
     Boolean(phoneDuplicateInfo?.blocked) ||
     Object.keys(errors).length > 0 ||
-    (primaryConsentRequired && !Boolean(consents["EVENT_PROCESSING"])) ||
+    (primaryConsentRequired && !Boolean(consents["PRIVACY_POLICY"])) ||
     Boolean(submitLockReason);
 
   const hasOptionalDetails = eventData.companionsEnabled || customFieldsConfig.length > 0;
@@ -1673,51 +1650,52 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
             </details>
           )}
 
-          {/* 3 Ô đồng ý tách biệt theo từng mục đích §25.9 (KHÔNG tích sẵn) */}
+          {/* 1 Ô đồng ý duy nhất §25.9 (KHÔNG tích sẵn) */}
           <div
             id="reg-consents"
-            className="pt-2 border-t border-slate-200 space-y-2.5"
+            className="pt-2 border-t border-slate-200 space-y-2"
             data-testid="public-consent-group"
           >
-            {displayConsentPurposes.map((purpose) => {
-              const isEvent = purpose.key === "EVENT_PROCESSING";
-              return (
-                <label
-                  key={purpose.key}
-                  className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none leading-relaxed"
-                >
-                  <input
-                    type="checkbox"
-                    data-testid={`consent-checkbox-${purpose.key}`}
-                    checked={Boolean(consents[purpose.key])}
-                    onChange={() => handleConsentToggle(purpose.key)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer flex-shrink-0"
-                  />
-                  <span>
-                    {isEvent ? (
-                      <>
-                        Tôi đồng ý xử lý dữ liệu cá nhân để tham dự sự kiện theo{" "}
-                        <a
-                          href="/privacy"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="ml-1 font-semibold underline hover:opacity-80"
-                          style={{ color: primaryColor }}
-                        >
-                          Chính sách quyền riêng tư
-                        </a>
-                        .{primaryConsentRequired && <span className="text-rose-500 font-bold"> *</span>}
-                      </>
-                    ) : (
-                      <>
-                        {purpose.text}{" "}
-                        <span className="text-slate-400 font-medium">(tuỳ chọn)</span>
-                      </>
-                    )}
-                  </span>
-                </label>
-              );
-            })}
+            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none leading-relaxed">
+              <input
+                type="checkbox"
+                data-testid="consent-checkbox-PRIVACY_POLICY"
+                checked={Boolean(consents["PRIVACY_POLICY"])}
+                onChange={() => handleConsentToggle("PRIVACY_POLICY")}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer flex-shrink-0"
+              />
+              <span>
+                {rawCheckboxLabel.includes("Chính sách quyền riêng tư") ? (
+                  <>
+                    {rawCheckboxLabel.split("Chính sách quyền riêng tư")[0]}
+                    <a
+                      href="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold underline hover:opacity-80"
+                      style={{ color: primaryColor }}
+                    >
+                      Chính sách quyền riêng tư
+                    </a>
+                    {rawCheckboxLabel.split("Chính sách quyền riêng tư").slice(1).join("Chính sách quyền riêng tư")}
+                  </>
+                ) : (
+                  <>
+                    {rawCheckboxLabel}{" "}
+                    <a
+                      href="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold underline hover:opacity-80"
+                      style={{ color: primaryColor }}
+                    >
+                      (Chính sách quyền riêng tư)
+                    </a>
+                  </>
+                )}
+                <span className="text-rose-500 font-bold"> *</span>
+              </span>
+            </label>
 
             {errors.consents && <FieldErrorBanner message={errors.consents} />}
           </div>
@@ -1758,6 +1736,21 @@ export function RegistrationForm({ eventData, isEmbed = false }: RegistrationFor
                 {submitLockReason}
               </p>
             )}
+          </div>
+
+          {/* Chân form: link Chính sách quyền riêng tư (§25.9, GÓI U5) */}
+          <div
+            data-testid="form-privacy-footer"
+            className="pt-2 border-t border-slate-100 text-center text-[11px] text-slate-500"
+          >
+            <a
+              href="/privacy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:text-slate-700 font-medium"
+            >
+              Chính sách quyền riêng tư
+            </a>
           </div>
         </form>
       )}

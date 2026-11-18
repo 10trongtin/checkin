@@ -7,10 +7,11 @@ import { formatVietnamTimestamp } from "@/lib/format/datetime";
 
 interface ConsentHistoryItem {
   id: string;
-  purposeKey: "EVENT_PROCESSING" | "LCD_DISPLAY" | "MARKETING";
+  purposeKey: "PRIVACY_POLICY" | string;
   granted: boolean;
   textVersion: string;
   source: string;
+  ip?: string | null;
   createdAt: string;
 }
 
@@ -39,10 +40,9 @@ interface RegistrationItem {
   createdAt: string;
   customFields: Record<string, any>;
   currentConsents: {
-    EVENT_PROCESSING: boolean;
-    LCD_DISPLAY: boolean;
-    MARKETING: boolean;
+    PRIVACY_POLICY: boolean;
   };
+  primaryConsent?: ConsentHistoryItem | null;
   consentHistory: ConsentHistoryItem[];
   latestEmail: {
     id: string;
@@ -68,9 +68,7 @@ const STATUS_BADGES: Record<string, { label: string; cls: string }> = {
 };
 
 const PURPOSE_LABELS: Record<string, string> = {
-  EVENT_PROCESSING: "Xử lý dữ liệu sự kiện (Bắt buộc)",
-  LCD_DISPLAY: "Hiển thị ảnh trên màn hình LCD",
-  MARKETING: "Nhận thông tin & ưu đãi",
+  PRIVACY_POLICY: "Đồng ý Chính sách quyền riêng tư (PRIVACY_POLICY)",
 };
 
 function EventRegistrationsInner() {
@@ -728,104 +726,98 @@ function EventRegistrationsInner() {
               </div>
             )}
 
-            {/* Consent History & Withdrawal (§25.9) */}
-            {userRole !== "RECEPTIONIST" && (
-              <div className="border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
-                <div>
-                  <h3 className="font-bold text-slate-900">
-                    Bằng chứng & Rút đồng ý dữ liệu cá nhân
-                  </h3>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Ghi nhận rút đồng ý luôn thêm dòng mới (không sửa bản ghi cũ) và áp dụng ngay.
-                  </p>
+            {/* Single Consent Record & Withdrawal (GÓI U5) */}
+            {userRole !== "RECEPTIONIST" && (() => {
+              const singleRecord: ConsentHistoryItem = selected.primaryConsent ||
+                selected.consentHistory?.[0] || {
+                  id: selected.id,
+                  purposeKey: "PRIVACY_POLICY",
+                  granted: selected.currentConsents?.PRIVACY_POLICY ?? true,
+                  textVersion: "DRAFT-0.0",
+                  source: selected.registrationSource,
+                  ip: null,
+                  createdAt: selected.createdAt,
+                };
+              const active = Boolean(singleRecord.granted);
+              return (
+                <div className="border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+                  <div>
+                    <h3 className="font-bold text-slate-900">
+                      Bằng chứng & Rút đồng ý dữ liệu cá nhân
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Ghi nhận rút đồng ý luôn thêm dòng mới (không sửa bản ghi cũ) và xoá dữ liệu cá nhân ngay.
+                    </p>
+                  </div>
+
+                  {/* Single Consent Row: PRIVACY_POLICY, textVersion, createdAt, IP */}
+                  <div
+                    data-testid="admin-reg-consent-single-row"
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-100 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-bold text-slate-800">
+                        {PURPOSE_LABELS.PRIVACY_POLICY}
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                          active ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        {active ? "Đang đồng ý" : "Đã rút lại"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-[11px] text-slate-600 pt-1 border-t border-slate-200/70">
+                      <div>
+                        Phiên bản: <strong className="font-mono">{singleRecord.textVersion}</strong>
+                      </div>
+                      <div>
+                        Thời gian:{" "}
+                        <strong className="font-mono">
+                          {formatVietnamTimestamp(singleRecord.createdAt)}
+                        </strong>
+                      </div>
+                      <div>
+                        IP: <strong className="font-mono">{singleRecord.ip || "—"}</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {canManage && active && (
+                    <div className="space-y-2 pt-1">
+                      <input
+                        type="text"
+                        value={consentReason}
+                        onChange={(e) => setConsentReason(e.target.value)}
+                        placeholder="Lý do / ghi chú yêu cầu rút đồng ý từ khách (tuỳ chọn)"
+                        className="w-full px-3 py-1.5 rounded-lg border border-slate-200 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={!!busyAction}
+                        onClick={() => {
+                          const msg =
+                            "CẢNH BÁO: Rút đồng ý Chính sách quyền riêng tư sẽ XOÁ SẠCH dữ liệu cá nhân, ảnh và vé của khách theo quy định bảo vệ dữ liệu cá nhân. Xác nhận tiếp tục?";
+                          if (!confirm(msg)) return;
+                          runAction(
+                            "Rút PRIVACY_POLICY",
+                            `/api/admin/registrations/${selected.id}/consents`,
+                            {
+                              purposeKey: "PRIVACY_POLICY",
+                              reason: consentReason.trim() || undefined,
+                            },
+                            true
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded-lg font-bold text-xs bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                      >
+                        Rút đồng ý &amp; Xoá dữ liệu cá nhân
+                      </button>
+                    </div>
+                  )}
                 </div>
-
-                {/* Current Status + Withdraw Buttons */}
-                {canManage && (
-                  <div className="space-y-2">
-                    <input
-                      type="text"
-                      value={consentReason}
-                      onChange={(e) => setConsentReason(e.target.value)}
-                      placeholder="Lý do / ghi chú yêu cầu rút đồng ý từ khách (tuỳ chọn)"
-                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 text-xs"
-                    />
-
-                    {(["LCD_DISPLAY", "MARKETING", "EVENT_PROCESSING"] as const).map((purpose) => {
-                      const active = selected.currentConsents?.[purpose];
-                      return (
-                        <div
-                          key={purpose}
-                          className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-100 gap-2"
-                        >
-                          <div>
-                            <div className="font-bold text-slate-800">
-                              {PURPOSE_LABELS[purpose]}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              Trạng thái hiện tại:{" "}
-                              <strong className={active ? "text-emerald-700" : "text-rose-700"}>
-                                {active ? "Đang đồng ý" : "Không đồng ý / Đã rút"}
-                              </strong>
-                            </div>
-                          </div>
-
-                          {active && (
-                            <button
-                              type="button"
-                              disabled={!!busyAction}
-                              onClick={() => {
-                                const isErasure = purpose === "EVENT_PROCESSING";
-                                const msg = isErasure
-                                  ? "CẢNH BÁO: Rút đồng ý Xử lý dữ liệu bắt buộc sẽ XOÁ SẠCH dữ liệu cá nhân, ảnh và vé của khách theo quy định bảo vệ dữ liệu cá nhân. Xác nhận tiếp tục?"
-                                  : `Ghi nhận rút đồng ý "${PURPOSE_LABELS[purpose]}"?`;
-                                if (!confirm(msg)) return;
-                                runAction(
-                                  `Rút ${purpose}`,
-                                  `/api/admin/registrations/${selected.id}/consents`,
-                                  {
-                                    purposeKey: purpose,
-                                    reason: consentReason.trim() || undefined,
-                                  },
-                                  isErasure
-                                );
-                              }}
-                              className="px-2.5 py-1 rounded-lg font-bold text-[11px] bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer shrink-0"
-                            >
-                              Rút đồng ý
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Immutable Consent History Log */}
-                {selected.consentHistory.length > 0 && (
-                  <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                    <div className="text-[10px] font-bold uppercase text-slate-400">
-                      Lịch sử đồng ý ({selected.consentHistory.length} dòng)
-                    </div>
-                    <div className="max-h-40 overflow-y-auto space-y-1">
-                      {selected.consentHistory.map((ch) => (
-                        <div
-                          key={ch.id}
-                          className="flex items-center justify-between text-[11px] px-2 py-1 rounded bg-slate-50"
-                        >
-                          <span>
-                            <strong>{ch.purposeKey}</strong> ({ch.source}, v{ch.textVersion})
-                          </span>
-                          <span className={ch.granted ? "text-emerald-700 font-semibold" : "text-rose-700 font-semibold"}>
-                            {ch.granted ? "Đồng ý" : ch.source === "ADMIN_RECORD" ? "Rút lại" : "Không đồng ý"} • {formatVietnamTimestamp(ch.createdAt)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}

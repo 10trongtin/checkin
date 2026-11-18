@@ -70,15 +70,16 @@ describe("Blocker ★ Regression Checks", () => {
     expect(formatVietnamTimestamp(utcIso)).toBe("00:26:00 12/12/2026");
   });
 
-  it("includes all 3 §25.9 consent purposes in every event preset", () => {
+  it("includes single §25.9 privacy policy consent config in every event preset", () => {
     for (const preset of Object.values(EVENT_PRESETS)) {
-      const keys = preset.consentConfig.purposes.map((p) => p.purposeKey);
-      expect(keys).toEqual(["EVENT_PROCESSING", "LCD_DISPLAY", "MARKETING"]);
-      expect(preset.consentConfig.purposes.find((p) => p.purposeKey === "EVENT_PROCESSING")?.required).toBe(true);
+      expect(preset.consentConfig.textVersion).toBe("DRAFT-0.0");
+      expect(preset.consentConfig.checkboxLabel).toBe(
+        "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư"
+      );
     }
   });
 
-  it("supplements missing §25.9 consent purposes for existing events in getPublicEventData", async () => {
+  it("normalizes §25.9 consentConfig and consentPurposes for existing events in getPublicEventData", async () => {
     const slug = `legacy-consent-${Date.now()}`;
     const [legacyEv] = await db
       .insert(schema.events)
@@ -95,13 +96,6 @@ describe("Blocker ★ Regression Checks", () => {
         status: "OPEN",
         consentConfig: {
           textVersion: "DRAFT-0.0",
-          purposes: [
-            {
-              purposeKey: "EVENT_PROCESSING",
-              label: "Đồng ý xử lý dữ liệu (bắt buộc)",
-              required: true,
-            },
-          ],
         },
       })
       .returning();
@@ -109,11 +103,10 @@ describe("Blocker ★ Regression Checks", () => {
 
     const pub = await getPublicEventData(slug);
     expect(pub).not.toBeNull();
-    expect(pub!.consentPurposes.map((c) => c.key)).toEqual([
-      "EVENT_PROCESSING",
-      "LCD_DISPLAY",
-      "MARKETING",
-    ]);
+    expect(pub!.consentPurposes.map((c) => c.key)).toEqual(["PRIVACY_POLICY"]);
+    expect(pub!.consentConfig.checkboxLabel).toBe(
+      "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư"
+    );
   });
 
   it("generates and preserves lcdConfig.tokenHash (without plaintext token) on create, update, and clone", async () => {

@@ -270,9 +270,7 @@ describe("SaaS Tier 2 Custom Domains, Email Level 2, T9 Sample Exclusion & QR De
       timeSlotId: slotA?.id || null,
       plannedGuestCount: 0,
       consents: [
-        { purposeKey: "EVENT_PROCESSING", granted: true },
-        { purposeKey: "MARKETING", granted: false },
-        { purposeKey: "LCD_DISPLAY", granted: false },
+        { purposeKey: "PRIVACY_POLICY", granted: true },
       ],
     });
     if (!regRes.success || regRes.status !== "REGISTERED") {

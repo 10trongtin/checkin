@@ -231,7 +231,7 @@ async function runWave1() {
         email: "probe_spam@example.com",
         agencyId: agProbe.id,
         attendeeTypeId: atProbe.id,
-        consents: [{ purposeKey: "EVENT_PROCESSING", granted: true }],
+        consents: [{ purposeKey: "PRIVACY_POLICY", granted: true }],
         formStartedAt: Date.now() - 5000,
       }),
     });
@@ -272,8 +272,7 @@ async function runWave1() {
         agencyId: ag1.id,
         attendeeTypeId: at1.id,
         consents: [
-          { purposeKey: "EVENT_PROCESSING", granted: true },
-          { purposeKey: "LCD_DISPLAY", granted: true },
+          { purposeKey: "PRIVACY_POLICY", granted: true },
         ],
         formStartedAt: Date.now() - 5000,
       };

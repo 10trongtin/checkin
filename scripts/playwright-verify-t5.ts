@@ -83,7 +83,7 @@ async function main() {
   await db.insert(schema.registrationConsents).values({
     tenantId: t.id,
     registrationId: reg.id,
-    purposeKey: "LCD_DISPLAY",
+    purposeKey: "PRIVACY_POLICY",
     granted: true,
     textVersion: "1.0",
     textHash: "hash-t5-browser",
