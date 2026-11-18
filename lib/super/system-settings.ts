@@ -4,6 +4,7 @@ import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
 import {
   getAppPathBaseUrl,
+  getDomainCnameTarget,
   getSaasRootDomain,
   isOwnedRootDomain,
   isSaasEnabled,
@@ -43,6 +44,7 @@ export interface SystemSettingsView {
     rootDomainOwned: boolean;
     subdomainActive: boolean;
     appBaseUrl: string;
+    domainCnameTarget: string;
   };
   security: SystemSecurityPolicy;
   operational: SystemOperationalDefaults;
@@ -131,6 +133,7 @@ function enrichSettingsView(raw: {
       rootDomainOwned,
       subdomainActive,
       appBaseUrl: getAppPathBaseUrl(),
+      domainCnameTarget: getDomainCnameTarget(),
     },
     security: raw.security,
     operational: raw.operational,

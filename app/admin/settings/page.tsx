@@ -55,7 +55,7 @@ export default function AdminSettingsHubPage() {
   const eventCards = [
     {
       title: "Tên miền riêng",
-      desc: "Gắn link và địa chỉ email riêng (Mức 2) cho từng sự kiện cụ thể.",
+      desc: "Gắn tên miền riêng cho trang đăng ký và địa chỉ gửi email theo từng sự kiện cụ thể.",
       href: latestEventId
         ? `/admin/events/${latestEventId}/domains`
         : "/admin/events",

@@ -46,6 +46,14 @@ export function getSaasRootDomain(): string | null {
   return normalized || null;
 }
 
+export function getDomainCnameTarget(): string {
+  const configured = normalizeHost(process.env.DOMAIN_CNAME_TARGET);
+  if (configured) {
+    return configured;
+  }
+  return "cname.vercel-dns.com";
+}
+
 /**
  * Returns the configured list of admin hostnames (§13 SAAS_ADMIN_HOSTS).
  * Falls back to APP_BASE_URL host + localhost when SAAS_ADMIN_HOSTS is unset.

@@ -10,8 +10,13 @@ import { GET as publicResolveHostGet } from "@/app/api/public/resolve-host/route
 import { createAdminEvent } from "@/lib/admin/events";
 import { registerAttendee } from "@/lib/registration/service";
 import { checkOpenEventsLimit, getTenantPlanUsageSummary } from "@/lib/saas/limits";
+import { renderToStaticMarkup } from "react-dom/server";
+import React from "react";
 import {
   addEventDomain,
+  buildDomainDnsInstructions,
+  extractRootDomain,
+  getDomainCnameTarget,
   getEffectiveEventDomainInfo,
   getEventDomainStatus,
   normalizeAndValidateCustomHostname,
@@ -24,6 +29,7 @@ import {
   type DnsLookupAdapter,
   type VercelDomainsAdapter,
 } from "@/lib/saas/domains";
+import { EmailProviderQuotaWarning } from "@/components/email/provider-quota-warning";
 import { invalidateHostCache, resolveHostTarget } from "@/lib/saas/host";
 import {
   updateSystemSettings,
@@ -31,6 +37,7 @@ import {
 } from "@/lib/super/system-settings";
 import {
   clearSenderDnsVerificationCache,
+  doesEmailDomainMatchCustomHost,
   resolveEmailSettings,
   sendRegistrationEmail,
 } from "@/lib/email/service";
@@ -891,5 +898,62 @@ describe("SaaS Tier 2 Custom Domains, Email Level 2, T9 Sample Exclusion & QR De
       signature: "abcdef123456",
       isValidStructure: true,
     });
+  });
+
+  it("8. Handles .com.vn root domains, Vercel CNAME default, IT DNS bundle, provider vs DNS failure messages, and Resend/Brevo quota warnings", () => {
+    // 1. Default CNAME target falls back to cname.vercel-dns.com when env is unset
+    const prevTarget = process.env.DOMAIN_CNAME_TARGET;
+    delete process.env.DOMAIN_CNAME_TARGET;
+    expect(getDomainCnameTarget()).toBe("cname.vercel-dns.com");
+    process.env.DOMAIN_CNAME_TARGET = prevTarget;
+
+    // 2. Second-level VN public suffixes (.com.vn, .org.vn...) are extracted properly & blocked as bare email domain
+    expect(extractRootDomain("checkin.congty.com.vn")).toBe("congty.com.vn");
+    expect(doesEmailDomainMatchCustomHost("congty.com.vn", "checkin.congty.com.vn")).toBe(true);
+    expect(doesEmailDomainMatchCustomHost("com.vn", "checkin.congty.com.vn")).toBe(false);
+
+    // 3. Apex domains rejected with DOMAIN_SUBDOMAIN_REQUIRED
+    expect(() => normalizeAndValidateCustomHostname("congty.vn")).toThrow();
+    expect(() => normalizeAndValidateCustomHostname("congty.com.vn")).toThrow();
+
+    // 4. IT DNS bundle includes CNAME, TXT, short prefix hint, and Cloudflare DNS-only note
+    const ins = buildDomainDnsInstructions("checkin.congty.com.vn", "picity-verify=tok123");
+    expect(ins.cnameType).toBe("CNAME");
+    expect(ins.txtType).toBe("TXT");
+    expect(ins.cnameShortName).toBe("checkin");
+    expect(ins.itBundle).toContain("Loại (Type): CNAME");
+    expect(ins.itBundle).toContain("Loại (Type): TXT");
+    expect(ins.itBundle).toContain("Cloudflare");
+
+    // 5. Provider errors vs DNS errors translate distinctly for buyers
+    const providerFailView = translateDomainStatusForBuyer({
+      status: "FAILED",
+      isPrimary: false,
+      hostname: "checkin.congty.vn",
+      effectiveRegistrationUrl: "https://checkin-one-beta.vercel.app/e/demo",
+      lastError: "PROVIDER_ERROR: Domain already assigned to another project",
+    });
+    expect(providerFailView.label).toBe("Cần hỗ trợ kích hoạt kết nối");
+
+    const dnsFailView = translateDomainStatusForBuyer({
+      status: "FAILED",
+      isPrimary: false,
+      hostname: "checkin.congty.vn",
+      effectiveRegistrationUrl: "https://checkin-one-beta.vercel.app/e/demo",
+      lastError: "CONSECUTIVE_FAIL:3 CNAME & SSL không còn trỏ về hệ thống",
+    });
+    expect(dnsFailView.label).toBe("Tên miền chưa trỏ về hệ thống");
+
+    // 6. Resend & Brevo free-tier warnings render exact quota explanations
+    const resendHtml = renderToStaticMarkup(
+      React.createElement(EmailProviderQuotaWarning, { providerType: "RESEND" })
+    );
+    expect(resendHtml).toContain("100 email/ngày");
+    expect(resendHtml).toContain("3.000 email/tháng");
+
+    const brevoHtml = renderToStaticMarkup(
+      React.createElement(EmailProviderQuotaWarning, { providerType: "BREVO" })
+    );
+    expect(brevoHtml).toContain("300 email/ngày");
   });
 });

@@ -28,6 +28,7 @@ import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import {
   type DnsLookupAdapter,
   getEffectiveEventDomainInfo,
+  isSecondLevelPublicSuffix,
   verifyEmailSenderDomainDns,
 } from "@/lib/saas/domains";
 import { resolveFeatureFlags } from "@/lib/saas/limits";
@@ -52,7 +53,7 @@ export function doesEmailDomainMatchCustomHost(
 ): boolean {
   const s = senderDomain.trim().toLowerCase();
   const h = customHostname.trim().toLowerCase();
-  if (!s || !h) return false;
+  if (!s || !h || isSecondLevelPublicSuffix(s)) return false;
   return h === s || h.endsWith(`.${s}`);
 }
 

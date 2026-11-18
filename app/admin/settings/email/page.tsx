@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { EmailProviderQuotaWarning } from "@/components/email/provider-quota-warning";
 
 export default function AdminEmailSettingsPage() {
   const [settings, setSettings] = useState<any>(null);
@@ -278,7 +279,7 @@ export default function AdminEmailSettingsPage() {
       <div className="pb-6 border-b border-slate-200">
         <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Tích hợp Email</h1>
         <p className="text-xs text-slate-500 mt-1">
-          Áp dụng chung cho mọi sự kiện thuộc tổ chức của bạn (mặc định dùng hạ tầng hệ thống; trừ sự kiện có tên miền riêng Mức 2)
+          Áp dụng chung cho mọi sự kiện thuộc tổ chức của bạn (mặc định dùng hạ tầng hệ thống; trừ sự kiện đã bật địa chỉ gửi từ tên miền riêng)
         </p>
       </div>
 
@@ -307,16 +308,16 @@ export default function AdminEmailSettingsPage() {
             settings?.level === 2 ? "bg-emerald-700" : "bg-blue-900"
           }`}
         >
-          {settings?.level === 2 ? "M2" : "M1"}
+          {settings?.level === 2 ? "Riêng" : "Chung"}
         </div>
         <div className="flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold text-slate-900">
               {settings?.level === 2
-                ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
+                ? "Đang ưu tiên gửi từ địa chỉ email tên miền riêng"
                 : settings?.systemFallbackActive
-                ? "Mức 1 — Đang dùng hạ tầng gửi Email mặc định của hệ thống"
-                : "Mức 1 — Đang dùng máy chủ Email riêng của tổ chức"}
+                ? "Đang dùng hạ tầng gửi Email mặc định của hệ thống"
+                : "Đang dùng máy chủ Email riêng của tổ chức"}
             </span>
             <span
               className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold ${
@@ -334,7 +335,7 @@ export default function AdminEmailSettingsPage() {
           </div>
           <p className="text-xs text-slate-700 mt-1 leading-relaxed">
             {settings?.level === 2
-              ? "Email gửi từ tên miền riêng cho sự kiện đã hoàn tất xác thực tên miền gửi email. Nếu có trục trặc kết nối, hệ thống tự động quay về cấu hình Mức 1 để khách luôn nhận được vé."
+              ? "Email gửi từ tên miền riêng cho sự kiện đã hoàn tất xác thực tên miền gửi email. Nếu có trục trặc kết nối, hệ thống tự động quay về cấu hình mặc định chung để khách luôn nhận được vé."
               : settings?.systemFallbackActive
               ? "Tổ chức đang sử dụng hạ tầng gửi email mặc định của hệ thống Picity (địa chỉ gửi: " +
                 (settings?.effectiveFromEmail || fromEmail || "no-reply@picity.vn") +
@@ -348,15 +349,15 @@ export default function AdminEmailSettingsPage() {
         </div>
       </div>
 
-      {/* SECTION: MỨC 2 — TÊN MIỀN EMAIL RIÊNG (§10.6, §17.9, §18.6, §18.7) */}
+      {/* SECTION: TÊN MIỀN EMAIL RIÊNG */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-slate-900">
-              Gửi bằng địa chỉ email tên miền riêng (Mức 2 — Tùy chọn)
+              Gửi bằng địa chỉ email tên miền riêng (Tùy chọn)
             </h2>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Chỉ dùng được khi bạn đã gắn tên miền riêng cho sự kiện và nhờ IT thêm 3 dòng xác thực chống thư rác.
+              Chỉ dùng được sau khi bạn gắn tên miền riêng cho sự kiện và nhờ IT thêm 3 dòng xác thực chống thư rác.
             </p>
           </div>
           <button
@@ -558,7 +559,7 @@ export default function AdminEmailSettingsPage() {
                           disabled={savingDomainEmail}
                           className="px-3 py-2 rounded-xl text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
                         >
-                          Quay về địa chỉ mặc định (Mức 1)
+                          Quay về địa chỉ mặc định
                         </button>
                       )}
                     </div>
@@ -599,8 +600,8 @@ export default function AdminEmailSettingsPage() {
               <label htmlFor="email-from-address" className="block text-xs font-bold text-slate-700 mb-1">
                 Địa chỉ gửi{" "}
                 {settings?.customEmailServerEnabled && showAdvanced
-                  ? "(theo ESP riêng)"
-                  : "(chỉ đọc ở Mức 1)"}
+                  ? "(theo máy chủ riêng)"
+                  : "(cố định theo hệ thống)"}
               </label>
               <input
                 id="email-from-address"
@@ -812,6 +813,7 @@ export default function AdminEmailSettingsPage() {
                   </div>
                 )}
               </div>
+              <EmailProviderQuotaWarning providerType={providerType} />
             </div>
           )}
         </div>

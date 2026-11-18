@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { EmailProviderQuotaWarning } from "@/components/email/provider-quota-warning";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
 import { OverviewSection, SuperTabKey } from "./overview-section";
 import { PlansSection, GlobalAccountsSection } from "./plans-accounts-sections";
@@ -1632,6 +1633,21 @@ export function SuperConsole({
                   </span>
                 )}
               </div>
+              <div>
+                <strong>CNAME đích cho Tên miền riêng (DOMAIN_CNAME_TARGET):</strong>{" "}
+                <code>{sysSettings.saas.domainCnameTarget}</code>
+                {!sysSettings.saas.rootDomainOwned && (
+                  <span className="text-slate-600">
+                    {" "}
+                    — Hiện tại đang chạy trên tên miền miễn phí (<code>*.vercel.app</code>): khách
+                    vẫn gắn được Tên miền riêng cho từng sự kiện khi trỏ CNAME về{" "}
+                    <code>cname.vercel-dns.com</code>. Khi nào bạn mua và gắn tên miền riêng cho nền
+                    tảng, chỉ cần cập nhật <code>APP_BASE_URL</code>, <code>SAAS_ROOT_DOMAIN</code>,{" "}
+                    <code>SAAS_ADMIN_HOSTS</code> (và tuỳ chọn <code>DOMAIN_CNAME_TARGET</code>) trong
+                    Vercel Env rồi bật Wildcard ở dưới.
+                  </span>
+                )}
+              </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
               <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
@@ -1819,6 +1835,7 @@ export function SuperConsole({
                 />
               </div>
             </div>
+            <EmailProviderQuotaWarning providerType={sysSettings.email.providerType} />
           </div>
 
           {/* Group 3: Security */}

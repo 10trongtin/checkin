@@ -12,6 +12,7 @@ import {
 } from "@/lib/email/service";
 import {
   type DnsLookupAdapter,
+  extractRootDomain,
   verifyEmailSenderDomainDns,
 } from "@/lib/saas/domains";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
@@ -114,7 +115,8 @@ export function buildEmailDnsInstructions(
       label: "Dòng 2 — Chữ ký xác thực chống giả mạo người gửi",
       type: "TXT",
       host: `mail._domainkey.${cleanDomain}`,
-      recommendedValue: "(Lấy giá trị khóa xác thực từ nhà cung cấp email hoặc cấu hình gửi thư)",
+      recommendedValue:
+        "(Lấy đúng cặp Tên/Giá trị khóa xác thực từ dashboard Brevo/Resend của tài khoản đang gửi; hoặc liên hệ quản trị nền tảng nếu đang dùng máy chủ gửi thư chung)",
       verified: Boolean(check?.dkimOk),
     },
     {
@@ -141,9 +143,7 @@ function computeMissingDnsRecords(check: {
 }
 
 function getRootSenderDomainFromHost(hostname: string): string {
-  const parts = hostname.trim().toLowerCase().split(".").filter(Boolean);
-  if (parts.length <= 2) return hostname.trim().toLowerCase();
-  return parts.slice(-2).join(".");
+  return extractRootDomain(hostname);
 }
 
 /**

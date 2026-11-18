@@ -4,17 +4,21 @@ import { and, desc, eq, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
-import { checkCustomDomainLimit } from "@/lib/saas/limits";
+import { checkCustomDomainLimit, getTenantPlanLimits } from "@/lib/saas/limits";
 import {
   getAdminHosts,
   getAppPathBaseUrl,
+  getDomainCnameTarget,
   getEffectiveEventBaseUrl,
   getSaasRootDomain,
+  isOwnedRootDomain,
   isSaasEnabled,
   normalizeHost,
 } from "@/lib/saas/config";
 import { invalidateHostCache } from "@/lib/saas/host";
 import { isWildcardSubdomainReady } from "@/lib/super/system-settings";
+
+export { getDomainCnameTarget };
 
 export type DomainStatusType =
   | "PENDING_DNS"
@@ -55,8 +59,64 @@ function createDomainError(message: string, statusCode: number, code: string): E
   return err;
 }
 
-export function getDomainCnameTarget(): string {
-  return normalizeHost(process.env.DOMAIN_CNAME_TARGET || "cname.checkin.picity.vn") || "cname.checkin.picity.vn";
+const KNOWN_MULTI_LEVEL_PUBLIC_SUFFIXES = new Set([
+  "com.vn",
+  "net.vn",
+  "org.vn",
+  "edu.vn",
+  "gov.vn",
+  "info.vn",
+  "biz.vn",
+  "ac.vn",
+  "name.vn",
+  "pro.vn",
+  "health.vn",
+  "int.vn",
+  "co.uk",
+  "org.uk",
+  "ac.uk",
+  "com.au",
+  "net.au",
+  "org.au",
+  "co.jp",
+  "ne.jp",
+  "or.jp",
+  "com.sg",
+  "com.hk",
+  "com.tw",
+  "co.kr",
+  "com.my",
+  "co.th",
+  "co.id",
+]);
+
+export function isSecondLevelPublicSuffix(hostname: string): boolean {
+  const clean = normalizeHost(hostname);
+  return KNOWN_MULTI_LEVEL_PUBLIC_SUFFIXES.has(clean);
+}
+
+/**
+ * Extracts the registrable root domain (e.g. `checkin.congty.com.vn` -> `congty.com.vn`,
+ * `checkin.chudautu.vn` -> `chudautu.vn`).
+ */
+export function extractRootDomain(hostname: string): string {
+  const clean = normalizeHost(hostname);
+  const parts = clean.split(".").filter(Boolean);
+  if (parts.length <= 2) return clean;
+  const lastTwo = parts.slice(-2).join(".");
+  if (KNOWN_MULTI_LEVEL_PUBLIC_SUFFIXES.has(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join(".");
+  }
+  return lastTwo;
+}
+
+export function getSubdomainPrefixLabel(hostname: string): string {
+  const clean = normalizeHost(hostname);
+  const root = extractRootDomain(clean);
+  if (clean === root || !clean.endsWith(`.${root}`)) {
+    return clean;
+  }
+  return clean.slice(0, clean.length - root.length - 1);
 }
 
 export function getDomainTxtPrefix(): string {
@@ -65,6 +125,46 @@ export function getDomainTxtPrefix(): string {
 
 export function getTxtRecordName(hostname: string): string {
   return `${getDomainTxtPrefix()}.${hostname}`;
+}
+
+export function buildDomainDnsInstructions(hostname: string, txtToken: string | null) {
+  const cleanHost = normalizeHost(hostname);
+  const rootDomain = extractRootDomain(cleanHost);
+  const cnameShortName = getSubdomainPrefixLabel(cleanHost);
+  const cnameTarget = getDomainCnameTarget();
+  const txtName = getTxtRecordName(cleanHost);
+  const txtShortName = `${getDomainTxtPrefix()}.${cnameShortName}`;
+  const txtValue = txtToken || "";
+
+  const itBundle = [
+    `Nhờ anh/chị IT thêm giúp 2 bản ghi DNS dưới đây cho tên miền ${cleanHost}:`,
+    "",
+    `1) Bản ghi trỏ địa chỉ web:`,
+    `- Loại (Type): CNAME`,
+    `- Tên (Name/Host): ${cleanHost}${cnameShortName !== cleanHost ? ` (nếu trang quản lý DNS tự nối đuôi .${rootDomain} thì chỉ nhập: ${cnameShortName})` : ""}`,
+    `- Giá trị (Target/Value): ${cnameTarget}`,
+    `- Lưu ý Cloudflare (nếu có): Tắt Proxy (chọn DNS only / đám mây xám)`,
+    "",
+    `2) Bản ghi xác minh quyền sở hữu:`,
+    `- Loại (Type): TXT`,
+    `- Tên (Name/Host): ${txtName}${cnameShortName !== cleanHost ? ` (hoặc: ${txtShortName})` : ""}`,
+    `- Giá trị (Value): ${txtValue}`,
+    "",
+    `Sau khi thêm xong anh/chị nhắn lại để bên em kích hoạt nhé. Cảm ơn anh/chị!`,
+  ].join("\n");
+
+  return {
+    cnameType: "CNAME" as const,
+    cnameName: cleanHost,
+    cnameShortName,
+    cnameTarget,
+    txtType: "TXT" as const,
+    txtName,
+    txtShortName,
+    txtValue,
+    rootDomain,
+    itBundle,
+  };
 }
 
 export function normalizeAndValidateCustomHostname(rawHostname: string): string {
@@ -112,6 +212,14 @@ export function normalizeAndValidateCustomHostname(rawHostname: string): string 
     );
   }
 
+  if (candidate === extractRootDomain(candidate)) {
+    throw createDomainError(
+      `Vui lòng nhập tên miền phụ (ví dụ: checkin.${candidate} hoặc dangky.${candidate}), không dùng tên miền gốc để tránh ảnh hưởng website chính và dễ cấu hình hơn.`,
+      422,
+      "DOMAIN_SUBDOMAIN_REQUIRED"
+    );
+  }
+
   return candidate;
 }
 
@@ -123,8 +231,9 @@ export function translateDomainStatusForBuyer(params: {
   isPrimary: boolean;
   hostname: string;
   effectiveRegistrationUrl: string;
+  lastError?: string | null;
 }) {
-  const { status, isPrimary, effectiveRegistrationUrl } = params;
+  const { status, isPrimary, effectiveRegistrationUrl, lastError } = params;
 
   switch (status) {
     case "ACTIVE":
@@ -133,7 +242,7 @@ export function translateDomainStatusForBuyer(params: {
         tone: "success" as const,
         summary: isPrimary
           ? "Link chính của sự kiện đang dùng tên miền riêng này."
-          : "Tên miền đã sẵn sàng. Bạn có thể bấm \"Đặt làm link chính\" để dùng cho quảng bá.",
+          : `Tên miền đã sẵn sàng, nhưng link quảng bá hiện tại vẫn đang là link mặc định (${effectiveRegistrationUrl}). Bấm "Đặt làm link chính" để chuyển sang tên miền này.`,
         actionRequired: false,
         canServeTraffic: true,
       };
@@ -146,6 +255,15 @@ export function translateDomainStatusForBuyer(params: {
         canServeTraffic: false,
       };
     case "FAILED":
+      if (lastError?.startsWith("PROVIDER_ERROR:")) {
+        return {
+          label: "Cần hỗ trợ kích hoạt kết nối",
+          tone: "warning" as const,
+          summary: `Tên miền đã trỏ đúng nhưng bước kích hoạt chứng chỉ bảo mật trên máy chủ gặp sự cố. Link mặc định (${effectiveRegistrationUrl}) vẫn đang chạy bình thường — vui lòng báo quản trị nền tảng kiểm tra.`,
+          actionRequired: true,
+          canServeTraffic: false,
+        };
+      }
       return {
         label: "Tên miền chưa trỏ về hệ thống",
         tone: "warning" as const,
@@ -554,13 +672,12 @@ function formatDomainView(
   row: typeof schema.eventDomains.$inferSelect,
   effectiveLandingUrl: string
 ) {
-  const cnameTarget = getDomainCnameTarget();
-  const txtName = getTxtRecordName(row.hostname);
   const translation = translateDomainStatusForBuyer({
     status: row.status,
     isPrimary: row.isPrimary,
     hostname: row.hostname,
     effectiveRegistrationUrl: effectiveLandingUrl,
+    lastError: row.lastError,
   });
 
   return {
@@ -574,12 +691,7 @@ function formatDomainView(
     lastError: row.lastError,
     verifiedAt: row.verifiedAt,
     createdAt: row.createdAt,
-    dnsInstructions: {
-      cnameName: row.hostname,
-      cnameTarget,
-      txtName,
-      txtValue: row.txtToken || "",
-    },
+    dnsInstructions: buildDomainDnsInstructions(row.hostname, row.txtToken),
     buyerStatus: translation,
   };
 }
@@ -600,24 +712,48 @@ export async function listEventDomains(tenantId: string, eventId: string, fallba
     throw createDomainError("Sự kiện không tồn tại", 404, "EVENT_NOT_FOUND");
   }
 
-  const effective = await getEffectiveEventDomainInfo(event.id, event.slug, fallbackBaseUrl);
-  const rows = await db
-    .select()
-    .from(schema.eventDomains)
-    .where(
-      and(
-        eq(schema.eventDomains.tenantId, tenantId),
-        eq(schema.eventDomains.eventId, eventId),
-        ne(schema.eventDomains.status, "DISABLED")
+  const [effective, rows, planInfo, tenantEvents] = await Promise.all([
+    getEffectiveEventDomainInfo(event.id, event.slug, fallbackBaseUrl),
+    db
+      .select()
+      .from(schema.eventDomains)
+      .where(
+        and(
+          eq(schema.eventDomains.tenantId, tenantId),
+          eq(schema.eventDomains.eventId, eventId),
+          ne(schema.eventDomains.status, "DISABLED")
+        )
       )
-    )
-    .orderBy(desc(schema.eventDomains.isPrimary), desc(schema.eventDomains.createdAt));
+      .orderBy(desc(schema.eventDomains.isPrimary), desc(schema.eventDomains.createdAt)),
+    getTenantPlanLimits(tenantId),
+    db
+      .select({
+        id: schema.events.id,
+        name: schema.events.name,
+        status: schema.events.status,
+      })
+      .from(schema.events)
+      .where(and(eq(schema.events.tenantId, tenantId), ne(schema.events.status, "DELETED")))
+      .orderBy(desc(schema.events.createdAt))
+      .limit(50),
+  ]);
+
+  const maxPerEvent = planInfo.limits.maxCustomDomainsPerEvent;
+  const rootOrBase = getSaasRootDomain() || normalizeHost(fallbackBaseUrl || getAppPathBaseUrl(fallbackBaseUrl));
 
   return {
     event,
     effective,
+    saasEnabled: isSaasEnabled(),
+    usingFreeVercelPlatform: !isOwnedRootDomain(rootOrBase),
     cnameTarget: getDomainCnameTarget(),
     txtPrefix: getDomainTxtPrefix(),
+    limits: {
+      customDomainsEnabled: maxPerEvent > 0,
+      maxCustomDomainsPerEvent: Number.isFinite(maxPerEvent) ? maxPerEvent : null,
+      currentCount: rows.length,
+    },
+    tenantEvents,
     domains: rows.map((r) => formatDomainView(r, effective.landingUrl)),
   };
 }
@@ -639,12 +775,22 @@ export async function addEventDomain(
     throw createDomainError("Sự kiện không tồn tại", 404, "EVENT_NOT_FOUND");
   }
 
+  if (!isSaasEnabled()) {
+    throw createDomainError(
+      "Hệ thống đang chạy ở chế độ một tên miền cố định nên chưa bật tính năng gắn tên miền riêng.",
+      422,
+      "SAAS_DISABLED"
+    );
+  }
+
   const hostname = normalizeAndValidateCustomHostname(rawHostname);
 
   const limitCheck = await checkCustomDomainLimit(tenantId, eventId);
   if (!limitCheck.allowed) {
     throw createDomainError(
-      `Gói hiện tại chỉ hỗ trợ tối đa ${limitCheck.max} tên miền riêng cho mỗi sự kiện.`,
+      limitCheck.max <= 0
+        ? "Gói dịch vụ hiện tại chưa hỗ trợ tính năng Tên miền riêng cho sự kiện. Vui lòng liên hệ quản trị nền tảng để được mở quyền."
+        : `Sự kiện này đã đạt giới hạn tối đa ${limitCheck.max} tên miền riêng theo gói hiện tại.`,
       422,
       "PLAN_DOMAIN_LIMIT"
     );
@@ -865,7 +1011,7 @@ export async function verifyEventDomain(
       if (!addRes.ok) {
         providerAddFailed = true;
         nextStatus = "FAILED";
-        nextError = addRes.error || "Không thể đăng ký tên miền với nhà cung cấp SSL";
+        nextError = `PROVIDER_ERROR: ${addRes.error || "Không thể đăng ký tên miền với nhà cung cấp SSL"}`;
         nextSslStatus = "ERROR";
       } else {
         nextProviderId = addRes.providerDomainId || domain.hostname;
