@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
 import { buildSuperBellAlerts } from "@/lib/super/bell-alerts";
@@ -17,12 +17,26 @@ export type SuperTabKey =
   | "break-glass"
   | "events";
 
+interface ActionItem {
+  id: string;
+  sourceType: string;
+  priority: "KHAN" | "CAN_LAM";
+  tenantId: string | null;
+  tenantName: string | null;
+  description: string;
+  createdAt: string;
+  actionLabel: string;
+  targetTab?: string;
+  targetHref?: string;
+}
+
 interface OverviewSectionProps {
   overview: any;
   loading: boolean;
   onRefresh: () => void;
   onNavigateTab: (tab: SuperTabKey) => void;
   onOpenCreateTenant?: () => void;
+  onActionItemsCount?: (count: number) => void;
 }
 
 export function OverviewSection({
@@ -31,11 +45,34 @@ export function OverviewSection({
   onRefresh,
   onNavigateTab,
   onOpenCreateTenant,
+  onActionItemsCount,
 }: OverviewSectionProps) {
   const m = overview?.metrics || {};
   const a = overview?.alerts || {};
   const cron = a.cronHealth || {};
   const bellAlerts = buildSuperBellAlerts(overview);
+  const [actionItems, setActionItems] = useState<ActionItem[]>([]);
+  const [actionTotal, setActionTotal] = useState(0);
+  const [actionLoading, setActionLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/super/action-items")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setActionItems(data.items || []);
+        setActionTotal(Number(data.totalCount || 0));
+        onActionItemsCount?.(Number(data.totalCount || 0));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setActionLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [overview, onActionItemsCount]);
 
   return (
     <div className="space-y-6">
@@ -72,6 +109,98 @@ export function OverviewSection({
             Mở giám sát
           </button>
         </div>
+      </div>
+
+      {/* U6-1: Cần xử lý ngay (API #48) — Khối đầu tiên trên Dashboard */}
+      <div
+        data-testid="super-action-items-panel"
+        className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-900">Cần xử lý ngay</h3>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">
+              {actionTotal} việc
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => onNavigateTab("ops")}
+              className="text-blue-900 hover:underline cursor-pointer"
+            >
+              Xem job lỗi →
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab("support")}
+              className="text-blue-900 hover:underline cursor-pointer"
+            >
+              Xem ticket →
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab("compliance")}
+              className="text-blue-900 hover:underline cursor-pointer"
+            >
+              Xem yêu cầu dữ liệu →
+            </button>
+          </div>
+        </div>
+
+        {actionLoading ? (
+          <div className="text-xs text-slate-500 py-2">Đang kiểm tra các việc chờ xử lý…</div>
+        ) : actionItems.length === 0 ? (
+          <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 font-medium">
+            ✓ Không có việc khẩn hoặc tồn đọng cần xử lý ngay.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {actionItems.map((item) => (
+              <div
+                key={item.id}
+                className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                      item.priority === "KHAN"
+                        ? "bg-rose-600 text-white"
+                        : "bg-amber-100 text-amber-900"
+                    }`}
+                  >
+                    {item.priority === "KHAN" ? "KHẨN" : "CẦN LÀM"}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 truncate">
+                      {item.tenantName ? `[${item.tenantName}] ` : ""}
+                      {item.description}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {formatVietnamTimestamp(item.createdAt)}
+                    </div>
+                  </div>
+                </div>
+                {item.targetHref ? (
+                  <Link
+                    href={item.targetHref}
+                    className="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-900 font-bold hover:bg-blue-100 shrink-0 self-start sm:self-auto"
+                  >
+                    {item.actionLabel} →
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab((item.targetTab as SuperTabKey) || "overview")}
+                    className="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-900 font-bold hover:bg-blue-100 shrink-0 self-start sm:self-auto cursor-pointer"
+                  >
+                    {item.actionLabel} →
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 6 Big Clickable Metrics (§10.8 Group 1) */}

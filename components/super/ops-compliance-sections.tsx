@@ -12,6 +12,11 @@ export function OpsSection({
   const [loading, setLoading] = useState(true);
   const [jobStatus, setJobStatus] = useState("");
   const [jobType, setJobType] = useState("");
+  const [incidents, setIncidents] = useState<any[]>([]);
+  const [incImpact, setIncImpact] = useState("");
+  const [incCause, setIncCause] = useState("");
+  const [incResolution, setIncResolution] = useState("");
+  const [savingInc, setSavingInc] = useState(false);
 
   const loadOps = useCallback(async () => {
     setLoading(true);
@@ -19,16 +24,50 @@ export function OpsSection({
       const qs = new URLSearchParams();
       if (jobStatus) qs.set("jobStatus", jobStatus);
       if (jobType) qs.set("jobType", jobType);
-      const res = await fetch(`/api/super/ops?${qs.toString()}`);
+      const [res, incRes] = await Promise.all([
+        fetch(`/api/super/ops?${qs.toString()}`),
+        fetch("/api/super/incidents"),
+      ]);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || "Lỗi tải dữ liệu giám sát");
       setOps(json);
+      if (incRes.ok) {
+        const incJson = await incRes.json();
+        setIncidents(incJson.incidents || []);
+      }
     } catch (err: any) {
       onFeedback({ type: "err", message: err.message });
     } finally {
       setLoading(false);
     }
   }, [jobStatus, jobType, onFeedback]);
+
+  async function handleAddIncident(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingInc(true);
+    try {
+      const res = await fetch("/api/super/incidents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          impact: incImpact,
+          rootCause: incCause,
+          resolution: incResolution,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Lỗi ghi nhật ký sự cố");
+      setIncImpact("");
+      setIncCause("");
+      setIncResolution("");
+      onFeedback({ type: "ok", message: "Đã ghi nhận sự cố vào nhật ký bất biến." });
+      await loadOps();
+    } catch (err: any) {
+      onFeedback({ type: "err", message: err.message });
+    } finally {
+      setSavingInc(false);
+    }
+  }
 
   useEffect(() => {
     loadOps();
@@ -256,6 +295,69 @@ export function OpsSection({
           )}
         </div>
       </div>
+
+      {/* Nhật ký sự cố (§28.6 bước 6, Nhóm 6) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">Nhật ký sự cố (Ghi nhận thủ công)</h3>
+          <p className="text-[11px] text-slate-500">
+            Ghi lại thời điểm, phạm vi ảnh hưởng, nguyên nhân gốc rễ và cách khắc phục sau khi xử lý sự cố.
+          </p>
+        </div>
+        <form onSubmit={handleAddIncident} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <input
+            type="text"
+            required
+            value={incImpact}
+            onChange={(e) => setIncImpact(e.target.value)}
+            placeholder="Ảnh hưởng gì? *"
+            className="h-9 px-3 rounded-lg border border-slate-300"
+          />
+          <input
+            type="text"
+            required
+            value={incCause}
+            onChange={(e) => setIncCause(e.target.value)}
+            placeholder="Nguyên nhân? *"
+            className="h-9 px-3 rounded-lg border border-slate-300"
+          />
+          <div className="flex gap-2">
+            <input
+              type="text"
+              required
+              value={incResolution}
+              onChange={(e) => setIncResolution(e.target.value)}
+              placeholder="Cách sửa? *"
+              className="flex-1 h-9 px-3 rounded-lg border border-slate-300"
+            />
+            <button
+              type="submit"
+              disabled={savingInc}
+              className="px-4 h-9 rounded-lg text-white font-bold cursor-pointer disabled:opacity-50 shrink-0"
+              style={{ backgroundColor: "#0A2969" }}
+            >
+              {savingInc ? "Đang lưu…" : "Ghi nhật ký"}
+            </button>
+          </div>
+        </form>
+        {incidents.length === 0 ? (
+          <p className="text-slate-500">Chưa có sự cố nào được ghi nhận.</p>
+        ) : (
+          <div className="space-y-2 max-h-56 overflow-y-auto">
+            {incidents.map((inc) => (
+              <div key={inc.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1">
+                <div className="flex justify-between font-bold text-slate-800">
+                  <span>{formatVietnamTimestamp(inc.occurredAt)}</span>
+                  <span className="text-slate-500">{inc.actorName}</span>
+                </div>
+                <div><strong>Ảnh hưởng:</strong> {inc.impact}</div>
+                <div><strong>Nguyên nhân:</strong> {inc.rootCause}</div>
+                <div><strong>Cách sửa:</strong> {inc.resolution}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -278,24 +380,58 @@ export function ComplianceSection({
   const [confirmSlug, setConfirmSlug] = useState("");
   const [eraseReason, setEraseReason] = useState("");
   const [erasing, setErasing] = useState(false);
+  const [lockdownState, setLockdownState] = useState<{
+    enabled: boolean;
+    reason: string | null;
+    updatedAt: string | null;
+  }>({ enabled: false, reason: null, updatedAt: null });
+  const [lockdownReason, setLockdownReason] = useState("");
+  const [togglingLockdown, setTogglingLockdown] = useState(false);
 
   const loadCompliance = useCallback(async () => {
     try {
       const qs = new URLSearchParams({ pageSize: "30" });
       if (loginFilter !== "ALL") qs.set("success", loginFilter);
-      const [compRes, lhRes, drRes] = await Promise.all([
+      const [compRes, lhRes, drRes, ldRes] = await Promise.all([
         fetch("/api/super/compliance"),
         fetch(`/api/super/login-history?${qs.toString()}`),
         fetch("/api/super/data-requests"),
+        fetch("/api/super/lockdown"),
       ]);
-      const [compJson, lhJson, drJson] = await Promise.all([compRes.json(), lhRes.json(), drRes.json()]);
+      const [compJson, lhJson, drJson, ldJson] = await Promise.all([
+        compRes.json(),
+        lhRes.json(),
+        drRes.json(),
+        ldRes.json(),
+      ]);
       if (compRes.ok) setData(compJson);
       if (lhRes.ok) setLoginHist(lhJson.items || []);
       if (drRes.ok) setDataReqs(drJson.requests || []);
+      if (ldRes.ok) setLockdownState(ldJson);
     } catch {
       // ignore
     }
   }, [loginFilter]);
+
+  async function handleToggleLockdown(nextEnabled: boolean) {
+    setTogglingLockdown(true);
+    try {
+      const res = await fetch("/api/super/lockdown", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextEnabled, reason: lockdownReason }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Lỗi cập nhật khoá khẩn cấp");
+      setLockdownReason("");
+      onFeedback({ type: "ok", message: json.message });
+      await loadCompliance();
+    } catch (err: any) {
+      onFeedback({ type: "err", message: err.message });
+    } finally {
+      setTogglingLockdown(false);
+    }
+  }
 
   useEffect(() => {
     loadCompliance();
@@ -388,6 +524,89 @@ export function ComplianceSection({
 
   return (
     <div className="space-y-6 text-xs">
+      {/* U6-6: Nút Khoá khẩn cấp toàn hệ thống (API #52) + Quy trình 6 bước xử lý sự cố */}
+      <div
+        data-testid="super-lockdown-panel"
+        className={`rounded-2xl border p-5 space-y-4 ${
+          lockdownState.enabled
+            ? "bg-rose-50 border-rose-300"
+            : "bg-white border-slate-200"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Khoá khẩn cấp toàn hệ thống (Lockdown)
+            </h3>
+            <p className="text-slate-600 mt-0.5">
+              Khi bật: chặn mọi đăng nhập (trừ Super Admin có 2FA), thu hồi toàn bộ phiên đang mở (trừ phiên của bạn), đưa form/lễ tân/LCD về bảo trì và trả 503 ở API công khai.
+            </p>
+          </div>
+          <span
+            className={`px-3 py-1 rounded-full text-xs font-extrabold ${
+              lockdownState.enabled
+                ? "bg-rose-600 text-white"
+                : "bg-emerald-100 text-emerald-800"
+            }`}
+          >
+            {lockdownState.enabled ? "ĐANG KHOÁ KHẨN CẤP" : "BÌNH THƯỜNG"}
+          </span>
+        </div>
+
+        {lockdownState.enabled && lockdownState.reason && (
+          <div className="p-3 rounded-xl bg-white border border-rose-200 text-rose-900">
+            <strong>Lý do đang khoá:</strong> {lockdownState.reason}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={lockdownReason}
+            onChange={(e) => setLockdownReason(e.target.value)}
+            placeholder={
+              lockdownState.enabled
+                ? "Nhập lý do mở lại hệ thống (bắt buộc)..."
+                : "Nhập lý do bật khoá khẩn cấp (bắt buộc)..."
+            }
+            className="flex-1 min-w-[260px] h-9 px-3 rounded-lg border border-slate-300 bg-white"
+          />
+          {lockdownState.enabled ? (
+            <button
+              type="button"
+              disabled={togglingLockdown}
+              onClick={() => handleToggleLockdown(false)}
+              className="px-4 h-9 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer disabled:opacity-50"
+            >
+              {togglingLockdown ? "Đang mở…" : "Tắt Lockdown (Mở lại hệ thống)"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={togglingLockdown}
+              onClick={() => handleToggleLockdown(true)}
+              className="px-4 h-9 rounded-lg bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
+            >
+              {togglingLockdown ? "Đang khoá…" : "Khoá khẩn cấp toàn hệ thống"}
+            </button>
+          )}
+        </div>
+
+        <details className="pt-2 border-t border-slate-200/80">
+          <summary className="cursor-pointer font-bold text-slate-800">
+            Xử lý sự cố — Quy trình 6 bước khi phát hiện xâm nhập
+          </summary>
+          <ol className="list-decimal list-inside space-y-1.5 mt-2 text-slate-700 leading-relaxed">
+            <li><strong>Phát hiện:</strong> Mở Nhật ký bảo mật &amp; Lịch sử đăng nhập để xác nhận hành vi bất thường.</li>
+            <li><strong>Khoá ngay:</strong> Bấm nút Khoá khẩn cấp toàn hệ thống ở trên, khoá tài khoản bị xâm nhập.</li>
+            <li><strong>Xem thiệt hại:</strong> Kiểm tra Nhật ký Audit xem dữ liệu nào của tenant nào đã bị xem/sửa/xoá.</li>
+            <li><strong>Khôi phục dữ liệu:</strong> Xoá ít → vào Thùng rác khôi phục; sự cố lớn → Snapshot hoặc PITR trên Supabase Dashboard.</li>
+            <li><strong>Báo cáo theo luật:</strong> Thông báo cơ quan chức năng và người bị ảnh hưởng theo Luật 91/2025 nếu có rò rỉ dữ liệu cá nhân.</li>
+            <li><strong>Vá lỗi + đổi khoá:</strong> Xoay vòng toàn bộ secret (ký vé, Supabase, Brevo, payOS) và ghi lại vào Nhật ký sự cố (Nhóm 6).</li>
+          </ol>
+        </details>
+      </div>
+
       {/* Backup Read-only Card */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">

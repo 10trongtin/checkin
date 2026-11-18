@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth/supabase";
 import { validateUserSession } from "@/lib/auth/sessions";
 import { isSaasEnabled } from "@/lib/saas/config";
+import { isSystemLockdownEnabled } from "@/lib/super/system-settings";
 
 export type UserRole =
   | "SUPER_ADMIN"
@@ -32,6 +33,7 @@ export interface SuperAdminContext {
   role: "SUPER_ADMIN";
   name: string;
   email: string;
+  sessionId?: string | null;
 }
 
 export interface SessionUser {
@@ -312,6 +314,14 @@ export async function getSessionUser(
 export async function getAdminContext(
   request: NextRequest
 ): Promise<AdminContext> {
+  if (await isSystemLockdownEnabled()) {
+    throw createAuthError(
+      "Hệ thống đang tạm khoá khẩn cấp để bảo trì an toàn.",
+      503,
+      "SYSTEM_LOCKDOWN"
+    );
+  }
+
   const session = await getSessionUser(request);
 
   if (session.role === "SUPER_ADMIN" || !session.tenantId) {
@@ -353,6 +363,7 @@ export async function getSuperAdminContext(
       role: "SUPER_ADMIN",
       name: session.name,
       email: session.email,
+      sessionId: session.sessionId ?? null,
     };
   } catch {
     throw createAuthError("Không tìm thấy tài nguyên", 404, "NOT_FOUND");
@@ -388,6 +399,7 @@ export async function getSuperAdminPageContext(): Promise<SuperAdminContext | nu
       role: "SUPER_ADMIN",
       name: session.name,
       email: session.email,
+      sessionId: session.sessionId ?? null,
     };
   } catch {
     return null;

@@ -209,6 +209,8 @@ export const users = pgTable(
     failedLoginCount: integer("failedLoginCount").notNull().default(0),
     lockedUntilAt: timestamp("lockedUntilAt", { withTimezone: true, mode: "string" }),
     lastLoginAt: timestamp("lastLoginAt", { withTimezone: true, mode: "string" }),
+    totpEnabled: boolean("totpEnabled").notNull().default(false),
+    totpSecret: text("totpSecret"),
     createdBy: uuid("createdBy"),
     createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
     updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
@@ -491,6 +493,8 @@ export const registrations = pgTable(
     rejectionReason: text("rejectionReason"),
     sourceIp: text("sourceIp"),
     userAgent: text("userAgent"),
+    deletedAt: timestamp("deletedAt", { withTimezone: true, mode: "string" }),
+    deletedBy: uuid("deletedBy").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
     updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   },
@@ -504,6 +508,8 @@ export const registrations = pgTable(
     index("registrations_checked_in_by_idx").on(table.checkedInBy),
     index("registrations_approved_by_idx").on(table.approvedBy),
     index("registrations_event_phone_idx").on(table.eventId, table.phone),
+    index("registrations_deleted_at_idx").on(table.deletedAt),
+    index("registrations_deleted_by_idx").on(table.deletedBy),
   ]
 );
 
@@ -1075,4 +1081,19 @@ export const tenantDataRequests = pgTable(
     index("tenant_data_requests_requested_by_idx").on(table.requestedBy),
     index("tenant_data_requests_decided_by_idx").on(table.decidedBy),
   ]
+);
+
+// 32. totp_backup_codes (§28.4, §28.13 — 10 single-use hashed backup codes per user)
+export const totpBackupCodes = pgTable(
+  "totp_backup_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("codeHash").notNull(),
+    usedAt: timestamp("usedAt", { withTimezone: true, mode: "string" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [index("totp_backup_codes_user_id_idx").on(table.userId)]
 );

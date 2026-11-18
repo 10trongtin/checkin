@@ -16,6 +16,8 @@ function LoginForm() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [totpStep, setTotpStep] = useState(false);
+  const [totpCode, setTotpCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,12 +30,21 @@ function LoginForm() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          ...(totpStep && totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
+        }),
       });
 
       const data = await res.json();
       if (!res.ok) {
         setError(data.error?.message || "Đăng nhập không thành công");
+        return;
+      }
+
+      if (data.requiresTotp) {
+        setTotpStep(true);
         return;
       }
 
@@ -46,6 +57,11 @@ function LoginForm() {
         }
         if (data.user?.mustChangePassword) {
           router.push("/profile?forceChangePassword=1");
+          router.refresh();
+          return;
+        }
+        if (data.totpStatus?.requiresSetupImmediately) {
+          router.push("/profile?setup2fa=1");
           router.refresh();
           return;
         }
@@ -147,6 +163,30 @@ function LoginForm() {
               className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
             />
           </div>
+
+          {totpStep && (
+            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 space-y-2">
+              <label
+                htmlFor="login-totp"
+                className="block text-xs font-bold text-blue-950"
+              >
+                Mã xác thực 2 lớp (6 số từ app Authenticator hoặc mã dự phòng)
+              </label>
+              <input
+                id="login-totp"
+                name="totpCode"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                autoFocus
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                placeholder="VD: 123456 hoặc ABCD-1234"
+                className="w-full h-11 px-3.5 rounded-xl border border-blue-300 text-sm text-slate-900 bg-white font-mono tracking-wider focus:outline-none focus:ring-2 focus:ring-blue-900"
+              />
+            </div>
+          )}
 
           <button
             type="submit"

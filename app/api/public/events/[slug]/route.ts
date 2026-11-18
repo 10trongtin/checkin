@@ -4,12 +4,24 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { getPublicEventData } from "@/lib/registration/service";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
+import { isSystemLockdownEnabled } from "@/lib/super/system-settings";
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ) {
   try {
+    if (await isSystemLockdownEnabled()) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "SYSTEM_LOCKDOWN",
+            message: "Hệ thống đang tạm khoá bảo trì khẩn cấp. Vui lòng thử lại sau.",
+          },
+        },
+        { status: 503 }
+      );
+    }
     const { slug } = await context.params;
     if (!slug) {
       return NextResponse.json(

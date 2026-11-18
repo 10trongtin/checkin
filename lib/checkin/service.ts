@@ -131,9 +131,13 @@ export async function verifyAndCheckIn(input: VerifyCheckinInput): Promise<Verif
       tenantId
         ? and(
             eq(schema.registrations.ticketCode, ticketCode),
-            eq(schema.registrations.tenantId, tenantId)
+            eq(schema.registrations.tenantId, tenantId),
+            sql`${schema.registrations.deletedAt} IS NULL`
           )
-        : eq(schema.registrations.ticketCode, ticketCode)
+        : and(
+            eq(schema.registrations.ticketCode, ticketCode),
+            sql`${schema.registrations.deletedAt} IS NULL`
+          )
     )
     .limit(1);
 

@@ -15,12 +15,24 @@ import { normalizePhone } from "@/lib/registration/validation";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
 import { computeEffectiveEventCapacity } from "@/lib/saas/limits";
 import { triggerBackgroundJobDrain } from "@/lib/jobs/trigger";
+import { isSystemLockdownEnabled } from "@/lib/super/system-settings";
 
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ) {
   try {
+    if (await isSystemLockdownEnabled()) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "SYSTEM_LOCKDOWN",
+            message: "Hệ thống đang tạm khoá bảo trì khẩn cấp. Vui lòng thử lại sau.",
+          },
+        },
+        { status: 503 }
+      );
+    }
     const ip = getClientIp(request);
     const allowlisted = isRateLimitAllowlistedIp(ip);
 

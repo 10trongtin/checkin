@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getLcdState, validateLcdToken } from "@/lib/lcd/service";
 import { validateLcdPreviewCookie } from "@/lib/lcd/preview-cookie";
+import { isSystemLockdownEnabled } from "@/lib/super/system-settings";
 
 /**
  * API #8 (Fallback Polling): GET /api/lcd/[eventId]/state (§9.3, §10.2)
@@ -11,6 +12,17 @@ export async function GET(
   context: { params: Promise<{ eventId: string }> }
 ) {
   try {
+    if (await isSystemLockdownEnabled()) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "SYSTEM_LOCKDOWN",
+            message: "Hệ thống đang tạm khoá bảo trì khẩn cấp.",
+          },
+        },
+        { status: 503 }
+      );
+    }
     const { eventId } = await context.params;
     if (!eventId) {
       return NextResponse.json(

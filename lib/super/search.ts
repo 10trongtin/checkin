@@ -1,4 +1,4 @@
-import { desc, ilike, or } from "drizzle-orm";
+import { and, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 
@@ -13,14 +13,33 @@ export interface GlobalSearchResultItem {
 
 const MAX_RESULTS = 8;
 
+function normalizePhoneSearchPrefix(raw: string): string | null {
+  const digits = raw.replace(/[\s\-.()]/g, "");
+  if (!/^\+?\d{3,}$/.test(digits)) return null;
+  if (digits.startsWith("+84")) return `0${digits.slice(3)}`;
+  if (digits.startsWith("84") && digits.length >= 4) return `0${digits.slice(2)}`;
+  return digits;
+}
+
 /**
- * Ctrl+K global search for Super Admin Console (§18.17).
+ * Ctrl+K global search for Super Admin Console (§18.17, §28.2).
  * Returns max 8 results across tenants, events, users, and registrations (<1s).
+ * Never exposes full guest phone/email in suggestion list.
  */
 export async function searchSuperPlatform(query: string): Promise<GlobalSearchResultItem[]> {
   const q = query.trim();
-  if (!q) return [];
+  if (q.length < 3) return [];
   const pattern = `%${q}%`;
+  const phonePrefix = normalizePhoneSearchPrefix(q);
+
+  const regOrConditions: any[] = [
+    ilike(schema.registrations.fullName, pattern),
+    eq(sql`upper(${schema.registrations.ticketCode})`, q.toUpperCase()),
+    ilike(schema.registrations.email, pattern),
+  ];
+  if (phonePrefix) {
+    regOrConditions.push(ilike(schema.registrations.phone, `${phonePrefix}%`));
+  }
 
   const [tenants, events, users, registrations] = await Promise.all([
     db
@@ -63,21 +82,29 @@ export async function searchSuperPlatform(query: string): Promise<GlobalSearchRe
         eventId: schema.registrations.eventId,
         fullName: schema.registrations.fullName,
         ticketCode: schema.registrations.ticketCode,
-        phone: schema.registrations.phone,
+        eventName: schema.events.name,
+        tenantName: schema.tenants.name,
       })
       .from(schema.registrations)
-      .where(
-        or(
-          ilike(schema.registrations.fullName, pattern),
-          ilike(schema.registrations.ticketCode, pattern),
-          ilike(schema.registrations.phone, pattern)
-        )
-      )
+      .innerJoin(schema.events, eq(schema.registrations.eventId, schema.events.id))
+      .innerJoin(schema.tenants, eq(schema.registrations.tenantId, schema.tenants.id))
+      .where(and(isNull(schema.registrations.deletedAt), or(...regOrConditions)))
       .orderBy(desc(schema.registrations.createdAt))
-      .limit(2),
+      .limit(3),
   ]);
 
   const items: GlobalSearchResultItem[] = [];
+
+  for (const r of registrations) {
+    items.push({
+      id: r.id,
+      type: "REGISTRATION",
+      typeLabel: "Khách đăng ký",
+      label: r.fullName,
+      subtitle: `${r.ticketCode || "Chưa cấp vé"} • ${r.eventName} (${r.tenantName})`,
+      href: `/super/events/${r.eventId}?regSearch=${encodeURIComponent(r.ticketCode || r.fullName)}`,
+    });
+  }
 
   for (const t of tenants) {
     items.push({
@@ -109,17 +136,6 @@ export async function searchSuperPlatform(query: string): Promise<GlobalSearchRe
       label: u.name,
       subtitle: `${u.email} • ${u.role}`,
       href: u.tenantId ? `/super/tenants/${u.tenantId}` : `/super?tab=accounts&q=${encodeURIComponent(u.email)}`,
-    });
-  }
-
-  for (const r of registrations) {
-    items.push({
-      id: r.id,
-      type: "REGISTRATION",
-      typeLabel: "Khách đăng ký",
-      label: r.fullName,
-      subtitle: `${r.ticketCode || "Chờ duyệt"} • ${r.phone}`,
-      href: `/super/events/${r.eventId}?regSearch=${encodeURIComponent(r.ticketCode || r.fullName)}`,
     });
   }
 

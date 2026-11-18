@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { eq, and, sql, inArray, asc } from "drizzle-orm";
+import { eq, and, sql, inArray, asc, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { sendRegistrationEmail } from "@/lib/email/service";
@@ -180,6 +180,7 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
             and(
               eq(schema.registrations.eventId, eventId),
               eq(schema.registrations.status, "REGISTERED"),
+              isNull(schema.registrations.deletedAt),
               sql`${schema.registrations.checkedInAt} IS NULL`
             )
           );

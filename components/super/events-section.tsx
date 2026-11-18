@@ -41,6 +41,8 @@ export function EventsSection({
   const [hardDeleteReason, setHardDeleteReason] = useState("");
   const [hardDeleteConfirmName, setHardDeleteConfirmName] = useState("");
   const [hardDeleting, setHardDeleting] = useState(false);
+  const [trashItems, setTrashItems] = useState<any[]>([]);
+  const [trashHardTarget, setTrashHardTarget] = useState<any | null>(null);
 
   useEffect(() => {
     if (initialTenantId !== undefined) setTenantId(initialTenantId);
@@ -59,19 +61,85 @@ export function EventsSection({
       if (search.trim()) qs.set("search", search.trim());
       if (tenantId) qs.set("tenantId", tenantId);
 
-      const res = await fetch(`/api/super/events?${qs.toString()}`);
+      const trashQs = new URLSearchParams();
+      if (tenantId) trashQs.set("tenantId", tenantId);
+      if (search.trim()) trashQs.set("q", search.trim());
+
+      const [res, trashRes] = await Promise.all([
+        fetch(`/api/super/events?${qs.toString()}`),
+        status === "DELETED"
+          ? fetch(`/api/super/trash?${trashQs.toString()}`)
+          : Promise.resolve(null),
+      ]);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || "Lỗi tải danh sách sự kiện");
       setEvents(json.events || []);
       setTotal(json.total ?? 0);
       setTotalPages(json.totalPages ?? 1);
       if (json.countsByStatus) setCounts(json.countsByStatus);
+
+      if (trashRes && trashRes.ok) {
+        const trashJson = await trashRes.json();
+        setTrashItems(trashJson.items || []);
+      } else {
+        setTrashItems([]);
+      }
     } catch (err: any) {
       onFeedback({ type: "err", message: err.message });
     } finally {
       setLoading(false);
     }
   }, [page, status, sortBy, search, tenantId, onFeedback]);
+
+  async function handleTrashRestore(item: any) {
+    try {
+      const res = await fetch(`/api/super/trash/${item.id}/restore`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemType: item.itemType }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Không thể khôi phục");
+      onFeedback({
+        type: "ok",
+        message: `Đã khôi phục ${item.itemType === "EVENT" ? "sự kiện" : "đăng ký"} "${item.name}".`,
+      });
+      await loadEvents();
+    } catch (err: any) {
+      onFeedback({ type: "err", message: err.message });
+    }
+  }
+
+  async function handleTrashHardDelete(e: React.FormEvent) {
+    e.preventDefault();
+    if (!trashHardTarget) return;
+    setHardDeleting(true);
+    try {
+      const res = await fetch(`/api/super/trash/${trashHardTarget.id}/hard-delete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemType: trashHardTarget.itemType,
+          reason: hardDeleteReason,
+          confirmName: hardDeleteConfirmName,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Không thể xoá cứng");
+      onFeedback({
+        type: "ok",
+        message: `Đã xoá cứng "${trashHardTarget.name}".`,
+      });
+      setTrashHardTarget(null);
+      setHardDeleteReason("");
+      setHardDeleteConfirmName("");
+      await loadEvents();
+    } catch (err: any) {
+      onFeedback({ type: "err", message: err.message });
+    } finally {
+      setHardDeleting(false);
+    }
+  }
 
   useEffect(() => {
     loadEvents();
@@ -341,6 +409,131 @@ export function EventsSection({
           </div>
         )}
       </div>
+
+      {/* Unified Trash Table when status === DELETED (§28.5, API #51) */}
+      {status === "DELETED" && (
+        <div
+          data-testid="super-trash-panel"
+          className="bg-white rounded-2xl border border-slate-200 overflow-x-auto p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">
+              Thùng rác toàn hệ thống (Sự kiện &amp; Đăng ký đã xoá mềm — giữ 30 ngày, không tự xoá cứng)
+            </h3>
+            <span className="text-[11px] text-slate-500">{trashItems.length} mục</span>
+          </div>
+          {trashItems.length === 0 ? (
+            <p className="text-slate-500 py-4 text-center">Thùng rác đang trống.</p>
+          ) : (
+            <table className="w-full text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                <tr>
+                  <th className="py-2.5 px-3">Tên / Mã</th>
+                  <th className="py-2.5 px-3">Loại</th>
+                  <th className="py-2.5 px-3">Tổ chức</th>
+                  <th className="py-2.5 px-3">Xoá lúc / Còn lại</th>
+                  <th className="py-2.5 px-3 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {trashItems.map((item) => (
+                  <tr key={`${item.itemType}-${item.id}`} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-3">
+                      <div className="font-bold text-slate-900">{item.name}</div>
+                      <div className="text-[11px] text-slate-500 font-mono">{item.code}</div>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                        {item.itemType === "EVENT" ? "Sự kiện" : "Đăng ký"}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-700">{item.tenantName}</td>
+                    <td className="py-2.5 px-3 text-[11px] text-slate-600">
+                      <div>{formatVietnamTimestamp(item.deletedAt)}</div>
+                      <div>Còn {item.daysRemaining} ngày trước mốc 30 ngày</div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right space-x-2 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleTrashRestore(item)}
+                        className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 cursor-pointer"
+                      >
+                        Khôi phục
+                      </button>
+                      {item.canHardDelete && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTrashHardTarget(item);
+                            setHardDeleteReason("");
+                            setHardDeleteConfirmName("");
+                          }}
+                          className="px-3 py-1 rounded-lg bg-rose-700 text-white font-bold hover:bg-rose-800 cursor-pointer"
+                        >
+                          Xoá cứng
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {/* Modal: Manual 2-Step Hard Delete for Trash Item (>30d) */}
+      {trashHardTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleTrashHardDelete}
+            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl text-xs"
+          >
+            <h3 className="text-base font-bold text-rose-800">
+              Xoá cứng vĩnh viễn ({trashHardTarget.itemType === "EVENT" ? "Sự kiện" : "Đăng ký"})
+            </h3>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Lý do xoá cứng *</label>
+              <input
+                type="text"
+                required
+                minLength={3}
+                value={hardDeleteReason}
+                onChange={(e) => setHardDeleteReason(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Nhập chính xác tên hoặc mã (<code>{trashHardTarget.code}</code>) để xác nhận *
+              </label>
+              <input
+                type="text"
+                required
+                value={hardDeleteConfirmName}
+                onChange={(e) => setHardDeleteConfirmName(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTrashHardTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 font-semibold cursor-pointer"
+              >
+                Huỷ bỏ
+              </button>
+              <button
+                type="submit"
+                disabled={hardDeleting}
+                className="px-4 py-2 rounded-xl bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-40"
+              >
+                {hardDeleting ? "Đang xoá…" : "Xác nhận xoá cứng"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Modal: Manual 2-Step Hard Delete (>30d expired DELETED event — §21) */}
       {hardDeleteTarget && (

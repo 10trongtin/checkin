@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 import { getSupabaseAuthClient, setAuthCookies } from "@/lib/auth/supabase";
 import {
   checkUserLockoutByEmail,
@@ -17,12 +17,20 @@ import {
 } from "@/lib/security/db-rate-limit";
 import { isSaasEnabled } from "@/lib/saas/config";
 import { recordLoginHistory } from "@/lib/super/compliance";
+import { isSystemLockdownEnabled } from "@/lib/super/system-settings";
+import { decryptSecret } from "@/lib/crypto/encryption";
+import {
+  getSuperAdmin2faStatus,
+  hashBackupCode,
+  verifyTotpToken,
+} from "@/lib/auth/totp";
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = typeof body.password === "string" ? body.password : "";
+    const totpCode = typeof body.totpCode === "string" ? body.totpCode.trim() : "";
 
     if (!email || !password) {
       return NextResponse.json(
@@ -232,7 +240,115 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3b. Check tenant status when user belongs to a tenant (§17.8)
+    // 3b. System lockdown check (§28.6) & tenant status (§17.8)
+    const lockdownActive = await isSystemLockdownEnabled();
+    if (lockdownActive && appUser.role !== "SUPER_ADMIN") {
+      await recordLoginHistory({
+        userId: appUser.id,
+        tenantId: appUser.tenantId || null,
+        ip: clientIp,
+        userAgent,
+        success: false,
+      });
+      return NextResponse.json(
+        {
+          error: {
+            code: "SYSTEM_LOCKDOWN",
+            message:
+              "Hệ thống đang tạm khoá khẩn cấp để bảo trì an toàn. Vui lòng thử lại sau.",
+          },
+        },
+        { status: 503 }
+      );
+    }
+
+    // 3c. TOTP 2FA verification (§28.4)
+    if (appUser.totpEnabled && appUser.totpSecret) {
+      if (!totpCode) {
+        return NextResponse.json(
+          {
+            requiresTotp: true,
+            message: "Vui lòng nhập mã xác thực 2 lớp (6 số) hoặc mã dự phòng.",
+          },
+          { status: 200 }
+        );
+      }
+
+      const secret = decryptSecret(appUser.totpSecret);
+      let totpOk = verifyTotpToken(secret, totpCode);
+      let usedBackupId: string | null = null;
+
+      if (!totpOk) {
+        const bHash = hashBackupCode(totpCode);
+        const [backupRow] = await db
+          .select({ id: schema.totpBackupCodes.id })
+          .from(schema.totpBackupCodes)
+          .where(
+            and(
+              eq(schema.totpBackupCodes.userId, appUser.id),
+              eq(schema.totpBackupCodes.codeHash, bHash),
+              isNull(schema.totpBackupCodes.usedAt)
+            )
+          )
+          .limit(1);
+
+        if (backupRow) {
+          totpOk = true;
+          usedBackupId = backupRow.id;
+        }
+      }
+
+      if (!totpOk) {
+        await recordLoginHistory({
+          userId: appUser.id,
+          tenantId: appUser.role === "SUPER_ADMIN" ? null : appUser.tenantId || null,
+          ip: clientIp,
+          userAgent,
+          success: false,
+        });
+        const lockStatus = await recordUserFailedLoginByEmail(email);
+        if (lockStatus.locked) {
+          return NextResponse.json(
+            {
+              error: {
+                code: "ACCOUNT_LOCKED",
+                message: "Nhập sai mã 2FA quá 5 lần. Tài khoản tạm khoá 15 phút.",
+              },
+            },
+            { status: 429 }
+          );
+        }
+        return NextResponse.json(
+          {
+            error: {
+              code: "INVALID_TOTP_CODE",
+              message: "Mã xác thực 2 lớp (6 số) hoặc mã dự phòng không đúng.",
+            },
+          },
+          { status: 401 }
+        );
+      }
+
+      if (usedBackupId) {
+        await db
+          .update(schema.totpBackupCodes)
+          .set({ usedAt: new Date().toISOString() })
+          .where(eq(schema.totpBackupCodes.id, usedBackupId));
+      }
+    } else if (lockdownActive && appUser.role === "SUPER_ADMIN") {
+      return NextResponse.json(
+        {
+          error: {
+            code: "TOTP_REQUIRED_FOR_LOCKDOWN",
+            message:
+              "Hệ thống đang ở chế độ khoá khẩn cấp — Super Admin bắt buộc phải có 2FA để đăng nhập.",
+          },
+        },
+        { status: 403 }
+      );
+    }
+
+    // 3d. Check tenant status when user belongs to a tenant (§17.8)
     if (appUser.role !== "SUPER_ADMIN") {
       if (!appUser.tenantId) {
         return NextResponse.json(
@@ -309,6 +425,16 @@ export async function POST(request: NextRequest) {
       ip: clientIp,
     });
 
+    const totpStatus =
+      appUser.role === "SUPER_ADMIN"
+        ? getSuperAdmin2faStatus(appUser.createdAt, Boolean(appUser.totpEnabled))
+        : {
+            totpEnabled: Boolean(appUser.totpEnabled),
+            requiresSetupImmediately: false,
+            inGracePeriod: false,
+            graceEndsAt: null,
+          };
+
     const response = NextResponse.json(
       {
         user: {
@@ -318,7 +444,9 @@ export async function POST(request: NextRequest) {
           role: appUser.role,
           mustChangePassword: appUser.mustChangePassword,
           passwordChangedAt: appUser.passwordChangedAt,
+          totpEnabled: Boolean(appUser.totpEnabled),
         },
+        totpStatus,
         saasEnabled: isSaasEnabled(),
       },
       { status: 200 }

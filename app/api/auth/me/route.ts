@@ -7,6 +7,7 @@ import { getSystemSettings } from "@/lib/super/system-settings";
 import { normalizePhone } from "@/lib/registration/validation";
 import { logAudit } from "@/lib/audit/log";
 import { getClientIp } from "@/lib/security/rate-limit";
+import { getSuperAdmin2faStatus } from "@/lib/auth/totp";
 
 function buildProfileResponse(
   row: {
@@ -21,6 +22,7 @@ function buildProfileResponse(
     passwordChangedAt: string | null;
     lastLoginAt: string | null;
     createdAt: string;
+    totpEnabled?: boolean;
   },
   sessionId: string | null | undefined,
   passwordRemindDays: number
@@ -49,6 +51,11 @@ function buildProfileResponse(
     passwordExpiryWarning,
     passwordRemindDays,
     lastLoginAt: row.lastLoginAt,
+    totpEnabled: Boolean(row.totpEnabled),
+    totpStatus:
+      row.role === "SUPER_ADMIN"
+        ? getSuperAdmin2faStatus(row.createdAt, Boolean(row.totpEnabled))
+        : null,
     sessionId: sessionId ?? null,
   };
 }
@@ -69,6 +76,7 @@ export async function GET(request: NextRequest) {
         passwordChangedAt: schema.users.passwordChangedAt,
         lastLoginAt: schema.users.lastLoginAt,
         createdAt: schema.users.createdAt,
+        totpEnabled: schema.users.totpEnabled,
       })
       .from(schema.users)
       .where(eq(schema.users.id, ctx.userId))

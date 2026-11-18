@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminContext, requireRole, requireEventAccess } from "@/lib/auth/context";
-import { hardDeleteRegistration } from "@/lib/admin/registrations";
+import { softDeleteRegistration } from "@/lib/admin/registrations";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 
-// DELETE /api/admin/registrations/[id] — Hard delete registration (§12.4)
+// DELETE /api/admin/registrations/[id] — Soft delete registration into Trash (§28.5)
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -39,7 +39,7 @@ export async function DELETE(
       await requireEventAccess(ctx, reg.eventId, ["EVENT_MANAGER"]);
     }
 
-    const result = await hardDeleteRegistration(ctx.tenantId, ctx.userId, registrationId);
+    const result = await softDeleteRegistration(ctx.tenantId, ctx.userId, registrationId);
     return NextResponse.json(result);
   } catch (error: any) {
     const status = error.statusCode || 500;

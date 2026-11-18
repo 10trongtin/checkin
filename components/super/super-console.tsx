@@ -187,6 +187,7 @@ export function SuperConsole({
   const globalInputRef = useRef<HTMLInputElement | null>(null);
   const [auditFrom, setAuditFrom] = useState("");
   const [auditTo, setAuditTo] = useState("");
+  const [actionItemsCount, setActionItemsCount] = useState(0);
 
   const loadTenants = useCallback(async () => {
     setLoading(true);
@@ -787,6 +788,11 @@ export function SuperConsole({
                 <span aria-hidden>📊</span>
                 {!sidebarCollapsed && <span>Tổng quan</span>}
               </span>
+              {!sidebarCollapsed && actionItemsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                  {actionItemsCount}
+                </span>
+              )}
             </button>
 
             {/* 2. Khách thuê */}
@@ -1220,6 +1226,7 @@ export function SuperConsole({
               onRefresh={loadOverview}
               onNavigateTab={setActiveTab}
               onOpenCreateTenant={() => setCreateOpen(true)}
+              onActionItemsCount={setActionItemsCount}
             />
           )}
 
@@ -1609,6 +1616,165 @@ export function SuperConsole({
       )}
       {activeTab === "settings" && sysSettings && (
         <form onSubmit={handleSaveSystemSettings} className="space-y-6">
+          {/* U6-3: Cài đặt nhanh (§28.3) */}
+          <div
+            data-testid="super-quick-settings-panel"
+            className="bg-white rounded-2xl border border-blue-200 p-6 space-y-4 shadow-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Cài đặt nhanh (Các thông số hay thay đổi)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Chỉnh nhanh các thông số hay dùng nhất và bấm Lưu 1 lần bên dưới; mọi thay đổi ghi Audit Log.
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                style={{ backgroundColor: "#0A2969" }}
+              >
+                {savingSettings ? "Đang lưu…" : "Lưu nhanh cấu hình"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <label className="block font-bold text-slate-800">Số ngày dùng thử (trialDays)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={sysSettings.operational.trialDays ?? 14}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      operational: {
+                        ...sysSettings.operational,
+                        trialDays: Number(e.target.value || 14),
+                      },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                />
+                <span className="text-[11px] text-slate-500 block">Mặc định 14 ngày · Link: Mục 5.4</span>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <label className="block font-bold text-slate-800">Ngưỡng hoàn tiền duyệt kép (VNĐ)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={sysSettings.operational.refundApprovalThreshold ?? 500000}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      operational: {
+                        ...sysSettings.operational,
+                        refundApprovalThreshold: Number(e.target.value || 0),
+                      },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                />
+                <span className="text-[11px] text-slate-500 block">Mặc định 500.000đ (Phase 2 billing)</span>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <div className="font-bold text-slate-800">Giá gói dịch vụ (VNĐ/tháng)</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {["STANDARD", "PREMIUM", "CUSTOM"].map((pk) => (
+                    <input
+                      key={pk}
+                      type="number"
+                      min={0}
+                      placeholder={pk}
+                      title={`Giá gói ${pk}`}
+                      value={sysSettings.operational.planPrices?.[pk] ?? ""}
+                      onChange={(e) =>
+                        setSysSettings({
+                          ...sysSettings,
+                          operational: {
+                            ...sysSettings.operational,
+                            planPrices: {
+                              ...(sysSettings.operational.planPrices || {}),
+                              [pk]: e.target.value === "" ? undefined : Number(e.target.value),
+                            },
+                          },
+                        })
+                      }
+                      className="h-8 px-2 rounded border border-slate-300 bg-white text-[11px]"
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("plans")}
+                  className="text-[11px] text-blue-900 font-semibold hover:underline cursor-pointer"
+                >
+                  Mở trang Gói dịch vụ →
+                </button>
+              </div>
+
+              <label className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 cursor-pointer">
+                <div>
+                  <div className="font-bold text-slate-800">Đẩy dữ liệu ngoài (dataPushEnabled)</div>
+                  <div className="text-[11px] text-slate-500">Công tắc tổng toàn hệ thống (§25.8)</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={sysSettings.operational.dataPushEnabled !== false}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      operational: {
+                        ...sysSettings.operational,
+                        dataPushEnabled: e.target.checked,
+                      },
+                    })
+                  }
+                />
+              </label>
+
+              <label className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 cursor-pointer">
+                <div>
+                  <div className="font-bold text-slate-800">Chế độ bảo trì (maintenanceMode)</div>
+                  <div className="text-[11px] text-slate-500">Tạm bảo trì nền tảng</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(sysSettings.operational.maintenanceMode)}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      operational: {
+                        ...sysSettings.operational,
+                        maintenanceMode: e.target.checked,
+                      },
+                    })
+                  }
+                />
+              </label>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-slate-800">Khoá khẩn cấp (Lockdown)</div>
+                  <div className="text-[11px] font-semibold text-slate-600">
+                    {sysSettings.operational.lockdownEnabled ? "ĐANG BẬT" : "Đang tắt"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("compliance")}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-blue-900 hover:bg-slate-100 cursor-pointer"
+                >
+                  {sysSettings.operational.lockdownEnabled ? "Tắt Lockdown →" : "Quản lý →"}
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* Group 1: SaaS */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
             <h3 className="text-base font-bold text-slate-900">5.1. Cấu hình SaaS &amp; Subdomain</h3>

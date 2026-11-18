@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { eq, and, desc, asc, sql, inArray, or, ilike } from "drizzle-orm";
+import { eq, and, desc, asc, sql, inArray, or, ilike, isNull } from "drizzle-orm";
 import { logAudit } from "@/lib/audit/log";
 import { deleteFileFromStorage } from "@/lib/storage";
 import { getAdminContext, requireRole, requireEventAccess, type UserRole } from "@/lib/auth/context";
@@ -170,6 +170,68 @@ export async function hardDeleteRegistration(
 }
 
 /**
+ * Soft-deletes a registration into Trash (§28.5, API #51).
+ * Keeps row in DB with deletedAt + deletedBy for 30-day 1-click restore.
+ */
+export async function softDeleteRegistration(
+  tenantId: string,
+  actorUserId: string,
+  registrationId: string
+) {
+  const existing = await db
+    .select()
+    .from(schema.registrations)
+    .where(
+      and(
+        eq(schema.registrations.id, registrationId),
+        eq(schema.registrations.tenantId, tenantId),
+        isNull(schema.registrations.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (existing.length === 0) {
+    const error: any = new Error("Không tìm thấy hồ sơ đăng ký để xoá");
+    error.statusCode = 404;
+    error.code = "REGISTRATION_NOT_FOUND";
+    throw error;
+  }
+
+  const reg = existing[0];
+  const nowIso = new Date().toISOString();
+
+  await db
+    .update(schema.registrations)
+    .set({
+      deletedAt: nowIso,
+      deletedBy: actorUserId,
+      updatedAt: nowIso,
+    })
+    .where(
+      and(
+        eq(schema.registrations.id, registrationId),
+        eq(schema.registrations.tenantId, tenantId)
+      )
+    );
+
+  await logAudit({
+    tenantId,
+    actorUserId,
+    action: "registration.soft_delete",
+    entityType: "registration",
+    entityId: registrationId,
+    detail: {
+      fullName: reg.fullName,
+      ticketCode: reg.ticketCode || null,
+      eventId: reg.eventId,
+      deletedAt: nowIso,
+    },
+  });
+
+  return { success: true, softDeleted: true, deletedAt: nowIso };
+}
+
+/**
  * API #11: Paginated list of registrations for an event (§9.3, §11).
  * ADMIN / EVENT_MANAGER / VIEWER receive full phone/email;
  * RECEPTIONIST receives masked last 3 digits phone & masked email.
@@ -203,6 +265,7 @@ export async function listEventRegistrations(params: {
   const conditions: any[] = [
     eq(schema.registrations.tenantId, tenantId),
     eq(schema.registrations.eventId, eventId),
+    isNull(schema.registrations.deletedAt),
   ];
 
   if (agencyId) {

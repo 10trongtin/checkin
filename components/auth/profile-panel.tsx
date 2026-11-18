@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { formatVietnamTimestamp } from "@/lib/format/datetime";
+import { TotpSettingsCard } from "./totp-settings-card";
 
 interface ProfileUser {
   userId: string;
@@ -19,6 +20,13 @@ interface ProfileUser {
   passwordExpiryWarning: boolean;
   passwordRemindDays: number;
   lastLoginAt: string | null;
+  totpEnabled?: boolean;
+  totpStatus?: {
+    totpEnabled: boolean;
+    requiresSetupImmediately: boolean;
+    inGracePeriod: boolean;
+    graceEndsAt: string | null;
+  } | null;
   sessionId: string | null;
 }
 
@@ -630,6 +638,20 @@ export function ProfilePanel({ backHref = "/admin/events" }: { backHref?: string
           </div>
         )}
       </div>
+
+      {/* Block 2b: 2FA (TOTP) (§28.4) */}
+      {(user.role === "SUPER_ADMIN" || user.role === "ADMIN") && (
+        <TotpSettingsCard
+          role={user.role}
+          initialEnabled={Boolean(user.totpEnabled)}
+          requiresSetupImmediately={user.totpStatus?.requiresSetupImmediately}
+          inGracePeriod={user.totpStatus?.inGracePeriod}
+          graceEndsAt={user.totpStatus?.graceEndsAt}
+          onStatusChanged={(next) => {
+            setUser((prev) => (prev ? { ...prev, totpEnabled: next } : prev));
+          }}
+        />
+      )}
     </div>
   );
 }

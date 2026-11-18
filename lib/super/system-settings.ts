@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
@@ -20,11 +20,28 @@ export interface SystemSecurityPolicy {
   passwordRemindDays: number;
 }
 
+export interface EventTierPriceConfig {
+  key: string;
+  label: string;
+  maxGuests: number;
+  priceVnd: number;
+  enabled: boolean;
+}
+
 export interface SystemOperationalDefaults {
   defaultLcdWelcomeSeconds: number;
   defaultTicketExpiresHoursAfterEnd: number;
   maintenanceMode: boolean;
+  maintenanceMessage: string | null;
   dataPushEnabled: boolean;
+  lockdownEnabled: boolean;
+  lockdownReason: string | null;
+  lockdownUpdatedAt: string | null;
+  lockdownUpdatedBy: string | null;
+  trialDays: number;
+  planPrices: Record<string, number>;
+  eventTierPrices: EventTierPriceConfig[];
+  refundApprovalThreshold: number;
 }
 
 export interface SystemBrandingDefaults {
@@ -67,7 +84,16 @@ const DEFAULT_OPERATIONAL_DEFAULTS: SystemOperationalDefaults = {
   defaultLcdWelcomeSeconds: 10,
   defaultTicketExpiresHoursAfterEnd: 12,
   maintenanceMode: false,
+  maintenanceMessage: null,
   dataPushEnabled: true,
+  lockdownEnabled: false,
+  lockdownReason: null,
+  lockdownUpdatedAt: null,
+  lockdownUpdatedBy: null,
+  trialDays: 14,
+  planPrices: {},
+  eventTierPrices: [],
+  refundApprovalThreshold: 500000,
 };
 
 const DEFAULT_SYSTEM_BRANDING: SystemBrandingDefaults = {
@@ -204,10 +230,43 @@ function normalizeStoredState(row: {
       maintenanceMode: Boolean(
         ops.maintenanceMode ?? DEFAULT_OPERATIONAL_DEFAULTS.maintenanceMode
       ),
+      maintenanceMessage:
+        typeof ops.maintenanceMessage === "string" && ops.maintenanceMessage.trim()
+          ? ops.maintenanceMessage.trim()
+          : null,
       dataPushEnabled:
         ops.dataPushEnabled !== undefined
           ? Boolean(ops.dataPushEnabled)
           : DEFAULT_OPERATIONAL_DEFAULTS.dataPushEnabled,
+      lockdownEnabled: Boolean(ops.lockdownEnabled ?? false),
+      lockdownReason:
+        typeof ops.lockdownReason === "string" && ops.lockdownReason.trim()
+          ? ops.lockdownReason.trim()
+          : null,
+      lockdownUpdatedAt:
+        typeof ops.lockdownUpdatedAt === "string" ? ops.lockdownUpdatedAt : null,
+      lockdownUpdatedBy:
+        typeof ops.lockdownUpdatedBy === "string" ? ops.lockdownUpdatedBy : null,
+      trialDays: Math.max(
+        1,
+        Math.floor(Number(ops.trialDays ?? DEFAULT_OPERATIONAL_DEFAULTS.trialDays))
+      ),
+      planPrices:
+        ops.planPrices && typeof ops.planPrices === "object"
+          ? (ops.planPrices as Record<string, number>)
+          : {},
+      eventTierPrices: Array.isArray(ops.eventTierPrices)
+        ? (ops.eventTierPrices as EventTierPriceConfig[])
+        : [],
+      refundApprovalThreshold: Math.max(
+        0,
+        Math.floor(
+          Number(
+            ops.refundApprovalThreshold ??
+              DEFAULT_OPERATIONAL_DEFAULTS.refundApprovalThreshold
+          )
+        )
+      ),
     },
     systemEmailTemplates:
       row.systemEmailTemplates && typeof row.systemEmailTemplates === "object"
@@ -311,6 +370,92 @@ export async function isSystemDataPushEnabled(): Promise<boolean> {
   return settings.operational.dataPushEnabled !== false;
 }
 
+export async function isSystemLockdownEnabled(): Promise<boolean> {
+  const settings = await getSystemSettings();
+  return settings.operational.lockdownEnabled === true;
+}
+
+export async function getSystemLockdownState() {
+  const settings = await getSystemSettings();
+  return {
+    enabled: settings.operational.lockdownEnabled === true,
+    reason: settings.operational.lockdownReason || null,
+    updatedAt: settings.operational.lockdownUpdatedAt || null,
+    updatedBy: settings.operational.lockdownUpdatedBy || null,
+    maintenanceMode: settings.operational.maintenanceMode === true,
+    maintenanceMessage: settings.operational.maintenanceMessage || null,
+  };
+}
+
+export async function setSystemLockdown(params: {
+  actorUserId: string;
+  enabled: boolean;
+  reason: string;
+  keepSessionId?: string | null;
+  ip?: string | null;
+}) {
+  const cleanReason = typeof params.reason === "string" ? params.reason.trim() : "";
+  if (!cleanReason || cleanReason.length < 3) {
+    const err: any = new Error("Vui lòng nhập lý do bật/tắt khoá khẩn cấp (tối thiểu 3 ký tự).");
+    err.statusCode = 422;
+    err.code = "REASON_REQUIRED";
+    throw err;
+  }
+
+  const nowIso = new Date().toISOString();
+  const updated = await updateSystemSettings(
+    params.actorUserId,
+    {
+      operational: {
+        lockdownEnabled: params.enabled,
+        lockdownReason: cleanReason,
+        lockdownUpdatedAt: nowIso,
+        lockdownUpdatedBy: params.actorUserId,
+      },
+    },
+    params.ip
+  );
+
+  let revokedSessionsCount = 0;
+  if (params.enabled) {
+    const conditions = [isNull(schema.userSessions.revokedAt)];
+    if (params.keepSessionId) {
+      conditions.push(ne(schema.userSessions.id, params.keepSessionId));
+    }
+    const revoked = await db
+      .update(schema.userSessions)
+      .set({
+        revokedAt: nowIso,
+        revokeReason: "SYSTEM_LOCKDOWN",
+      })
+      .where(and(...conditions))
+      .returning({ id: schema.userSessions.id });
+    revokedSessionsCount = revoked.length;
+  }
+
+  await logAudit({
+    tenantId: null,
+    actorUserId: params.actorUserId,
+    action: params.enabled ? "system.lockdown.on" : "system.lockdown.off",
+    entityType: "system_config",
+    entityId: null,
+    detail: {
+      enabled: params.enabled,
+      reason: cleanReason,
+      revokedSessionsCount,
+    },
+    ip: params.ip,
+  });
+
+  return {
+    enabled: updated.operational.lockdownEnabled,
+    reason: updated.operational.lockdownReason,
+    updatedAt: updated.operational.lockdownUpdatedAt,
+    updatedBy: updated.operational.lockdownUpdatedBy,
+    revokedSessionsCount,
+  };
+}
+
 export interface UpdateSystemSettingsInput {
   saas?: {
     allowNewTenantCustomDomains?: boolean;
@@ -401,10 +546,48 @@ export async function updateSystemSettings(
       input.operational?.maintenanceMode !== undefined
         ? Boolean(input.operational.maintenanceMode)
         : before.operational.maintenanceMode,
+    maintenanceMessage:
+      input.operational?.maintenanceMessage !== undefined
+        ? input.operational.maintenanceMessage?.trim() || null
+        : before.operational.maintenanceMessage,
     dataPushEnabled:
       input.operational?.dataPushEnabled !== undefined
         ? Boolean(input.operational.dataPushEnabled)
         : before.operational.dataPushEnabled,
+    lockdownEnabled:
+      input.operational?.lockdownEnabled !== undefined
+        ? Boolean(input.operational.lockdownEnabled)
+        : before.operational.lockdownEnabled,
+    lockdownReason:
+      input.operational?.lockdownReason !== undefined
+        ? input.operational.lockdownReason?.trim() || null
+        : before.operational.lockdownReason,
+    lockdownUpdatedAt:
+      input.operational?.lockdownUpdatedAt !== undefined
+        ? input.operational.lockdownUpdatedAt
+        : before.operational.lockdownUpdatedAt,
+    lockdownUpdatedBy:
+      input.operational?.lockdownUpdatedBy !== undefined
+        ? input.operational.lockdownUpdatedBy
+        : before.operational.lockdownUpdatedBy,
+    trialDays:
+      input.operational?.trialDays !== undefined
+        ? Math.max(1, Math.floor(Number(input.operational.trialDays)))
+        : before.operational.trialDays,
+    planPrices:
+      input.operational?.planPrices !== undefined &&
+      typeof input.operational.planPrices === "object"
+        ? input.operational.planPrices
+        : before.operational.planPrices,
+    eventTierPrices:
+      input.operational?.eventTierPrices !== undefined &&
+      Array.isArray(input.operational.eventTierPrices)
+        ? input.operational.eventTierPrices
+        : before.operational.eventTierPrices,
+    refundApprovalThreshold:
+      input.operational?.refundApprovalThreshold !== undefined
+        ? Math.max(0, Math.floor(Number(input.operational.refundApprovalThreshold)))
+        : before.operational.refundApprovalThreshold,
   };
 
   const nextTemplates =

@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, inArray, ne, or } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { getAccessibleTenantEventIds } from "./overview";
@@ -14,9 +14,18 @@ export interface TenantSearchResultItem {
 
 const MAX_RESULTS = 8;
 
+function normalizePhoneSearchPrefix(raw: string): string | null {
+  const digits = raw.replace(/[\s\-.()]/g, "");
+  if (!/^\+?\d{3,}$/.test(digits)) return null;
+  if (digits.startsWith("+84")) return `0${digits.slice(3)}`;
+  if (digits.startsWith("84") && digits.length >= 4) return `0${digits.slice(2)}`;
+  return digits;
+}
+
 /**
- * Tenant-scoped Ctrl+K Global Search (§18.17).
- * Strictly filters by ctx.tenantId, excludes DELETED events, respects non-ADMIN event_assignments,
+ * Tenant-scoped Ctrl+K Global Search (§18.17, §28.2).
+ * Strictly filters by ctx.tenantId, excludes DELETED events & soft-deleted registrations,
+ * respects non-ADMIN event_assignments, never exposes full guest phone/email in suggestions,
  * and caps output to at most 8 single-line items.
  */
 export async function searchTenantPortal(
@@ -26,8 +35,9 @@ export async function searchTenantPortal(
   query: string
 ): Promise<TenantSearchResultItem[]> {
   const q = query.trim();
-  if (!q) return [];
+  if (q.length < 3) return [];
   const pattern = `%${q}%`;
+  const phonePrefix = normalizePhoneSearchPrefix(q);
 
   const assignedIds = await getAccessibleTenantEventIds(tenantId, userId, role);
 
@@ -44,14 +54,20 @@ export async function searchTenantPortal(
     eventConditions.push(inArray(schema.events.id, assignedIds));
   }
 
+  const regOrConditions: any[] = [
+    ilike(schema.registrations.fullName, pattern),
+    eq(sql`upper(${schema.registrations.ticketCode})`, q.toUpperCase()),
+    ilike(schema.registrations.email, pattern),
+  ];
+  if (phonePrefix) {
+    regOrConditions.push(ilike(schema.registrations.phone, `${phonePrefix}%`));
+  }
+
   const regConditions = [
     eq(schema.registrations.tenantId, tenantId),
+    isNull(schema.registrations.deletedAt),
     ne(schema.events.status, "DELETED"),
-    or(
-      ilike(schema.registrations.fullName, pattern),
-      ilike(schema.registrations.ticketCode, pattern),
-      ilike(schema.registrations.phone, pattern)
-    ),
+    or(...regOrConditions),
   ];
   if (assignedIds !== null && assignedIds.length > 0) {
     regConditions.push(inArray(schema.registrations.eventId, assignedIds));
@@ -129,7 +145,7 @@ export async function searchTenantPortal(
       type: "REGISTRATION",
       typeLabel: "Khách",
       label: r.fullName,
-      subtitle: `${r.ticketCode || r.phone} • ${r.eventName}`,
+      subtitle: `${r.ticketCode || "Chưa cấp vé"} • ${r.eventName}`,
       href: `/admin/events/${r.eventId}/registrations?search=${encodeURIComponent(queryTerm)}`,
     });
   }
