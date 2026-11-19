@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { escapeHtml } from "@/lib/email/composer";
-import { resolveEmailSettings, sendEmailWithProvider } from "@/lib/email/service";
+import { dispatchSystemEmail } from "@/lib/email/system-dispatch";
 import { getPrimaryAdminBaseUrl } from "@/lib/saas/config";
 import { getSystemSettings } from "@/lib/super/system-settings";
 import { getSupabaseServiceClient } from "@/lib/auth/supabase";
@@ -195,7 +195,6 @@ export async function sendUserInviteEmail(params: {
   const adminBase = getPrimaryAdminBaseUrl();
   const actionUrl = `${adminBase}/reset-password?token=${encodeURIComponent(token.rawToken)}&mode=invite`;
 
-  const sysEmail = await resolveEmailSettings(null);
   const templates = (settings.systemEmailTemplates || {}) as Record<string, any>;
   const customSubject =
     typeof templates.inviteSubject === "string" && templates.inviteSubject.trim()
@@ -226,18 +225,16 @@ export async function sendUserInviteEmail(params: {
 
   const text = `Xin chào ${params.name}. Đặt mật khẩu cho ${orgLabel} (hết hạn sau ${ttlHours} giờ): ${actionUrl}`;
 
-  const sentRes = await sendEmailWithProvider(
-    {
-      to: params.email,
-      fromName: sysEmail.fromName,
-      fromEmail: sysEmail.fromEmail,
-      replyTo: sysEmail.replyTo || undefined,
-      subject,
-      html,
-      text,
-    },
-    sysEmail
-  );
+  const dispatchRes = await dispatchSystemEmail({
+    kind: "SYSTEM_CRITICAL",
+    template: "USER_INVITE",
+    toEmail: params.email,
+    subject,
+    html,
+    text,
+    strictSystemConfig: false,
+  });
+  const sentRes = dispatchRes.result;
 
   if (!sentRes.success) {
     await db
@@ -300,7 +297,6 @@ export async function sendPasswordResetEmail(params: {
   const adminBase = getPrimaryAdminBaseUrl();
   const actionUrl = `${adminBase}/reset-password?token=${encodeURIComponent(token.rawToken)}&mode=reset`;
 
-  const sysEmail = await resolveEmailSettings(null);
   const templates = (settings.systemEmailTemplates || {}) as Record<string, any>;
   const customSubject =
     typeof templates.resetPasswordSubject === "string" && templates.resetPasswordSubject.trim()
@@ -318,18 +314,16 @@ export async function sendPasswordResetEmail(params: {
   </div>`;
   const text = `Đặt lại mật khẩu (hiệu lực ${ttlHours} giờ, dùng 1 lần): ${actionUrl}`;
 
-  const sentRes = await sendEmailWithProvider(
-    {
-      to: params.email,
-      fromName: sysEmail.fromName,
-      fromEmail: sysEmail.fromEmail,
-      replyTo: sysEmail.replyTo || undefined,
-      subject,
-      html,
-      text,
-    },
-    sysEmail
-  );
+  const dispatchRes = await dispatchSystemEmail({
+    kind: "SYSTEM_CRITICAL",
+    template: "PASSWORD_RESET",
+    toEmail: params.email,
+    subject,
+    html,
+    text,
+    strictSystemConfig: false,
+  });
+  const sentRes = dispatchRes.result;
 
   return {
     sent: sentRes.success,
@@ -360,7 +354,6 @@ export async function sendEmailChangeVerification(params: {
 
   const adminBase = getPrimaryAdminBaseUrl();
   const actionUrl = `${adminBase}/verify-email?token=${encodeURIComponent(token.rawToken)}`;
-  const sysEmail = await resolveEmailSettings(null);
 
   const subject = "Xác minh địa chỉ email đăng nhập mới — Picity Check-in";
   const html = `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
@@ -371,18 +364,16 @@ export async function sendEmailChangeVerification(params: {
   </div>`;
   const text = `Xác minh email mới ${params.targetEmail} tại: ${actionUrl}`;
 
-  const sentRes = await sendEmailWithProvider(
-    {
-      to: params.targetEmail,
-      fromName: sysEmail.fromName,
-      fromEmail: sysEmail.fromEmail,
-      replyTo: sysEmail.replyTo || undefined,
-      subject,
-      html,
-      text,
-    },
-    sysEmail
-  );
+  const dispatchRes = await dispatchSystemEmail({
+    kind: "SYSTEM_CRITICAL",
+    template: "EMAIL_CHANGE_VERIFY",
+    toEmail: params.targetEmail,
+    subject,
+    html,
+    text,
+    strictSystemConfig: false,
+  });
+  const sentRes = dispatchRes.result;
 
   return {
     sent: sentRes.success,

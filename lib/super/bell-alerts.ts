@@ -151,6 +151,21 @@ export function buildSuperBellAlerts(overview: any): SuperBellAlertItem[] {
     });
   }
 
+  // 9. System email missing/localhost/healthcheck failure -> mục Cấu hình (tab "settings") (C.11 / E-22)
+  if (typeof a.systemEmailHealthError === "string" && a.systemEmailHealthError.trim()) {
+    const checkedAt =
+      a.cronHealth?.systemEmailHealth?.checkedAt
+        ? formatVietnamTimestamp(a.cronHealth.systemEmailHealth.checkedAt)
+        : fallbackTimeLabel;
+    items.push({
+      id: `system-email-health:${a.systemEmailHealthError.slice(0, 48)}`,
+      severity: "error",
+      title: `Lỗi cấu hình Email hệ thống: ${a.systemEmailHealthError}`,
+      timeLabel: checkedAt,
+      action: { kind: "tab", tab: "settings" },
+    });
+  }
+
   return items;
 }
 
@@ -176,7 +191,10 @@ export function computeSuperSidebarAlertCounts(
       tenants += 1;
     } else if (item.action.kind === "tab" && item.action.tab === "accounts") {
       accounts += 1;
-    } else if (item.action.kind === "tab" && item.action.tab === "ops") {
+    } else if (
+      item.action.kind === "tab" &&
+      (item.action.tab === "ops" || item.action.tab === "settings")
+    ) {
       system += 1;
     }
   }

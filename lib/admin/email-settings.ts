@@ -1,15 +1,20 @@
+import crypto from "node:crypto";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { eq, and, ne } from "drizzle-orm";
 import { encryptSecret } from "@/lib/crypto/encryption";
 import { logAudit } from "@/lib/audit/log";
 import {
+  assertSafeEmailServerConfigInput,
   clearSenderDnsVerificationCache,
   doesEmailDomainMatchCustomHost,
   hasCustomEmailCredentials,
-  resolveEmailSettings,
+  resolveEmailRoute,
   sendEmailWithProvider,
 } from "@/lib/email/service";
+import type { CustomEmailStatus, EmailProviderType } from "@/lib/email/types";
+import type { SmtpDnsLookupFn } from "@/lib/email/providers/smtp-security";
+import type { SmtpTransportFactory } from "@/lib/email/providers/smtp";
 import { buildDefaultMapUrl, composeInvitationEmail, escapeHtml } from "@/lib/email/composer";
 import { renderInvitationCard } from "@/lib/ticket/render";
 import {
@@ -26,6 +31,85 @@ import {
   verifyEmailSenderDomainDns,
 } from "@/lib/saas/domains";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
+import { checkPersistentRateLimit } from "@/lib/security/db-rate-limit";
+import { formatVietnamTimestamp } from "@/lib/format/datetime";
+import {
+  DEFAULT_EMAIL_POLICY_SEED,
+  getEffectiveEmailPolicy,
+} from "@/lib/super/system-settings";
+import {
+  type PasswordVerifierFn,
+  verifyAdminReauthForEmailChange,
+} from "./email-reauth";
+
+export interface EmailProviderPreset {
+  key: string;
+  label: string;
+  providerType: "SMTP" | "BREVO" | "RESEND" | "SENDGRID" | "SES";
+  smtpHost?: string;
+  smtpPort?: number;
+  hint: string;
+}
+
+export const CUSTOM_EMAIL_PRESETS: EmailProviderPreset[] = [
+  {
+    key: "GMAIL_WORKSPACE",
+    label: "Google Workspace (Gmail công ty)",
+    providerType: "SMTP",
+    smtpHost: "smtp.gmail.com",
+    smtpPort: 587,
+    hint: "Dùng Mật khẩu ứng dụng (App Password) của tài khoản Google Workspace.",
+  },
+  {
+    key: "MICROSOFT_365",
+    label: "Microsoft 365 / Outlook doanh nghiệp",
+    providerType: "SMTP",
+    smtpHost: "smtp.office365.com",
+    smtpPort: 587,
+    hint: "Bật Authenticated SMTP trong Microsoft 365 Admin Center.",
+  },
+  {
+    key: "ZOHO",
+    label: "Zoho Mail",
+    providerType: "SMTP",
+    smtpHost: "smtp.zoho.com",
+    smtpPort: 465,
+    hint: "Dùng App Password Zoho Mail với cổng bảo mật 465.",
+  },
+  {
+    key: "BREVO",
+    label: "Brevo",
+    providerType: "BREVO",
+    hint: "Nhập API key từ tài khoản Brevo của tổ chức.",
+  },
+  {
+    key: "RESEND",
+    label: "Resend",
+    providerType: "RESEND",
+    hint: "Nhập API key từ tài khoản Resend đã xác thực tên miền gửi.",
+  },
+  {
+    key: "SENDGRID",
+    label: "SendGrid",
+    providerType: "SENDGRID",
+    hint: "Nhập API key có quyền Mail Send từ SendGrid.",
+  },
+  {
+    key: "SES",
+    label: "Amazon SES",
+    providerType: "SES",
+    smtpHost: "email-smtp.ap-southeast-1.amazonaws.com",
+    smtpPort: 465,
+    hint: "Chọn máy chủ SES theo vùng hợp lệ và thông tin SMTP SES.",
+  },
+  {
+    key: "CUSTOM_SMTP",
+    label: "Tự nhập máy chủ gửi thư riêng",
+    providerType: "SMTP",
+    smtpPort: 587,
+    hint: "Chỉ hỗ trợ cổng bảo mật 465, 587 hoặc 2525 có mã hoá TLS/STARTTLS.",
+  },
+];
 
 export interface DomainEmailDnsRecord {
   key: "SPF" | "DKIM" | "DMARC";
@@ -83,6 +167,12 @@ export interface AdminEmailSettingsView {
   hasTenantCredentials: boolean;
   systemFallbackActive: boolean;
   effectiveFromEmail: string;
+  customEmailStatus: CustomEmailStatus;
+  customEmailStatusLabel: string;
+  customEmailVerifiedAt: string | null;
+  customEmailFailStreak: number;
+  customEmailLastErrorAt: string | null;
+  fallbackToSystem: boolean;
   domainEmailConfigs: DomainEmailConfigView[];
   previewDnsRecords: DomainEmailDnsRecord[];
 }
@@ -97,6 +187,10 @@ export interface UpdateEmailSettingsInput {
   smtpUser?: string | null;
   smtpPass?: string;
   apiKey?: string;
+  fallbackToSystem?: boolean;
+  customEmailModeEnabled?: boolean; // explicit OFF toggle -> sets customEmailStatus = "OFF"
+  currentPassword?: string;
+  totpCode?: string;
   invitationSubject?: string;
   invitationBodyHtml?: string;
   reminderSubject?: string;
@@ -105,6 +199,35 @@ export interface UpdateEmailSettingsInput {
   thankYouBodyHtml?: string | null;
   eventDomainId?: string;
   removeDomainEmailId?: string;
+}
+
+export interface UpdateEmailSettingsOptions {
+  requireReauth?: boolean;
+  ip?: string | null;
+  dnsLookup?: SmtpDnsLookupFn;
+  passwordVerifier?: PasswordVerifierFn;
+  notifyAdmins?: boolean;
+}
+
+export function buildBuyerEmailStatusLabel(params: {
+  customEmailServerEnabled: boolean;
+  hasTenantCredentials: boolean;
+  customEmailStatus: CustomEmailStatus;
+  customEmailVerifiedAt?: string | null;
+}): string {
+  if (!params.customEmailServerEnabled || params.customEmailStatus === "OFF" || !params.hasTenantCredentials) {
+    return "Đang gửi bằng email hệ thống";
+  }
+  if (params.customEmailStatus === "ACTIVE") {
+    const timeLabel = params.customEmailVerifiedAt
+      ? formatVietnamTimestamp(params.customEmailVerifiedAt)
+      : "vừa xong";
+    return `Đang gửi bằng email của bạn (đã kiểm tra lúc ${timeLabel})`;
+  }
+  if (params.customEmailStatus === "DEGRADED") {
+    return "Email của bạn gặp lỗi — đang tự gửi qua hệ thống";
+  }
+  return "Chưa kiểm tra xong";
 }
 
 export function buildEmailDnsInstructions(
@@ -157,6 +280,85 @@ function getRootSenderDomainFromHost(hostname: string): string {
   return extractRootDomain(hostname);
 }
 
+async function notifyAllTenantAdminsOfEmailChange(params: {
+  tenantId: string;
+  actorUserId: string;
+  changedFields: string[];
+}) {
+  const [tenantRow, admins] = await Promise.all([
+    db
+      .select({ name: schema.tenants.name })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, params.tenantId))
+      .limit(1)
+      .then((r) => r[0] || null),
+    db
+      .select({ id: schema.users.id, email: schema.users.email, name: schema.users.name })
+      .from(schema.users)
+      .where(
+        and(
+          eq(schema.users.tenantId, params.tenantId),
+          eq(schema.users.role, "ADMIN"),
+          eq(schema.users.isActive, true)
+        )
+      ),
+  ]);
+
+  if (admins.length === 0) return;
+
+  const routed = await resolveEmailRoute("SYSTEM_NOTICE", null, null);
+  const nowIso = new Date().toISOString();
+  const vnTime = formatVietnamTimestamp(nowIso);
+  const orgName = tenantRow?.name || "Tổ chức của bạn";
+  const subject = `[Thông báo bảo mật] Cấu hình email riêng vừa được thay đổi — ${orgName}`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:20px;color:#0f172a">
+    <h2 style="color:#0A2969;margin-top:0">Thông báo thay đổi cấu hình email riêng</h2>
+    <p>Cấu hình email riêng của <strong>${escapeHtml(orgName)}</strong> vừa được đổi lúc <strong>${escapeHtml(vnTime)}</strong>.</p>
+    <p>Nếu không phải bạn thực hiện thao tác này, hãy đổi mật khẩu ngay và kiểm tra lại tài khoản quản trị.</p>
+  </div>`;
+  const text = `Cấu hình email riêng của ${orgName} vừa được đổi lúc ${vnTime}, nếu không phải bạn hãy đổi mật khẩu ngay.`;
+
+  for (const admin of admins) {
+    if (!admin.email) continue;
+    const recipient = admin.email.trim().toLowerCase();
+    const res = await sendEmailWithProvider(
+      {
+        to: recipient,
+        fromName: routed.from.name,
+        fromEmail: routed.from.email,
+        replyTo: routed.from.replyTo || undefined,
+        subject,
+        html,
+        text,
+      },
+      routed.credentials
+    ).catch((err: any) => ({
+      success: false,
+      errorMessage: err?.message || "Lỗi gửi thông báo bảo mật",
+      provider: routed.credentials.providerType,
+      fromDomain: routed.credentials.fromDomain,
+    }));
+
+    const sentAtIso = new Date().toISOString();
+    await db
+      .insert(schema.systemEmailLogs)
+      .values({
+        scope: "SYSTEM",
+        kind: "NOTICE",
+        route: "SYSTEM",
+        tenantId: params.tenantId,
+        template: "CUSTOM_EMAIL_SETTINGS_CHANGED",
+        toEmail: recipient,
+        status: res.success ? "SENT" : "FAILED",
+        sentAt: res.success ? sentAtIso : null,
+        error: res.success ? null : res.errorMessage || "Lỗi gửi thông báo",
+        idempotencyKey: `email-change-notice:${params.tenantId}:${admin.id}:${crypto.randomUUID()}`,
+        createdAt: sentAtIso,
+      })
+      .catch(() => {});
+  }
+}
+
 /**
  * Gets or creates tenant email settings (§10.5, §10.6, API #15).
  */
@@ -164,6 +366,8 @@ export async function getTenantEmailSettings(
   tenantId: string,
   options?: { checkDns?: boolean; dnsAdapter?: DnsLookupAdapter }
 ): Promise<AdminEmailSettingsView> {
+  const emailPolicy = await getEffectiveEmailPolicy().catch(() => DEFAULT_EMAIL_POLICY_SEED);
+
   const list = await db
     .select()
     .from(schema.emailSettings)
@@ -177,7 +381,6 @@ export async function getTenantEmailSettings(
 
   let record = list[0];
   if (!record) {
-    // Create default Level 1 email settings
     const [created] = await db
       .insert(schema.emailSettings)
       .values({
@@ -187,6 +390,8 @@ export async function getTenantEmailSettings(
         fromName: "Ban Tổ Chức Picity",
         fromEmail: "ve-moi@picity.vn",
         replyTo: "hotro@picity.vn",
+        customEmailStatus: "OFF",
+        fallbackToSystem: emailPolicy.defaultFallbackToSystem,
         invitationSubject: "Thiệp mời: {{eventName}} — Mã vé {{ticketCode}}",
         invitationBodyHtml:
           "<p>Ban tổ chức trân trọng kính mời Quý khách tham dự sự kiện <strong>{{eventName}}</strong>.</p>",
@@ -198,7 +403,6 @@ export async function getTenantEmailSettings(
     record = created;
   }
 
-  // Load tenant custom domains and any DOMAIN-scoped email settings (§10.6)
   const customDomains = await db
     .select({
       id: schema.eventDomains.id,
@@ -303,12 +507,23 @@ export async function getTenantEmailSettings(
 
   const { featureFlags } = await getTenantPlanLimits(tenantId);
   const hasTenantCredentials = hasCustomEmailCredentials(record);
-  const resolvedPreview = await resolveEmailSettings(tenantId, null, {
+  const routedPreview = await resolveEmailRoute("EVENT", tenantId, null, {
     dnsAdapter: options?.dnsAdapter,
   }).catch(() => null);
+
+  const customEmailStatus = (record.customEmailStatus || "OFF") as CustomEmailStatus;
   const systemFallbackActive =
-    !featureFlags.customEmailServerEnabled || !hasTenantCredentials;
-  const effectiveFromEmail = resolvedPreview?.fromEmail || record.fromEmail;
+    !featureFlags.customEmailServerEnabled ||
+    !hasTenantCredentials ||
+    customEmailStatus !== "ACTIVE";
+  const effectiveFromEmail = routedPreview?.from.email || record.fromEmail;
+
+  const customEmailStatusLabel = buildBuyerEmailStatusLabel({
+    customEmailServerEnabled: featureFlags.customEmailServerEnabled,
+    hasTenantCredentials,
+    customEmailStatus,
+    customEmailVerifiedAt: record.customEmailVerifiedAt,
+  });
 
   return {
     id: record.id,
@@ -334,6 +549,12 @@ export async function getTenantEmailSettings(
     hasTenantCredentials,
     systemFallbackActive,
     effectiveFromEmail,
+    customEmailStatus,
+    customEmailStatusLabel,
+    customEmailVerifiedAt: record.customEmailVerifiedAt || null,
+    customEmailFailStreak: record.customEmailFailStreak ?? 0,
+    customEmailLastErrorAt: record.customEmailLastErrorAt || null,
+    fallbackToSystem: record.fallbackToSystem ?? true,
     domainEmailConfigs,
     previewDnsRecords: buildEmailDnsInstructions(""),
   };
@@ -341,11 +562,14 @@ export async function getTenantEmailSettings(
 
 /**
  * Updates tenant (or custom-domain Mức 2) email settings (§10.5, §10.6, API #15).
+ * Enforces SSRF/DNS/port checks (C.5), re-auth + 2FA (C.7), UNVERIFIED state reset (C.2),
+ * and notifies all tenant admins (E-10).
  */
 export async function updateTenantEmailSettings(
   tenantId: string,
   userId: string,
-  input: UpdateEmailSettingsInput
+  input: UpdateEmailSettingsInput,
+  options?: UpdateEmailSettingsOptions
 ): Promise<AdminEmailSettingsView> {
   const current = await getTenantEmailSettings(tenantId);
 
@@ -356,8 +580,12 @@ export async function updateTenantEmailSettings(
     input.smtpUser !== undefined ||
     (input.smtpPass !== undefined && input.smtpPass !== "") ||
     (input.apiKey !== undefined && input.apiKey !== "") ||
+    input.fallbackToSystem !== undefined ||
+    input.customEmailModeEnabled !== undefined ||
     (!input.eventDomainId && !input.removeDomainEmailId && input.fromEmail !== undefined);
 
+  // User decision 2026-11-19: Custom email is open to all packages uniformly;
+  // only gated when Super Admin explicitly disables feature_flags.customEmailServerEnabled.
   if (touchesCustomMailServer && !current.customEmailServerEnabled) {
     const error: any = new Error(
       "Tổ chức chưa được cấp quyền tự cấu hình máy chủ Email riêng (vui lòng liên hệ Super Admin để bật)."
@@ -365,6 +593,39 @@ export async function updateTenantEmailSettings(
     error.statusCode = 403;
     error.code = "FEATURE_DISABLED";
     throw error;
+  }
+
+  // Validate SSRF / DNS / port whitelist BEFORE saving (C.5 / E-05, E-06, E-07)
+  if (touchesCustomMailServer || input.eventDomainId) {
+    const nextProvider = input.providerType || (current.providerType as EmailProviderType);
+    const nextHost = input.smtpHost !== undefined ? input.smtpHost : current.smtpHost;
+    const nextPort = input.smtpPort !== undefined ? input.smtpPort : current.smtpPort;
+    if (
+      input.smtpHost !== undefined ||
+      input.smtpPort !== undefined ||
+      input.providerType === "SMTP" ||
+      input.providerType === "SES"
+    ) {
+      await assertSafeEmailServerConfigInput(
+        { providerType: nextProvider, smtpHost: nextHost, smtpPort: nextPort },
+        options?.dnsLookup
+      );
+    }
+  }
+
+  // C.7 / E-10: Require current password (+ 2FA if enabled) when modifying custom mail server settings
+  if (
+    touchesCustomMailServer &&
+    (options?.requireReauth ||
+      input.currentPassword !== undefined ||
+      input.totpCode !== undefined)
+  ) {
+    await verifyAdminReauthForEmailChange({
+      userId,
+      currentPassword: input.currentPassword,
+      totpCode: input.totpCode,
+      passwordVerifier: options?.passwordVerifier,
+    });
   }
 
   if (input.removeDomainEmailId) {
@@ -381,7 +642,6 @@ export async function updateTenantEmailSettings(
     return await getTenantEmailSettings(tenantId);
   }
 
-  // Validate 3 separate fields (§10.5)
   if (input.fromName !== undefined) {
     if (input.fromName.includes("\n") || input.fromName.includes("\r")) {
       const error: any = new Error("Tên hiển thị người gửi không được chứa ký tự xuống dòng");
@@ -521,24 +781,47 @@ export async function updateTenantEmailSettings(
     return await getTenantEmailSettings(tenantId, { checkDns: true });
   }
 
+  const changedCustomFields: string[] = [];
   const patchData: any = {
     updatedBy: userId,
     updatedAt: new Date().toISOString(),
   };
 
-  if (input.providerType) patchData.providerType = input.providerType;
+  if (input.providerType) {
+    patchData.providerType = input.providerType;
+    changedCustomFields.push("providerType");
+  }
   if (input.fromName) patchData.fromName = input.fromName.trim();
-  if (input.fromEmail) patchData.fromEmail = input.fromEmail.trim().toLowerCase();
+  if (input.fromEmail) {
+    patchData.fromEmail = input.fromEmail.trim().toLowerCase();
+    changedCustomFields.push("fromEmail");
+  }
   if (input.replyTo !== undefined) patchData.replyTo = input.replyTo ? input.replyTo.trim().toLowerCase() : null;
-  if (input.smtpHost !== undefined) patchData.smtpHost = input.smtpHost;
-  if (input.smtpPort !== undefined) patchData.smtpPort = input.smtpPort;
-  if (input.smtpUser !== undefined) patchData.smtpUser = input.smtpUser;
+  if (input.smtpHost !== undefined) {
+    patchData.smtpHost = input.smtpHost?.trim() || null;
+    changedCustomFields.push("smtpHost");
+  }
+  if (input.smtpPort !== undefined) {
+    patchData.smtpPort = input.smtpPort;
+    changedCustomFields.push("smtpPort");
+  }
+  if (input.smtpUser !== undefined) {
+    patchData.smtpUser = input.smtpUser?.trim() || null;
+    changedCustomFields.push("smtpUser");
+  }
 
   if (input.smtpPass) {
     patchData.smtpPassEncrypted = encryptSecret(input.smtpPass);
+    changedCustomFields.push("smtpPass");
   }
   if (input.apiKey) {
     patchData.apiKeyEncrypted = encryptSecret(input.apiKey);
+    changedCustomFields.push("apiKey");
+  }
+
+  if (input.fallbackToSystem !== undefined) {
+    patchData.fallbackToSystem = Boolean(input.fallbackToSystem);
+    changedCustomFields.push("fallbackToSystem");
   }
 
   if (input.invitationSubject) patchData.invitationSubject = input.invitationSubject;
@@ -548,10 +831,49 @@ export async function updateTenantEmailSettings(
   if (input.thankYouSubject !== undefined) patchData.thankYouSubject = input.thankYouSubject;
   if (input.thankYouBodyHtml !== undefined) patchData.thankYouBodyHtml = input.thankYouBodyHtml;
 
+  // C.2 / E-04: Editing any connection setting resets ACTIVE -> UNVERIFIED (or OFF if disabled)
+  const touchesConnectionFields = changedCustomFields.some((f) =>
+    ["providerType", "fromEmail", "smtpHost", "smtpPort", "smtpUser", "smtpPass", "apiKey"].includes(f)
+  );
+  if (input.customEmailModeEnabled === false) {
+    patchData.customEmailStatus = "OFF";
+    patchData.customEmailVerifiedAt = null;
+    patchData.customEmailFailStreak = 0;
+    changedCustomFields.push("customEmailModeEnabled");
+  } else if (touchesConnectionFields || input.customEmailModeEnabled === true) {
+    patchData.customEmailStatus = "UNVERIFIED";
+    patchData.customEmailVerifiedAt = null;
+    patchData.customEmailFailStreak = 0;
+  }
+
   await db
     .update(schema.emailSettings)
     .set(patchData)
     .where(eq(schema.emailSettings.id, current.id));
+
+  // C.7 / E-10: Audit (field names only — ZERO secret values) + Notify all tenant Admins via SYSTEM_NOTICE
+  if (touchesCustomMailServer && changedCustomFields.length > 0) {
+    await logAudit({
+      tenantId,
+      actorUserId: userId,
+      action: "email.settings.change",
+      entityType: "email_settings",
+      entityId: current.id,
+      detail: {
+        changedFields: changedCustomFields,
+        customEmailStatus: patchData.customEmailStatus || current.customEmailStatus,
+      },
+      ip: options?.ip ?? null,
+    });
+
+    if (options?.notifyAdmins !== false) {
+      await notifyAllTenantAdminsOfEmailChange({
+        tenantId,
+        actorUserId: userId,
+        changedFields: changedCustomFields,
+      }).catch(() => {});
+    }
+  }
 
   return await getTenantEmailSettings(tenantId);
 }
@@ -630,14 +952,20 @@ export interface TestSendEmailOptions {
   eventId?: string;
   eventName?: string;
   actorUserId?: string | null;
+  actorEmail?: string | null;
   sentBy?: "ADMIN" | "SYSTEM";
   ip?: string | null;
+  activateCustomOnSuccess?: boolean;
+  skipRateLimit?: boolean;
+  dnsLookup?: SmtpDnsLookupFn;
+  smtpTransportFactory?: SmtpTransportFactory;
+  enforceSmtpSecurityInTests?: boolean;
 }
 
 /**
- * Sends a test email to verify configuration (§10.5, API #15, BT-32).
- * When `options.eventId` is passed (e.g. Wizard Step 3), always persists a row in `email_logs`
- * (`SENT` or `FAILED`, `registrationId = null`) and records `email.test.send` in `audit_logs`.
+ * Sends a test email strictly to the logged-in Admin's own email (C.6 / E-09),
+ * enforces Super-Admin-configurable hourly rate limit per tenant (default 5/hr),
+ * validates SMTP SSRF/DNS/port/TLS (C.5), and promotes customEmailStatus = ACTIVE only on real success (C.2 / C.11).
  */
 export async function testSendEmail(
   tenantId: string,
@@ -650,12 +978,54 @@ export async function testSendEmail(
   emailLogId?: string;
   status?: "SENT" | "FAILED";
   provider?: string;
+  customEmailStatus?: CustomEmailStatus;
+  errorCode?: string;
+  statusCode?: number;
 }> {
-  if (!toEmail || !toEmail.includes("@")) {
-    return { success: false, message: "Địa chỉ email nhận không hợp lệ" };
+  const cleanToEmail = String(toEmail || "").trim().toLowerCase();
+  if (!cleanToEmail || !cleanToEmail.includes("@")) {
+    return {
+      success: false,
+      errorCode: "INVALID_EMAIL",
+      statusCode: 422,
+      message: "Địa chỉ email nhận không hợp lệ",
+    };
   }
 
-  let resolved: Awaited<ReturnType<typeof resolveEmailSettings>> | null = null;
+  // C.6 / E-09: Only allowed to send test emails to the logged-in Admin's own email address
+  if (options?.actorEmail) {
+    const cleanActor = options.actorEmail.trim().toLowerCase();
+    if (cleanToEmail !== cleanActor) {
+      return {
+        success: false,
+        errorCode: "TEST_EMAIL_SELF_ONLY",
+        statusCode: 403,
+        message: `Chỉ được gửi Email kiểm tra tới chính địa chỉ đăng nhập của bạn (${cleanActor}).`,
+      };
+    }
+  }
+
+  const emailPolicy = await getEffectiveEmailPolicy().catch(() => DEFAULT_EMAIL_POLICY_SEED);
+
+  // C.6 / E-09: Dynamic hourly rate limit per tenant (seed 5/hr/tenant from Super Admin config)
+  if (!options?.skipRateLimit) {
+    const limitResult = await checkPersistentRateLimit(
+      `email:test:${tenantId}`,
+      emailPolicy.testEmailMaxPerHourPerTenant,
+      3600
+    );
+    if (!limitResult.allowed) {
+      return {
+        success: false,
+        errorCode: "RATE_LIMITED",
+        statusCode: 429,
+        message: `Tổ chức đã đạt giới hạn tối đa ${emailPolicy.testEmailMaxPerHourPerTenant} lần gửi Email kiểm tra trong 1 giờ. Vui lòng thử lại sau.`,
+      };
+    }
+  }
+
+  let resolved: Awaited<ReturnType<typeof resolveEmailRoute>>["credentials"] | null = null;
+  let resolvedRoute: Awaited<ReturnType<typeof resolveEmailRoute>> | null = null;
   let result: {
     success: boolean;
     messageId?: string;
@@ -665,17 +1035,36 @@ export async function testSendEmail(
   } = { success: false, errorMessage: "Chưa thực hiện gửi email" };
 
   let subject = options?.eventName
-    ? `[Kiểm tra] Thiệp mời: ${options.eventName}`
-    : `[Kiểm tra] Thiệp mời kiểm tra cấu hình email Picity Check-in`;
+    ? `[Email kiểm tra] Thiệp mời: ${options.eventName}`
+    : `Email kiểm tra cấu hình gửi thư — Picity Check-in`;
 
   try {
-    resolved = await resolveEmailSettings(tenantId, eventDomainId, {
+    resolvedRoute = await resolveEmailRoute("EVENT", tenantId, eventDomainId, {
       forceFreshDnsCheck: true,
+      allowUnverifiedCustomPreview: Boolean(options?.activateCustomOnSuccess),
     });
+    resolved = resolvedRoute.credentials;
+
+    // Validate SMTP security on active/preview config before dispatching
+    if (resolved.providerType === "SMTP" || resolved.providerType === "SES") {
+      if (resolved.smtpHost && resolved.smtpHost.trim()) {
+        await assertSafeEmailServerConfigInput(
+          {
+            providerType: resolved.providerType,
+            smtpHost: resolved.smtpHost,
+            smtpPort: resolved.smtpPort,
+          },
+          options?.dnsLookup
+        );
+      }
+    }
+
     const levelLabel =
       resolved.level === "LEVEL_2"
         ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
-        : "Mức 1 — Gửi từ địa chỉ mặc định của hệ thống";
+        : resolvedRoute.route === "TENANT"
+          ? "Máy chủ Email riêng của tổ chức"
+          : "Mức 1 — Gửi từ địa chỉ mặc định của hệ thống";
 
     const [tenantRow] = await db
       .select({
@@ -788,7 +1177,7 @@ export async function testSendEmail(
         attendeeTypeName: "Khách",
       },
       pngBuffer,
-      `[Kiểm tra] Thiệp mời: {{eventName}} — Mã vé {{ticketCode}}`,
+      `Email kiểm tra — {{eventName}} ({{ticketCode}})`,
       resolved.invitationBodyHtml || undefined
     );
     subject = composed.subject;
@@ -799,16 +1188,21 @@ export async function testSendEmail(
 
     result = await sendEmailWithProvider(
       {
-        to: toEmail,
+        to: cleanToEmail,
         fromName: resolved.fromName,
         fromEmail: resolved.fromEmail,
         replyTo: resolved.replyTo || undefined,
         subject: composed.subject,
         html: `${testBannerHtml}${composed.html}`,
-        text: `[EMAIL KIỂM TRA CẤU HÌNH - ${resolved.fromName} <${resolved.fromEmail}>]\n\n${composed.text}`,
+        text: `[EMAIL KIỂM TRA - ${resolved.fromName} <${resolved.fromEmail}>]\n\n${composed.text}`,
         attachments: composed.attachments,
       },
-      resolved
+      resolved,
+      {
+        dnsLookup: options?.dnsLookup,
+        smtpTransportFactory: options?.smtpTransportFactory,
+        enforceSmtpSecurityInTests: options?.enforceSmtpSecurityInTests,
+      }
     );
   } catch (err: any) {
     result = {
@@ -832,8 +1226,10 @@ export async function testSendEmail(
           registrationId: null,
           eventId: options.eventId,
           type: "INVITATION",
-          toEmail,
+          toEmail: cleanToEmail,
           fromDomain: result.fromDomain || resolved?.fromDomain || null,
+          route: resolvedRoute?.route || "SYSTEM",
+          fallbackReason: resolvedRoute?.fallbackReason || null,
           subject,
           status: finalStatus,
           providerMessageId: result.messageId || null,
@@ -845,7 +1241,6 @@ export async function testSendEmail(
 
       emailLogId = insertedLog?.id;
     } catch (logErr: any) {
-      // Do not falsely report email test as cleanly logged if logging failed
       if (result.success) {
         return {
           success: false,
@@ -855,24 +1250,66 @@ export async function testSendEmail(
         };
       }
     }
+  }
 
+  if (options?.eventId || options?.actorUserId) {
     await logAudit({
       tenantId,
-      actorUserId: options.actorUserId ?? null,
+      actorUserId: options?.actorUserId ?? null,
       action: "email.test.send",
-      entityType: "event",
-      entityId: options.eventId,
+      entityType: options?.eventId ? "event" : "email_settings",
+      entityId: options?.eventId || tenantId,
       detail: {
-        toEmail,
+        toEmail: cleanToEmail,
         fromEmail: resolved?.fromEmail || null,
+        route: resolvedRoute?.route || "SYSTEM",
         providerType: result.provider || resolved?.providerType || null,
         level: resolved?.level || null,
         status: finalStatus,
         emailLogId: emailLogId || null,
         errorMessage: result.success ? null : result.errorMessage || "Lỗi nhà cung cấp email",
       },
-      ip: options.ip ?? null,
+      ip: options?.ip ?? null,
     });
+  }
+
+  let updatedCustomStatus: CustomEmailStatus | undefined;
+  // C.2 / C.11: Promote UNVERIFIED/DEGRADED -> ACTIVE ONLY when test send through TENANT custom config succeeded
+  if (
+    options?.activateCustomOnSuccess &&
+    resolvedRoute?.route === "TENANT"
+  ) {
+    if (result.success) {
+      await db
+        .update(schema.emailSettings)
+        .set({
+          customEmailStatus: "ACTIVE",
+          customEmailVerifiedAt: nowIso,
+          customEmailFailStreak: 0,
+          customEmailLastErrorAt: null,
+          updatedAt: nowIso,
+        })
+        .where(
+          and(
+            eq(schema.emailSettings.tenantId, tenantId),
+            eq(schema.emailSettings.scope, "TENANT")
+          )
+        );
+      updatedCustomStatus = "ACTIVE";
+    } else {
+      await db
+        .update(schema.emailSettings)
+        .set({
+          customEmailLastErrorAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .where(
+          and(
+            eq(schema.emailSettings.tenantId, tenantId),
+            eq(schema.emailSettings.scope, "TENANT")
+          )
+        );
+    }
   }
 
   return {
@@ -880,8 +1317,9 @@ export async function testSendEmail(
     status: finalStatus,
     provider: result.provider || resolved?.providerType,
     emailLogId,
+    customEmailStatus: updatedCustomStatus,
     message: result.success
-      ? `Email kiểm tra đã được gửi thành công tới ${toEmail} (${resolved?.fromEmail || ""})`
+      ? `Email kiểm tra đã được gửi thành công tới ${cleanToEmail} (${resolved?.fromEmail || ""})`
       : `Gửi email kiểm tra thất bại: ${result.errorMessage || "Lỗi nhà cung cấp"}`,
   };
 }

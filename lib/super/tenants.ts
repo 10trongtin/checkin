@@ -5,10 +5,16 @@ import { logAudit } from "@/lib/audit/log";
 import { encryptSecret } from "@/lib/crypto/encryption";
 import { invalidateHostCache } from "@/lib/saas/host";
 import {
+  getInternalEventDefaultEmailConfig,
   getSystemSettings,
   invalidateSystemSettingsCache,
   updateSystemSettings,
 } from "@/lib/super/system-settings";
+import {
+  normalizeAndValidateSmtpHostname,
+  validateAllowedSmtpPort,
+  validateSesEndpoint,
+} from "@/lib/email/providers/smtp-security";
 import {
   DEFAULT_FEATURE_FLAGS,
   getTenantPlanLimits,
@@ -1583,6 +1589,9 @@ export async function getSystemEmailSettingsView() {
     record = created;
   }
 
+  const sysSettings = await getSystemSettings();
+  const eventDef = sysSettings.operational?.eventDefaultEmail || null;
+
   return {
     id: record.id,
     scope: record.scope,
@@ -1600,6 +1609,18 @@ export async function getSystemEmailSettingsView() {
     reminderSubject: record.reminderSubject,
     reminderBodyHtml: record.reminderBodyHtml,
     updatedAt: record.updatedAt,
+    eventDefault: {
+      configured: Boolean(eventDef?.fromEmail || eventDef?.smtpHost || eventDef?.hasApiKey),
+      providerType: eventDef?.providerType || "SMTP",
+      fromName: eventDef?.fromName || "",
+      fromEmail: eventDef?.fromEmail || "",
+      replyTo: eventDef?.replyTo || "",
+      smtpHost: eventDef?.smtpHost || "",
+      smtpPort: eventDef?.smtpPort ?? 587,
+      smtpUser: eventDef?.smtpUser || "",
+      hasSmtpPass: Boolean(eventDef?.hasSmtpPass),
+      hasApiKey: Boolean(eventDef?.hasApiKey),
+    },
   };
 }
 
@@ -1619,10 +1640,33 @@ export async function updateSystemEmailSettings(
     invitationBodyHtml?: string;
     reminderSubject?: string;
     reminderBodyHtml?: string;
+    eventDefault?: {
+      providerType?: "SMTP" | "RESEND" | "SENDGRID" | "SES" | "BREVO";
+      fromName?: string;
+      fromEmail?: string;
+      replyTo?: string | null;
+      smtpHost?: string | null;
+      smtpPort?: number | null;
+      smtpUser?: string | null;
+      smtpPass?: string;
+      apiKey?: string;
+    };
   },
   ip?: string | null
 ) {
   const current = await getSystemEmailSettingsView();
+  const nextSysProvider = String(input.providerType || current.providerType || "SMTP").toUpperCase();
+  if (input.smtpHost !== undefined && input.smtpHost !== null && input.smtpHost.trim()) {
+    if (nextSysProvider === "SES") {
+      validateSesEndpoint(input.smtpHost.trim());
+    } else {
+      normalizeAndValidateSmtpHostname(input.smtpHost.trim());
+    }
+  }
+  if (input.smtpPort !== undefined && input.smtpPort !== null) {
+    validateAllowedSmtpPort(input.smtpPort);
+  }
+
   const updates: Record<string, any> = {
     updatedBy: actorUserId,
     updatedAt: new Date().toISOString(),
@@ -1632,9 +1676,9 @@ export async function updateSystemEmailSettings(
   if (input.fromName !== undefined) updates.fromName = input.fromName.trim();
   if (input.fromEmail !== undefined) updates.fromEmail = input.fromEmail.trim();
   if (input.replyTo !== undefined) updates.replyTo = input.replyTo;
-  if (input.smtpHost !== undefined) updates.smtpHost = input.smtpHost;
+  if (input.smtpHost !== undefined) updates.smtpHost = input.smtpHost?.trim() || null;
   if (input.smtpPort !== undefined) updates.smtpPort = input.smtpPort;
-  if (input.smtpUser !== undefined) updates.smtpUser = input.smtpUser;
+  if (input.smtpUser !== undefined) updates.smtpUser = input.smtpUser?.trim() || null;
   if (input.smtpPass && input.smtpPass.trim()) {
     updates.smtpPassEncrypted = encryptSecret(input.smtpPass.trim());
   }
@@ -1651,6 +1695,47 @@ export async function updateSystemEmailSettings(
     .set(updates)
     .where(eq(schema.emailSettings.id, current.id));
 
+  if (input.eventDefault && typeof input.eventDefault === "object") {
+    const evIn = input.eventDefault;
+    const prevRawEv = (await getInternalEventDefaultEmailConfig()) || {};
+    const nextEvProvider = String(evIn.providerType || prevRawEv.providerType || "SMTP").toUpperCase();
+    if (evIn.smtpHost !== undefined && evIn.smtpHost !== null && evIn.smtpHost.trim()) {
+      if (nextEvProvider === "SES") {
+        validateSesEndpoint(evIn.smtpHost.trim());
+      } else {
+        normalizeAndValidateSmtpHostname(evIn.smtpHost.trim());
+      }
+    }
+    if (evIn.smtpPort !== undefined && evIn.smtpPort !== null) {
+      validateAllowedSmtpPort(evIn.smtpPort);
+    }
+
+    const nextEventDefault = {
+      ...prevRawEv,
+      providerType: (evIn.providerType || prevRawEv.providerType || "SMTP") as any,
+      fromName: evIn.fromName !== undefined ? evIn.fromName.trim() : prevRawEv.fromName || null,
+      fromEmail: evIn.fromEmail !== undefined ? evIn.fromEmail.trim().toLowerCase() : prevRawEv.fromEmail || null,
+      replyTo: evIn.replyTo !== undefined ? evIn.replyTo?.trim() || null : prevRawEv.replyTo || null,
+      smtpHost: evIn.smtpHost !== undefined ? evIn.smtpHost?.trim() || null : prevRawEv.smtpHost || null,
+      smtpPort: evIn.smtpPort !== undefined ? evIn.smtpPort : prevRawEv.smtpPort ?? 587,
+      smtpUser: evIn.smtpUser !== undefined ? evIn.smtpUser?.trim() || null : prevRawEv.smtpUser || null,
+      smtpPassEncrypted:
+        evIn.smtpPass && evIn.smtpPass.trim()
+          ? encryptSecret(evIn.smtpPass.trim())
+          : prevRawEv.smtpPassEncrypted || null,
+      apiKeyEncrypted:
+        evIn.apiKey && evIn.apiKey.trim()
+          ? encryptSecret(evIn.apiKey.trim())
+          : prevRawEv.apiKeyEncrypted || null,
+    };
+
+    await updateSystemSettings(
+      actorUserId,
+      { operational: { eventDefaultEmail: nextEventDefault } },
+      ip
+    );
+  }
+
   await logAudit({
     tenantId: null,
     actorUserId,
@@ -1660,6 +1745,7 @@ export async function updateSystemEmailSettings(
     detail: {
       providerType: updates.providerType || current.providerType,
       fromEmail: updates.fromEmail || current.fromEmail,
+      eventDefaultUpdated: Boolean(input.eventDefault),
     },
     ip,
   });

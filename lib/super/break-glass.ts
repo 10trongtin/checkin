@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
 import { escapeHtml } from "@/lib/email/composer";
-import { resolveEmailSettings, sendEmailWithProvider } from "@/lib/email/service";
+import { dispatchSystemEmail } from "@/lib/email/system-dispatch";
 
 const MAX_BREAK_GLASS_MINUTES = 30;
 const MIN_REASON_LENGTH = 10;
@@ -173,7 +173,6 @@ export async function startBreakGlassSession(
 
   if (notifiedEmails.length > 0) {
     try {
-      const sysEmail = await resolveEmailSettings(null);
       const vnTime = new Intl.DateTimeFormat("vi-VN", {
         timeZone: "Asia/Ho_Chi_Minh",
         hour: "2-digit",
@@ -193,23 +192,18 @@ export async function startBreakGlassSession(
       const text = `Super Admin đã truy cập hỗ trợ cho ${tenant.name} lúc ${vnTime} (tối đa ${durationMinutes} phút) vì lý do: ${reason}`;
 
       for (const recipient of notifiedEmails) {
-        try {
-          await sendEmailWithProvider(
-            {
-              to: recipient,
-              fromName: sysEmail.fromName,
-              fromEmail: sysEmail.fromEmail,
-              replyTo: sysEmail.replyTo || undefined,
-              subject,
-              html,
-              text,
-            },
-            sysEmail
-          );
-          emailNotificationStatus.sent++;
-        } catch {
-          emailNotificationStatus.failed++;
-        }
+        const res = await dispatchSystemEmail({
+          kind: "SYSTEM_CRITICAL",
+          template: "BREAK_GLASS_NOTICE",
+          tenantId: tenant.id,
+          toEmail: recipient,
+          subject,
+          html,
+          text,
+          strictSystemConfig: false,
+        }).catch(() => ({ success: false }));
+        if (res.success) emailNotificationStatus.sent++;
+        else emailNotificationStatus.failed++;
       }
     } catch {
       emailNotificationStatus.failed = notifiedEmails.length;

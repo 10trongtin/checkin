@@ -29,7 +29,22 @@ export async function POST(
       body = {};
     }
 
-    const toEmail = (body.toEmail || ctx.email || "").trim();
+    const actorEmail = (ctx.email || "").trim().toLowerCase();
+    const requestedTo = typeof body.toEmail === "string" ? body.toEmail.trim().toLowerCase() : "";
+    if (requestedTo && requestedTo !== actorEmail) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: {
+            code: "TEST_EMAIL_SELF_ONLY",
+            message: `Chỉ được gửi Email kiểm tra tới chính địa chỉ đăng nhập của bạn (${actorEmail}).`,
+          },
+        },
+        { status: 403 }
+      );
+    }
+
+    const toEmail = actorEmail;
     if (!toEmail || !toEmail.includes("@")) {
       return NextResponse.json(
         {
@@ -77,9 +92,24 @@ export async function POST(
       eventId: id,
       eventName: event.name,
       actorUserId: ctx.userId,
+      actorEmail,
       sentBy: "ADMIN",
       ip: getClientIp(request),
     });
+
+    if (!result.success && result.statusCode && result.statusCode >= 400) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: result.message,
+          error: {
+            code: result.errorCode || "EMAIL_TEST_REJECTED",
+            message: result.message,
+          },
+        },
+        { status: result.statusCode }
+      );
+    }
 
     if (!result.success) {
       return NextResponse.json(

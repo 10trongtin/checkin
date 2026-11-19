@@ -28,6 +28,72 @@ export interface EventTierPriceConfig {
   enabled: boolean;
 }
 
+export interface SystemEmailPolicyConfig {
+  eventDailyQuotaEnabled: boolean;
+  eventDailyQuotasByPlan: Record<string, number>;
+  maxEventEmailsPerRecipientPerDay: number;
+  fallbackDailyCap: number;
+  testEmailMaxPerHourPerTenant: number;
+  degradedFailStreakThreshold: number;
+  smtpTimeoutMs: number;
+  defaultFallbackToSystem: boolean;
+  healthCheckRecipientEmail: string | null;
+  blockedSenderDisplayNames: string[];
+}
+
+export interface SystemEventDefaultEmailConfig {
+  providerType?: "SMTP" | "RESEND" | "SENDGRID" | "SES" | "BREVO";
+  fromName?: string | null;
+  fromEmail?: string | null;
+  replyTo?: string | null;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
+  smtpUser?: string | null;
+  smtpPassEncrypted?: string | null;
+  apiKeyEncrypted?: string | null;
+  hasSmtpPass?: boolean;
+  hasApiKey?: boolean;
+}
+
+export const DEFAULT_EMAIL_POLICY_SEED: SystemEmailPolicyConfig = {
+  eventDailyQuotaEnabled: true,
+  eventDailyQuotasByPlan: {
+    FREE: 100,
+    TRIAL: 100,
+    SINGLE: 300,
+    STANDARD: 1500,
+    PREMIUM: 6000,
+    CUSTOM: 6000,
+    INTERNAL: 6000,
+  },
+  maxEventEmailsPerRecipientPerDay: 3,
+  fallbackDailyCap: 500,
+  testEmailMaxPerHourPerTenant: 5,
+  degradedFailStreakThreshold: 3,
+  smtpTimeoutMs: 10000,
+  defaultFallbackToSystem: true,
+  healthCheckRecipientEmail: null,
+  blockedSenderDisplayNames: [
+    "picity",
+    "ngan hang",
+    "ngân hàng",
+    "vietcombank",
+    "techcombank",
+    "bidv",
+    "vietinbank",
+    "agribank",
+    "mb bank",
+    "cong an",
+    "công an",
+    "chinh phu",
+    "chính phủ",
+    "bo tai chinh",
+    "bộ tài chính",
+    "cuc thue",
+    "cục thuế",
+  ],
+};
+
 export interface SystemOperationalDefaults {
   defaultLcdWelcomeSeconds: number;
   defaultTicketExpiresHoursAfterEnd: number;
@@ -60,6 +126,8 @@ export interface SystemOperationalDefaults {
     disclaimer?: string | null;
   } | null;
   disposableEmailDomains?: string[];
+  emailPolicy: SystemEmailPolicyConfig;
+  eventDefaultEmail?: SystemEventDefaultEmailConfig | null;
 }
 
 export interface SystemBrandingDefaults {
@@ -116,7 +184,97 @@ const DEFAULT_OPERATIONAL_DEFAULTS: SystemOperationalDefaults = {
   tierLimits: {},
   sellerInfo: null,
   disposableEmailDomains: [],
+  emailPolicy: DEFAULT_EMAIL_POLICY_SEED,
+  eventDefaultEmail: null,
 };
+
+export function normalizeEmailPolicy(raw: any): SystemEmailPolicyConfig {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const quotasSrc =
+    src.eventDailyQuotasByPlan && typeof src.eventDailyQuotasByPlan === "object"
+      ? (src.eventDailyQuotasByPlan as Record<string, any>)
+      : {};
+  const eventDailyQuotasByPlan: Record<string, number> = {};
+  for (const [k, defVal] of Object.entries(DEFAULT_EMAIL_POLICY_SEED.eventDailyQuotasByPlan)) {
+    const v = quotasSrc[k];
+    eventDailyQuotasByPlan[k] =
+      v !== undefined && v !== null && Number.isFinite(Number(v)) && Number(v) >= 0
+        ? Math.floor(Number(v))
+        : defVal;
+  }
+  for (const [k, v] of Object.entries(quotasSrc)) {
+    const upper = String(k).trim().toUpperCase();
+    if (upper && Number.isFinite(Number(v)) && Number(v) >= 0) {
+      eventDailyQuotasByPlan[upper] = Math.floor(Number(v));
+    }
+  }
+
+  return {
+    eventDailyQuotaEnabled:
+      src.eventDailyQuotaEnabled !== undefined
+        ? Boolean(src.eventDailyQuotaEnabled)
+        : DEFAULT_EMAIL_POLICY_SEED.eventDailyQuotaEnabled,
+    eventDailyQuotasByPlan,
+    maxEventEmailsPerRecipientPerDay:
+      Number.isFinite(Number(src.maxEventEmailsPerRecipientPerDay)) &&
+      Number(src.maxEventEmailsPerRecipientPerDay) >= 1
+        ? Math.floor(Number(src.maxEventEmailsPerRecipientPerDay))
+        : DEFAULT_EMAIL_POLICY_SEED.maxEventEmailsPerRecipientPerDay,
+    fallbackDailyCap:
+      Number.isFinite(Number(src.fallbackDailyCap)) && Number(src.fallbackDailyCap) >= 0
+        ? Math.floor(Number(src.fallbackDailyCap))
+        : DEFAULT_EMAIL_POLICY_SEED.fallbackDailyCap,
+    testEmailMaxPerHourPerTenant:
+      Number.isFinite(Number(src.testEmailMaxPerHourPerTenant)) &&
+      Number(src.testEmailMaxPerHourPerTenant) >= 1
+        ? Math.floor(Number(src.testEmailMaxPerHourPerTenant))
+        : DEFAULT_EMAIL_POLICY_SEED.testEmailMaxPerHourPerTenant,
+    degradedFailStreakThreshold:
+      Number.isFinite(Number(src.degradedFailStreakThreshold)) &&
+      Number(src.degradedFailStreakThreshold) >= 1
+        ? Math.floor(Number(src.degradedFailStreakThreshold))
+        : DEFAULT_EMAIL_POLICY_SEED.degradedFailStreakThreshold,
+    smtpTimeoutMs:
+      Number.isFinite(Number(src.smtpTimeoutMs)) && Number(src.smtpTimeoutMs) >= 1000
+        ? Math.min(10000, Math.floor(Number(src.smtpTimeoutMs)))
+        : DEFAULT_EMAIL_POLICY_SEED.smtpTimeoutMs,
+    defaultFallbackToSystem:
+      src.defaultFallbackToSystem !== undefined
+        ? Boolean(src.defaultFallbackToSystem)
+        : DEFAULT_EMAIL_POLICY_SEED.defaultFallbackToSystem,
+    healthCheckRecipientEmail:
+      typeof src.healthCheckRecipientEmail === "string" && src.healthCheckRecipientEmail.trim()
+        ? src.healthCheckRecipientEmail.trim().toLowerCase()
+        : null,
+    blockedSenderDisplayNames: Array.isArray(src.blockedSenderDisplayNames)
+      ? src.blockedSenderDisplayNames.map((s: any) => String(s).trim().toLowerCase()).filter(Boolean)
+      : [...DEFAULT_EMAIL_POLICY_SEED.blockedSenderDisplayNames],
+  };
+}
+
+function redactEventDefaultEmailForView(
+  raw: SystemEventDefaultEmailConfig | null | undefined
+): SystemEventDefaultEmailConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  return {
+    providerType: raw.providerType || "SMTP",
+    fromName: raw.fromName || null,
+    fromEmail: raw.fromEmail || null,
+    replyTo: raw.replyTo || null,
+    smtpHost: raw.smtpHost || null,
+    smtpPort: raw.smtpPort ?? null,
+    smtpUser: raw.smtpUser || null,
+    hasSmtpPass: Boolean(raw.smtpPassEncrypted),
+    hasApiKey: Boolean(raw.apiKeyEncrypted),
+  };
+}
+
+function sanitizeOperationalDefaultsForAudit(ops: SystemOperationalDefaults): SystemOperationalDefaults {
+  return {
+    ...ops,
+    eventDefaultEmail: redactEventDefaultEmailForView(ops.eventDefaultEmail),
+  };
+}
 
 const DEFAULT_SYSTEM_BRANDING: SystemBrandingDefaults = {
   primaryColor: "#0A2969",
@@ -187,7 +345,10 @@ function enrichSettingsView(raw: {
       domainCnameTarget: getDomainCnameTarget(),
     },
     security: raw.security,
-    operational: raw.operational,
+    operational: {
+      ...raw.operational,
+      eventDefaultEmail: redactEventDefaultEmailForView(raw.operational.eventDefaultEmail),
+    },
     systemEmailTemplates: raw.systemEmailTemplates,
     systemBranding: raw.systemBranding,
     cronHealth: raw.cronHealth,
@@ -304,6 +465,11 @@ function normalizeStoredState(row: {
             .map((d) => String(d).trim().toLowerCase())
             .filter(Boolean)
         : [],
+      emailPolicy: normalizeEmailPolicy((ops as Record<string, any>).emailPolicy),
+      eventDefaultEmail:
+        ops.eventDefaultEmail && typeof ops.eventDefaultEmail === "object"
+          ? (ops.eventDefaultEmail as SystemEventDefaultEmailConfig)
+          : null,
     },
     systemEmailTemplates:
       row.systemEmailTemplates && typeof row.systemEmailTemplates === "object"
@@ -510,12 +676,28 @@ export interface UpdateSystemSettingsInput {
   systemBranding?: Partial<SystemBrandingDefaults>;
 }
 
+export async function getInternalEventDefaultEmailConfig(): Promise<SystemEventDefaultEmailConfig | null> {
+  await getSystemSettings();
+  const cached = global.__systemSettingsCache;
+  return cached?.operational?.eventDefaultEmail || null;
+}
+
+export async function getEffectiveEmailPolicy(): Promise<SystemEmailPolicyConfig> {
+  try {
+    const sys = await getSystemSettings();
+    return sys.operational?.emailPolicy || DEFAULT_EMAIL_POLICY_SEED;
+  } catch {
+    return DEFAULT_EMAIL_POLICY_SEED;
+  }
+}
+
 export async function updateSystemSettings(
   actorUserId: string,
   input: UpdateSystemSettingsInput,
   ip?: string | null
 ): Promise<SystemSettingsView> {
   const before = await getSystemSettings();
+  const rawExistingEventEmail = global.__systemSettingsCache?.operational?.eventDefaultEmail ?? null;
 
   const nextAllowCustom =
     input.saas?.allowNewTenantCustomDomains !== undefined
@@ -645,6 +827,22 @@ export async function updateSystemSettings(
             .map((d) => String(d).trim().toLowerCase())
             .filter(Boolean)
         : before.operational.disposableEmailDomains || [],
+    emailPolicy:
+      input.operational?.emailPolicy !== undefined
+        ? normalizeEmailPolicy({
+            ...(before.operational.emailPolicy || DEFAULT_EMAIL_POLICY_SEED),
+            ...(input.operational.emailPolicy || {}),
+            eventDailyQuotasByPlan: {
+              ...(before.operational.emailPolicy?.eventDailyQuotasByPlan ||
+                DEFAULT_EMAIL_POLICY_SEED.eventDailyQuotasByPlan),
+              ...(input.operational.emailPolicy?.eventDailyQuotasByPlan || {}),
+            },
+          })
+        : before.operational.emailPolicy || DEFAULT_EMAIL_POLICY_SEED,
+    eventDefaultEmail:
+      input.operational?.eventDefaultEmail !== undefined
+        ? input.operational.eventDefaultEmail
+        : rawExistingEventEmail,
   };
 
   const nextTemplates =
@@ -761,10 +959,13 @@ export async function updateSystemSettings(
         defaultPlan: before.saas.defaultPlan,
         wildcardSubdomainConfigured: before.saas.wildcardSubdomainConfigured,
         securityPolicy: before.security,
-        operationalDefaults: before.operational,
+        operationalDefaults: sanitizeOperationalDefaultsForAudit(before.operational),
         systemBranding: before.systemBranding,
       },
-      after: snapshot,
+      after: {
+        ...snapshot,
+        operationalDefaults: sanitizeOperationalDefaultsForAudit(snapshot.operationalDefaults),
+      },
     },
     ip,
   });
@@ -791,6 +992,14 @@ export async function recordCronHealth(health: {
   remindersScheduled?: number;
   lastError?: string | null;
 }) {
+  let prevEmailHealth: any = undefined;
+  try {
+    const sys = await getSystemSettings();
+    prevEmailHealth = sys.cronHealth?.systemEmailHealth;
+  } catch {
+    // ignore
+  }
+
   const payload = {
     lastRunAt: health.lastRunAt || new Date().toISOString(),
     lastStatus: health.lastStatus,
@@ -799,6 +1008,7 @@ export async function recordCronHealth(health: {
     failed: health.failed ?? 0,
     remindersScheduled: health.remindersScheduled ?? 0,
     lastError: health.lastError ?? null,
+    ...(prevEmailHealth ? { systemEmailHealth: prevEmailHealth } : {}),
   };
 
   try {
@@ -813,6 +1023,49 @@ export async function recordCronHealth(health: {
         target: schema.platformSettings.key,
         set: {
           cronHealth: payload,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+    invalidateSystemSettingsCache();
+  } catch {
+    // Non-fatal telemetry update
+  }
+}
+
+export async function recordSystemEmailHealth(report: {
+  status: "OK" | "ERROR";
+  checkedAt: string;
+  checkedDateVn: string;
+  systemIdentityOk: boolean;
+  eventIdentityOk: boolean;
+  errorMessage: string | null;
+  testEmailSentTo?: string | null;
+}) {
+  try {
+    const [row] = await db
+      .select({ cronHealth: schema.platformSettings.cronHealth })
+      .from(schema.platformSettings)
+      .where(eq(schema.platformSettings.key, "default"))
+      .limit(1);
+    const prevCron =
+      row?.cronHealth && typeof row.cronHealth === "object"
+        ? (row.cronHealth as Record<string, any>)
+        : {};
+    const nextCron = {
+      ...prevCron,
+      systemEmailHealth: report,
+    };
+    await db
+      .insert(schema.platformSettings)
+      .values({
+        key: "default",
+        cronHealth: nextCron,
+        updatedAt: new Date().toISOString(),
+      })
+      .onConflictDoUpdate({
+        target: schema.platformSettings.key,
+        set: {
+          cronHealth: nextCron,
           updatedAt: new Date().toISOString(),
         },
       });

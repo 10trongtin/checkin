@@ -15,7 +15,7 @@ import {
 import { getPrimaryAdminBaseUrl, isReservedEventSlug, suggestNonReservedSlug } from "@/lib/saas/config";
 import { getSystemSettings } from "@/lib/super/system-settings";
 import { escapeHtml } from "@/lib/email/composer";
-import { resolveEmailSettings, sendEmailWithProvider } from "@/lib/email/service";
+import { dispatchSystemEmail } from "@/lib/email/system-dispatch";
 import { issueAuthToken } from "@/lib/auth/tokens";
 import { ensureSupabaseAuthUser } from "@/lib/auth/emails";
 import { logAudit } from "@/lib/audit/log";
@@ -113,9 +113,14 @@ export type DirectTrialEmailSender = (
 ) => Promise<SendEmailResult>;
 
 let trialEmailSenderOverride: DirectTrialEmailSender | null = null;
+let trialStrictSystemCheckOverride: boolean | null = null;
 
 export function setTrialEmailSenderForTests(fn: DirectTrialEmailSender | null): void {
   trialEmailSenderOverride = fn;
+}
+
+export function setTrialStrictSystemConfigForTests(strict: boolean | null): void {
+  trialStrictSystemCheckOverride = strict;
 }
 
 async function sendTrialVerificationEmailDirect(params: {
@@ -124,8 +129,8 @@ async function sendTrialVerificationEmailDirect(params: {
   companyName: string;
   verifyUrl: string;
   trialDays: number;
-}): Promise<SendEmailResult> {
-  const sysEmail = await resolveEmailSettings(null);
+  idempotencyKey?: string;
+}): Promise<{ success: boolean; misconfiguredError?: string | null; errorMessage?: string }> {
   const subject = `Xác thực đăng ký dùng thử ${params.trialDays} ngày — Picity Check-in`;
   const html = `<div style="font-family:'Be Vietnam Pro',sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
     <h2 style="color:#0A2969;margin-top:0">Xác thực tài khoản dùng thử</h2>
@@ -138,20 +143,24 @@ async function sendTrialVerificationEmailDirect(params: {
   </div>`;
   const text = `Xin chào ${params.contactName}. Xác thực dùng thử ${params.trialDays} ngày cho ${params.companyName} (hiệu lực 24 giờ): ${params.verifyUrl}`;
 
-  const mailOptions: SendEmailOptions = {
-    to: params.toEmail,
-    fromName: sysEmail.fromName,
-    fromEmail: sysEmail.fromEmail,
-    replyTo: sysEmail.replyTo || undefined,
+  const dispatchRes = await dispatchSystemEmail({
+    kind: "SYSTEM_CRITICAL",
+    template: "TRIAL_VERIFY",
+    tenantId: null,
+    toEmail: params.toEmail,
     subject,
     html,
     text,
-  };
+    idempotencyKey: params.idempotencyKey,
+    strictSystemConfig: trialStrictSystemCheckOverride ?? undefined,
+    customSenderOverride: trialEmailSenderOverride || undefined,
+  });
 
-  if (trialEmailSenderOverride) {
-    return trialEmailSenderOverride(mailOptions, sysEmail);
-  }
-  return sendEmailWithProvider(mailOptions, sysEmail);
+  return {
+    success: dispatchRes.success,
+    misconfiguredError: dispatchRes.misconfiguredError || null,
+    errorMessage: dispatchRes.result.errorMessage,
+  };
 }
 
 export interface SubmitTrialSignupInput {
@@ -327,8 +336,16 @@ export async function submitTrialSignup(input: SubmitTrialSignupInput): Promise<
       companyName,
       verifyUrl,
       trialDays,
+      idempotencyKey: `trial-verify-resend:${latestPending.id}:${crypto.randomUUID()}`,
     });
     if (!emailRes.success) {
+      if (emailRes.misconfiguredError) {
+        throw createTrialError(
+          "Hệ thống email xác thực tạm thời chưa sẵn sàng. Vui lòng thử lại sau.",
+          503,
+          "SYSTEM_EMAIL_NOT_CONFIGURED"
+        );
+      }
       throw createTrialError(
         "Không gửi được email xác thực lúc này. Vui lòng thử lại sau.",
         502,
@@ -414,11 +431,19 @@ export async function submitTrialSignup(input: SubmitTrialSignupInput): Promise<
     companyName,
     verifyUrl,
     trialDays,
+    idempotencyKey: `trial-verify:${created.id}`,
   });
 
   if (!emailRes.success) {
-    // Roll back pending row if synchronous initial dispatch failed so quota isn't burned
+    // Roll back pending row if synchronous initial dispatch failed so quota isn't burned (E-22)
     await db.delete(schema.trialSignups).where(eq(schema.trialSignups.id, created.id));
+    if (emailRes.misconfiguredError) {
+      throw createTrialError(
+        "Hệ thống email xác thực tạm thời chưa sẵn sàng. Vui lòng thử lại sau.",
+        503,
+        "SYSTEM_EMAIL_NOT_CONFIGURED"
+      );
+    }
     throw createTrialError(
       "Không gửi được email xác thực lúc này. Vui lòng thử lại sau.",
       502,

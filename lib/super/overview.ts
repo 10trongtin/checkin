@@ -4,6 +4,7 @@ import * as schema from "@/db/schema";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
 import { computePlanExpiryAlert, getHoChiMinhMonthStartIso } from "@/lib/super/tenants";
 import { getSystemSettings } from "@/lib/super/system-settings";
+import { resolveEmailRoute } from "@/lib/email/service";
 
 function getHoChiMinhDayStartIso(nowDate = new Date()): string {
   const vnYmd = new Intl.DateTimeFormat("en-CA", {
@@ -154,6 +155,19 @@ export async function getPlatformOverview() {
   }
 
   const sysSettings = await getSystemSettings();
+  let systemEmailHealthError: string | null = null;
+  if (sysSettings.cronHealth?.systemEmailHealth?.status === "ERROR") {
+    systemEmailHealthError =
+      sysSettings.cronHealth.systemEmailHealth.errorMessage ||
+      "Cấu hình email hệ thống đang gặp lỗi";
+  } else {
+    const sysRouteCheck = await resolveEmailRoute("SYSTEM_CRITICAL", null, null, {
+      strictSystemConfig: true,
+    }).catch(() => null);
+    if (sysRouteCheck?.misconfiguredError) {
+      systemEmailHealthError = sysRouteCheck.misconfiguredError;
+    }
+  }
 
   return {
     generatedAt: nowIso,
@@ -182,6 +196,7 @@ export async function getPlatformOverview() {
       pendingInvitesCount: securityAgg?.pendingInvites ?? 0,
       loginLockedEvents24h: loginLockAgg?.lockedEvents24h ?? 0,
       cronHealth: sysSettings.cronHealth || {},
+      ...(systemEmailHealthError ? { systemEmailHealthError } : {}),
       billingAlerts: await import("./billing")
         .then((m) => m.getSuperBillingAlertCounts())
         .catch(() => ({

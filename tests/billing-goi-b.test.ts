@@ -102,25 +102,39 @@ vi.mock("@/lib/audit/log", () => ({
   }),
 }));
 
-vi.mock("@/lib/email/service", () => ({
-  resolveEmailSettings: vi.fn(async () => ({
+vi.mock("@/lib/email/service", () => {
+  const sysCreds = {
     providerType: "MOCK",
     fromName: "Picity Events",
     fromEmail: "noreply@picity.vn",
     replyTo: "support@picity.vn",
     fromDomain: "picity.vn",
     level: "LEVEL_1",
-  })),
-  sendEmailWithProvider: vi.fn(async (opts: any) => {
-    mockState.emailsSent.push({
-      to: opts.to,
-      subject: opts.subject,
-      html: opts.html,
-      text: opts.text,
-    });
-    return { success: true, messageId: "mock-msg-id", provider: "MOCK", fromDomain: "picity.vn" };
-  }),
-}));
+  };
+  return {
+    resolveEmailSettings: vi.fn(async () => sysCreds),
+    resolveEmailRoute: vi.fn(async (kind: any) => ({
+      route: "SYSTEM",
+      kind,
+      identity: "SYSTEM_CRITICAL",
+      credentials: sysCreds,
+      from: { name: sysCreds.fromName, email: sysCreds.fromEmail, replyTo: sysCreds.replyTo },
+      fallbackReason: null,
+      fallbackToSystem: true,
+      customEmailStatus: "OFF",
+      misconfiguredError: null,
+    })),
+    sendEmailWithProvider: vi.fn(async (opts: any) => {
+      mockState.emailsSent.push({
+        to: opts.to,
+        subject: opts.subject,
+        html: opts.html,
+        text: opts.text,
+      });
+      return { success: true, messageId: "mock-msg-id", provider: "MOCK", fromDomain: "picity.vn" };
+    }),
+  };
+});
 
 vi.mock("@/lib/db", async () => {
   const schema = await import("@/db/schema");
@@ -285,6 +299,7 @@ vi.mock("@/lib/db", async () => {
           }
           return {
             returning: () => Promise.resolve([{ id: crypto.randomUUID(), ...val }]),
+            onConflictDoUpdate: () => Promise.resolve([]),
             then: (resolve: (v: any) => void) => resolve(undefined),
           };
         },

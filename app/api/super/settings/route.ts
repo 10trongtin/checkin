@@ -86,12 +86,15 @@ export async function PATCH(request: NextRequest) {
     }
 
     invalidateEdgeHostCache();
-    const email = await getSystemEmailSettingsView();
+    const [refreshedSettings, email] = await Promise.all([
+      getSystemSettings(),
+      getSystemEmailSettingsView(),
+    ]);
 
     return NextResponse.json({
-      dataPushEnabled: updated.operational.dataPushEnabled !== false,
+      dataPushEnabled: refreshedSettings.operational.dataPushEnabled !== false,
       settings: {
-        ...updated,
+        ...refreshedSettings,
         email,
       },
       message: "Cập nhật cấu hình hệ thống thành công",

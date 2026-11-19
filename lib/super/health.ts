@@ -1,11 +1,22 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { auditLogs, emailLogs, emailSettings, jobs } from "@/db/schema";
+import { auditLogs, emailLogs, emailSettings, jobs, users } from "@/db/schema";
+import { logAudit } from "@/lib/audit/log";
+import {
+  resolveEmailRoute,
+  sendEmailWithProvider,
+  verifyEmailTransportHealth,
+} from "@/lib/email/service";
+import {
+  getEffectiveEmailPolicy,
+  getSystemSettings,
+  recordSystemEmailHealth,
+} from "@/lib/super/system-settings";
 
 export type ServiceHealthState = "OK" | "SLOW" | "DOWN" | "NOT_CONFIGURED";
 
 export interface ServiceHealthItem {
-  key: "WEBSITE" | "DATABASE" | "AUTH" | "STORAGE" | "EMAIL_BREVO" | "PAYOS";
+  key: "WEBSITE" | "DATABASE" | "AUTH" | "STORAGE" | "EMAIL_SYSTEM" | "PAYOS";
   label: string;
   status: ServiceHealthState;
   statusLabel: string;
@@ -148,21 +159,33 @@ export async function getSystemHealthReport(): Promise<SystemHealthReport> {
   const storageStatus: ServiceHealthState =
     hasSupabaseUrl && hasServiceKey ? "OK" : "NOT_CONFIGURED";
 
-  // 3. Email (Brevo / Platform SMTP)
-  let emailConfigured = Boolean(process.env.BREVO_API_KEY?.trim());
-  if (!emailConfigured) {
-    try {
-      const [platformEmail] = await db
-        .select({ id: emailSettings.id })
-        .from(emailSettings)
-        .where(eq(emailSettings.scope, "SYSTEM"))
-        .limit(1);
-      emailConfigured = Boolean(platformEmail);
-    } catch {
-      emailConfigured = false;
+  // 3. System Email (Platform Identity — strict SSRF/non-localhost check, C.11 / E-22)
+  let emailStatus: ServiceHealthState = "OK";
+  let emailDetail = "Cấu hình gửi email hệ thống sẵn sàng";
+  try {
+    const sysRoute = await resolveEmailRoute("SYSTEM_CRITICAL", null, null, {
+      strictSystemConfig: true,
+    });
+    if (sysRoute.misconfiguredError || sysRoute.credentials.misconfiguredError) {
+      emailStatus = "NOT_CONFIGURED";
+      emailDetail =
+        sysRoute.misconfiguredError ||
+        sysRoute.credentials.misconfiguredError ||
+        "Chưa cấu hình máy chủ email hệ thống hợp lệ (không được dùng localhost)";
+    } else {
+      const sysSettings = await getSystemSettings().catch(() => null);
+      const lastHealth = sysSettings?.cronHealth?.systemEmailHealth;
+      if (lastHealth && lastHealth.status === "ERROR") {
+        emailStatus = "DOWN";
+        emailDetail = lastHealth.errorMessage || "Kiểm tra gửi mail hệ thống thất bại";
+      } else {
+        emailDetail = `Sẵn sàng (${sysRoute.credentials.providerType} · ${sysRoute.from.email})`;
+      }
     }
+  } catch (err: any) {
+    emailStatus = "NOT_CONFIGURED";
+    emailDetail = err?.message || "Không kiểm tra được cấu hình email hệ thống";
   }
-  const emailStatus: ServiceHealthState = emailConfigured ? "OK" : "NOT_CONFIGURED";
 
   // 4. payOS
   const payosConfigured = Boolean(
@@ -215,15 +238,17 @@ export async function getSystemHealthReport(): Promise<SystemHealthReport> {
           : "Thiếu SUPABASE_SERVICE_ROLE_KEY",
     },
     {
-      key: "EMAIL_BREVO",
-      label: "Email (Brevo / Platform)",
+      key: "EMAIL_SYSTEM",
+      label: "Email hệ thống (Platform)",
       status: emailStatus,
-      statusLabel: emailStatus === "OK" ? "Hoạt động" : "Chưa cấu hình",
-      latencyMs: emailStatus === "OK" ? 25 : null,
-      detail:
+      statusLabel:
         emailStatus === "OK"
-          ? "Cấu hình gửi mail nền tảng sẵn sàng"
-          : "Chưa cấu hình BREVO_API_KEY / Platform Email",
+          ? "Hoạt động"
+          : emailStatus === "DOWN"
+            ? "Lỗi"
+            : "Chưa cấu hình",
+      latencyMs: emailStatus === "OK" ? 25 : null,
+      detail: emailDetail,
     },
     {
       key: "PAYOS",
@@ -378,4 +403,126 @@ export async function retryFailedJob(jobId: string) {
     .returning({ id: jobs.id, status: jobs.status });
 
   return updated ?? null;
+}
+
+/**
+ * Daily System Email Health Check (C.11 / E-22 / §28.12):
+ * Validates both SYSTEM and EVENT_DEFAULT routes against localhost/missing config,
+ * verifies live SMTP/API transport, and optionally sends a daily probe email to Super Admin inbox.
+ */
+export async function runDailySystemEmailHealthCheck(options?: {
+  sendProbeEmail?: boolean;
+  strictSystemConfig?: boolean;
+}): Promise<{
+  status: "OK" | "ERROR";
+  checkedAt: string;
+  checkedDateVn: string;
+  systemIdentityOk: boolean;
+  eventIdentityOk: boolean;
+  errorMessage: string | null;
+  testEmailSentTo: string | null;
+}> {
+  const now = new Date();
+  const checkedAt = now.toISOString();
+  const checkedDateVn = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+
+  const strict = options?.strictSystemConfig ?? true;
+  const [sysRoute, evRoute, policy, sysSettings] = await Promise.all([
+    resolveEmailRoute("SYSTEM_CRITICAL", null, null, { strictSystemConfig: strict }),
+    resolveEmailRoute("EVENT", null, null, { strictSystemConfig: strict }),
+    getEffectiveEmailPolicy(),
+    getSystemSettings().catch(() => null),
+  ]);
+
+  let systemIdentityOk = !sysRoute.misconfiguredError && !sysRoute.credentials.misconfiguredError;
+  let eventIdentityOk = !evRoute.misconfiguredError && !evRoute.credentials.misconfiguredError;
+  let errorMessage: string | null =
+    sysRoute.misconfiguredError ||
+    sysRoute.credentials.misconfiguredError ||
+    evRoute.misconfiguredError ||
+    evRoute.credentials.misconfiguredError ||
+    null;
+
+  if (systemIdentityOk && process.env.NODE_ENV !== "test") {
+    const connCheck = await verifyEmailTransportHealth(sysRoute.credentials);
+    if (!connCheck.success) {
+      systemIdentityOk = false;
+      errorMessage = connCheck.errorMessage || "Không kết nối được máy chủ email hệ thống";
+    }
+  }
+
+  let testEmailSentTo: string | null = null;
+  const alreadyCheckedToday =
+    sysSettings?.cronHealth?.systemEmailHealth?.checkedDateVn === checkedDateVn &&
+    sysSettings?.cronHealth?.systemEmailHealth?.status === "OK";
+
+  if (systemIdentityOk && options?.sendProbeEmail !== false && !alreadyCheckedToday) {
+    let recipient = policy.healthCheckRecipientEmail || null;
+    if (!recipient) {
+      const [superRow] = await db
+        .select({ email: users.email })
+        .from(users)
+        .where(and(eq(users.role, "SUPER_ADMIN"), eq(users.isActive, true)))
+        .limit(1);
+      recipient = superRow?.email?.trim().toLowerCase() || null;
+    }
+
+    if (recipient) {
+      const probeRes = await sendEmailWithProvider(
+        {
+          to: recipient,
+          fromName: sysRoute.from.name,
+          fromEmail: sysRoute.from.email,
+          replyTo: sysRoute.from.replyTo || undefined,
+          subject: `[Kiểm tra hệ thống ${checkedDateVn}] Hạ tầng gửi email Picity Check-in`,
+          html: `<p>Kiểm tra sức khoẻ gửi email hệ thống hằng ngày lúc <strong>${checkedAt}</strong> — kết quả: Sẵn sàng.</p>`,
+          text: `Kiem tra suc khoe email he thong ngay ${checkedDateVn} luc ${checkedAt}: San sang.`,
+        },
+        sysRoute.credentials
+      ).catch((e: any) => ({
+        success: false,
+        errorMessage: e?.message || "Gửi email kiểm tra hằng ngày thất bại",
+      }));
+
+      if (probeRes.success) {
+        testEmailSentTo = recipient;
+      } else {
+        systemIdentityOk = false;
+        errorMessage =
+          ("errorMessage" in probeRes ? probeRes.errorMessage : null) ||
+          "Gửi email kiểm tra hằng ngày thất bại";
+      }
+    }
+  }
+
+  const status: "OK" | "ERROR" = systemIdentityOk && eventIdentityOk ? "OK" : "ERROR";
+  const report = {
+    status,
+    checkedAt,
+    checkedDateVn,
+    systemIdentityOk,
+    eventIdentityOk,
+    errorMessage,
+    testEmailSentTo,
+  };
+
+  await recordSystemEmailHealth(report);
+
+  if (status === "ERROR") {
+    await logAudit({
+      tenantId: null,
+      actorUserId: null,
+      action: "SYSTEM_EMAIL_HEALTH_FAILED",
+      entityType: "email_settings",
+      entityId: null,
+      detail: report,
+    }).catch(() => {});
+  }
+
+  return report;
 }

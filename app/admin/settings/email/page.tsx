@@ -39,9 +39,19 @@ export default function AdminEmailSettingsPage() {
   // Test email state
   const [testEmail, setTestEmail] = useState("");
   const [testing, setTesting] = useState(false);
+  const [activatingCustom, setActivatingCustom] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(
     null
   );
+
+  // Sync E1 state (presets, fallback, re-auth, self-email lock)
+  const [presets, setPresets] = useState<any[]>([]);
+  const [selectedPresetKey, setSelectedPresetKey] = useState("");
+  const [fallbackToSystem, setFallbackToSystem] = useState(true);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [meEmail, setMeEmail] = useState("");
+  const [meTotpEnabled, setMeTotpEnabled] = useState(false);
 
   // Level-2 Custom Domain Email State (§10.6, §17.9, §18.6, §18.7)
   const [showLevel2, setShowLevel2] = useState(false);
@@ -57,17 +67,29 @@ export default function AdminEmailSettingsPage() {
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch(
-        withDns ? "/api/admin/settings/email?checkDns=1" : "/api/admin/settings/email"
-      );
+      const [res, meRes] = await Promise.all([
+        fetch(withDns ? "/api/admin/settings/email?checkDns=1" : "/api/admin/settings/email"),
+        fetch("/api/auth/me").catch(() => null),
+      ]);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error?.message || "Lỗi tải cấu hình email");
+
+      if (meRes?.ok) {
+        const meData = await meRes.json().catch(() => null);
+        if (meData?.email) {
+          setMeEmail(meData.email);
+          setTestEmail(meData.email);
+        }
+        setMeTotpEnabled(Boolean(meData?.totpEnabled));
+      }
 
       const s = data.settings;
       const configs: any[] = s.domainEmailConfigs || [];
       const activeLevel2Config = configs.find((c) => c.level2Ready) || null;
 
+      setPresets(Array.isArray(data.presets) ? data.presets : []);
       setSettings(s);
+      setFallbackToSystem(s.fallbackToSystem !== false);
       setFromName(s.fromName || "");
       setFromEmail(
         s.level === 2 && activeLevel2Config?.fromEmail
@@ -254,6 +276,11 @@ export default function AdminEmailSettingsPage() {
       }
 
       if (settings?.customEmailServerEnabled && showAdvanced) {
+        if (!currentPassword.trim()) {
+          throw new Error(
+            "Vui lòng nhập mật khẩu hiện tại trong mục Xác nhận bảo mật bên dưới để lưu thay đổi máy chủ gửi thư riêng."
+          );
+        }
         if (settings?.systemFallbackActive && customServerFromEmail.trim()) {
           payload.fromEmail = customServerFromEmail.trim().toLowerCase();
         }
@@ -261,6 +288,9 @@ export default function AdminEmailSettingsPage() {
         payload.smtpHost = smtpHost.trim() || null;
         payload.smtpPort = Number(smtpPort) || null;
         payload.smtpUser = smtpUser.trim() || null;
+        payload.fallbackToSystem = fallbackToSystem;
+        payload.currentPassword = currentPassword;
+        if (totpCode.trim()) payload.totpCode = totpCode.trim();
         if (smtpPass) payload.smtpPass = smtpPass;
         if (apiKey) payload.apiKey = apiKey;
       }
@@ -301,6 +331,8 @@ export default function AdminEmailSettingsPage() {
       setSuccess("Cấu hình gửi email đã được lưu thành công");
       setSmtpPass("");
       setApiKey("");
+      setCurrentPassword("");
+      setTotpCode("");
       await loadSettings();
     } catch (err: any) {
       setError(err.message);
@@ -309,24 +341,67 @@ export default function AdminEmailSettingsPage() {
     }
   }
 
-  async function handleTestEmail() {
-    if (!testEmail || !testEmail.includes("@")) {
-      alert("Vui lòng nhập địa chỉ email nhận thư thử nghiệm hợp lệ");
+  async function handleDisableCustomServer() {
+    if (!currentPassword.trim()) {
+      setError("Vui lòng nhập mật khẩu hiện tại ở mục Xác nhận bảo mật trước khi tắt máy chủ gửi thư riêng.");
+      return;
+    }
+    try {
+      setSaving(true);
+      setError(null);
+      setSuccess(null);
+      const res = await fetch("/api/admin/settings/email", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customEmailModeEnabled: false,
+          currentPassword,
+          totpCode: totpCode.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Không thể tắt máy chủ gửi thư riêng");
+      setSuccess("Đã tắt máy chủ gửi thư riêng và chuyển về email mặc định của hệ thống.");
+      setCurrentPassword("");
+      setTotpCode("");
+      await loadSettings();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleTestEmail(activateCustomOnSuccess = false) {
+    const targetEmail = (meEmail || testEmail).trim();
+    if (!targetEmail || !targetEmail.includes("@")) {
+      alert("Không xác định được địa chỉ email đăng nhập để gửi thư kiểm tra");
       return;
     }
 
     try {
-      setTesting(true);
+      if (activateCustomOnSuccess) setActivatingCustom(true);
+      else setTesting(true);
       setTestResult(null);
 
       const res = await fetch("/api/admin/settings/email/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ toEmail: testEmail.trim() }),
+        body: JSON.stringify({
+          toEmail: targetEmail,
+          activateCustomOnSuccess,
+        }),
       });
 
       const data = await res.json();
+      if (!res.ok && data?.error?.message) {
+        setTestResult({ success: false, message: data.error.message });
+        return;
+      }
       setTestResult(data);
+      if (activateCustomOnSuccess && data?.success) {
+        await loadSettings();
+      }
     } catch (err: any) {
       setTestResult({
         success: false,
@@ -334,6 +409,7 @@ export default function AdminEmailSettingsPage() {
       });
     } finally {
       setTesting(false);
+      setActivatingCustom(false);
     }
   }
 
@@ -375,34 +451,43 @@ export default function AdminEmailSettingsPage() {
         </div>
       )}
 
-      {/* Sending Level Badge (§10.5, §10.6) */}
+      {/* Sending Level & Sync E1 Status Card (§10.5, C.11) */}
       <div
         data-testid="email-status-banner"
         className={`border rounded-2xl p-5 flex items-start space-x-3.5 ${
-          settings?.level === 2
+          settings?.customEmailStatus === "DEGRADED"
+            ? "bg-amber-50 border-amber-200"
+            : settings?.level === 2 || settings?.customEmailStatus === "ACTIVE"
             ? "bg-emerald-50 border-emerald-200"
             : "bg-blue-50 border-blue-200"
         }`}
       >
         <div
           className={`w-8 h-8 rounded-xl text-white font-bold flex items-center justify-center shrink-0 text-sm ${
-            settings?.level === 2 ? "bg-emerald-700" : "bg-blue-900"
+            settings?.customEmailStatus === "DEGRADED"
+              ? "bg-amber-600"
+              : settings?.level === 2 || settings?.customEmailStatus === "ACTIVE"
+              ? "bg-emerald-700"
+              : "bg-blue-900"
           }`}
         >
-          {settings?.level === 2 ? "Riêng" : "Chung"}
+          {settings?.level === 2 || settings?.customEmailStatus === "ACTIVE" ? "Riêng" : "Chung"}
         </div>
         <div className="flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-slate-900">
-              {settings?.level === 2
-                ? "Đang ưu tiên gửi từ địa chỉ email tên miền riêng"
-                : settings?.systemFallbackActive
-                ? "Đang dùng hạ tầng gửi Email mặc định của hệ thống"
-                : "Đang dùng máy chủ Email riêng của tổ chức"}
+            <span className="text-xs font-bold text-slate-900" data-testid="custom-email-status-label">
+              {settings?.customEmailStatusLabel ||
+                (settings?.level === 2
+                  ? "Đang ưu tiên gửi từ địa chỉ email tên miền riêng"
+                  : settings?.systemFallbackActive
+                  ? "Đang dùng hạ tầng gửi Email mặc định của hệ thống"
+                  : "Đang dùng máy chủ Email riêng của tổ chức")}
             </span>
             <span
               className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                settings?.level === 2
+                settings?.customEmailStatus === "DEGRADED"
+                  ? "bg-amber-100 text-amber-900"
+                  : settings?.level === 2 || settings?.customEmailStatus === "ACTIVE"
                   ? "bg-emerald-100 text-emerald-800"
                   : "bg-blue-100 text-blue-800"
               }`}
@@ -417,6 +502,10 @@ export default function AdminEmailSettingsPage() {
           <p className="text-xs text-slate-700 mt-1 leading-relaxed">
             {settings?.level === 2
               ? "Email gửi từ tên miền riêng cho sự kiện đã hoàn tất xác thực tên miền gửi email. Nếu có trục trặc kết nối, hệ thống tự động quay về cấu hình mặc định chung để khách luôn nhận được vé."
+              : settings?.customEmailStatus === "UNVERIFIED"
+              ? "Thông tin kết nối gửi thư riêng vừa lưu chưa hoàn tất kiểm tra. Hãy bấm nút 'Kiểm tra & bật email riêng' bên dưới; trong lúc chờ, thư sự kiện vẫn gửi bình thường qua hệ thống."
+              : settings?.customEmailStatus === "DEGRADED"
+              ? `Máy chủ gửi thư riêng vừa gặp lỗi kết nối liên tiếp (${settings?.customEmailFailStreak || 0} lần). Hệ thống đang tạm gửi qua hạ tầng mặc định (nếu đã bật tự động dự phòng). Hãy kiểm tra lại kết nối và bấm 'Kiểm tra & bật email riêng' để khôi phục.`
               : settings?.systemFallbackActive
               ? "Tổ chức đang sử dụng hạ tầng gửi email mặc định của hệ thống (địa chỉ gửi: " +
                 (settings?.effectiveFromEmail || fromEmail) +
@@ -943,6 +1032,41 @@ export default function AdminEmailSettingsPage() {
 
           {showAdvanced && (
             <div className="pt-4 mt-4 border-t border-slate-100 space-y-4">
+              {presets.length > 0 && (
+                <div>
+                  <label htmlFor="email-preset-select" className="block text-xs font-bold text-slate-700 mb-1">
+                    Chọn nhanh theo nhà cung cấp phổ biến (tự điền máy chủ & cổng bảo mật)
+                  </label>
+                  <select
+                    id="email-preset-select"
+                    value={selectedPresetKey}
+                    onChange={(e) => {
+                      const key = e.target.value;
+                      setSelectedPresetKey(key);
+                      const chosen = presets.find((p) => p.key === key);
+                      if (chosen) {
+                        setProviderType(chosen.providerType);
+                        if (chosen.smtpHost) setSmtpHost(chosen.smtpHost);
+                        if (chosen.smtpPort) setSmtpPort(chosen.smtpPort);
+                      }
+                    }}
+                    className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
+                  >
+                    <option value="">— Chọn mẫu cấu hình sẵn (tuỳ chọn) —</option>
+                    {presets.map((p) => (
+                      <option key={p.key} value={p.key}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedPresetKey && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      {presets.find((p) => p.key === selectedPresetKey)?.hint}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {settings?.systemFallbackActive && (
                 <div>
                   <label
@@ -960,7 +1084,7 @@ export default function AdminEmailSettingsPage() {
                     className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
                   />
                   <span className="block text-[10px] text-slate-400 mt-1">
-                    Chỉ áp dụng sau khi nhập đầy đủ thông tin kết nối máy chủ gửi thư riêng bên dưới.
+                    Sau khi lưu, hãy bấm &ldquo;Kiểm tra &amp; bật email riêng&rdquo; để kích hoạt chính thức.
                   </span>
                 </div>
               )}
@@ -975,24 +1099,28 @@ export default function AdminEmailSettingsPage() {
                     onChange={(e) => setProviderType(e.target.value)}
                     className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
                   >
-                    <option value="SMTP">Máy chủ SMTP</option>
-                    <option value="BREVO">Brevo API</option>
-                    <option value="RESEND">Resend API</option>
-                    <option value="SENDGRID">SendGrid API</option>
+                    <option value="SMTP">Máy chủ gửi thư (SMTP)</option>
+                    <option value="BREVO">Brevo</option>
+                    <option value="RESEND">Resend</option>
+                    <option value="SENDGRID">SendGrid</option>
                     <option value="SES">Amazon SES</option>
                   </select>
                 </div>
 
-                {providerType === "SMTP" ? (
+                {providerType === "SMTP" || providerType === "SES" ? (
                   <>
                     <div>
                       <label htmlFor="email-smtp-host" className="block text-xs font-bold text-slate-700 mb-1">
-                        Máy chủ SMTP (Host)
+                        Địa chỉ máy chủ gửi thư (Host)
                       </label>
                       <input
                         id="email-smtp-host"
                         type="text"
-                        placeholder="smtp.example.com"
+                        placeholder={
+                          providerType === "SES"
+                            ? "email-smtp.ap-southeast-1.amazonaws.com"
+                            : "smtp.gmail.com"
+                        }
                         value={smtpHost}
                         onChange={(e) => setSmtpHost(e.target.value)}
                         className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
@@ -1000,7 +1128,7 @@ export default function AdminEmailSettingsPage() {
                     </div>
                     <div>
                       <label htmlFor="email-smtp-port" className="block text-xs font-bold text-slate-700 mb-1">
-                        Cổng SMTP (Port)
+                        Cổng kết nối bảo mật (465, 587 hoặc 2525)
                       </label>
                       <input
                         id="email-smtp-port"
@@ -1012,7 +1140,7 @@ export default function AdminEmailSettingsPage() {
                     </div>
                     <div>
                       <label htmlFor="email-smtp-user" className="block text-xs font-bold text-slate-700 mb-1">
-                        Tài khoản SMTP (Username)
+                        Tên đăng nhập máy chủ gửi thư
                       </label>
                       <input
                         id="email-smtp-user"
@@ -1024,7 +1152,7 @@ export default function AdminEmailSettingsPage() {
                     </div>
                     <div>
                       <label htmlFor="email-smtp-pass" className="block text-xs font-bold text-slate-700 mb-1">
-                        Mật khẩu SMTP {settings.hasSmtpPass ? "(Đã lưu: ••••••)" : ""}
+                        Mật khẩu / Mật khẩu ứng dụng {settings.hasSmtpPass ? "(Đã lưu: ••••••)" : ""}
                       </label>
                       <input
                         id="email-smtp-pass"
@@ -1039,7 +1167,7 @@ export default function AdminEmailSettingsPage() {
                 ) : (
                   <div>
                     <label htmlFor="email-api-key" className="block text-xs font-bold text-slate-700 mb-1">
-                      API Key {settings.hasApiKey ? "(Đã lưu: ••••••)" : ""}
+                      Khóa kết nối nhà cung cấp {settings.hasApiKey ? "(Đã lưu: ••••••)" : ""}
                     </label>
                     <input
                       id="email-api-key"
@@ -1052,6 +1180,82 @@ export default function AdminEmailSettingsPage() {
                   </div>
                 )}
               </div>
+
+              <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={fallbackToSystem}
+                  onChange={(e) => setFallbackToSystem(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <div>
+                  <span className="font-bold text-slate-900">
+                    Tự động dùng email hệ thống nếu email riêng lỗi
+                  </span>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                    Khuyên bật: khi máy chủ riêng gặp sự cố, thư mời và thư nhắc lịch vẫn tự chuyển
+                    sang hạ tầng hệ thống để khách không bị lỡ vé. Thư tài khoản và bảo mật luôn
+                    dùng hạ tầng hệ thống.
+                  </p>
+                </div>
+              </label>
+
+              {/* C.7 Security confirmation before changing custom mail server */}
+              <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
+                <div className="text-xs font-bold text-amber-950">
+                  Xác nhận bảo mật khi thay đổi máy chủ gửi thư riêng
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="email-reauth-password" className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Mật khẩu đăng nhập hiện tại <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="email-reauth-password"
+                      type="password"
+                      autoComplete="current-password"
+                      placeholder="Nhập mật khẩu để xác nhận thay đổi"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      className="w-full px-3.5 py-2 text-xs rounded-xl border border-amber-300 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A2969]"
+                    />
+                  </div>
+                  {meTotpEnabled && (
+                    <div>
+                      <label htmlFor="email-reauth-totp" className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Mã xác thực 2 lớp (6 chữ số) <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        id="email-reauth-totp"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={8}
+                        placeholder="Ví dụ: 123456"
+                        value={totpCode}
+                        onChange={(e) => setTotpCode(e.target.value)}
+                        className="w-full px-3.5 py-2 text-xs rounded-xl border border-amber-300 bg-white font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A2969]"
+                      />
+                    </div>
+                  )}
+                </div>
+                <p className="text-[11px] text-amber-900">
+                  Sau khi lưu, hệ thống sẽ gửi thông báo bảo mật tới toàn bộ Quản trị viên của tổ chức.
+                </p>
+              </div>
+
+              {settings?.hasTenantCredentials && settings?.customEmailStatus !== "OFF" && (
+                <div className="flex justify-start">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleDisableCustomServer}
+                    className="px-3.5 py-2 rounded-xl text-xs font-bold text-rose-700 border border-rose-200 bg-rose-50 hover:bg-rose-100 cursor-pointer disabled:opacity-50"
+                  >
+                    Tắt máy chủ gửi thư riêng (quay về mặc định)
+                  </button>
+                </div>
+              )}
+
               <EmailProviderQuotaWarning providerType={providerType} />
             </div>
           )}
@@ -1070,35 +1274,56 @@ export default function AdminEmailSettingsPage() {
         </div>
       </form>
 
-      {/* SECTION: TEST EMAIL SENDING */}
+      {/* SECTION: TEST EMAIL SENDING (C.6 Self-Only + Rate Limit) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
         <div>
           <h2 className="text-sm font-bold text-slate-900">Gửi thư kiểm tra</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Gửi một thư thử nghiệm tới hòm thư cá nhân để xác minh cấu hình kết nối thực tế
+            Chỉ gửi tới chính địa chỉ email đang đăng nhập của bạn để xác minh cấu hình thực tế
+            (giới hạn tối đa theo cấu hình mỗi giờ).
           </p>
         </div>
 
-        <div className="flex items-center space-x-3 max-w-md">
+        <div className="flex flex-wrap items-center gap-3">
           <input
             type="email"
             name="testEmail"
             autoComplete="email"
             spellCheck={false}
+            readOnly={Boolean(meEmail)}
+            disabled={Boolean(meEmail)}
             aria-label="Địa chỉ email nhận thư kiểm tra"
-            placeholder="nhan-vien@picity.vn"
-            value={testEmail}
-            onChange={(e) => setTestEmail(e.target.value)}
-            className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
+            placeholder="Đang tải email tài khoản của bạn..."
+            value={meEmail || testEmail}
+            onChange={(e) => {
+              if (!meEmail) setTestEmail(e.target.value);
+            }}
+            className={`w-full max-w-xs px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono ${
+              meEmail
+                ? "bg-slate-100 text-slate-700 cursor-not-allowed"
+                : "bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
+            }`}
           />
           <button
             type="button"
-            onClick={handleTestEmail}
-            disabled={testing}
+            onClick={() => handleTestEmail(false)}
+            disabled={testing || activatingCustom}
             className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0 shadow-xs transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 disabled:opacity-50 cursor-pointer"
           >
             {testing ? "Đang gửi…" : "Gửi thư kiểm tra"}
           </button>
+          {settings?.customEmailServerEnabled && settings?.hasTenantCredentials && (
+            <button
+              type="button"
+              data-testid="activate-custom-email-btn"
+              onClick={() => handleTestEmail(true)}
+              disabled={testing || activatingCustom}
+              className="px-4 py-2 rounded-xl text-xs font-bold text-white shrink-0 shadow-xs transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A2969] focus-visible:ring-offset-2 disabled:opacity-50 cursor-pointer"
+              style={{ backgroundColor: "#0A2969" }}
+            >
+              {activatingCustom ? "Đang kiểm tra…" : "Kiểm tra & bật email riêng"}
+            </button>
+          )}
         </div>
 
         {testResult && (

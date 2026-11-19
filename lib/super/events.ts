@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
 import { escapeHtml } from "@/lib/email/composer";
-import { resolveEmailSettings, sendEmailWithProvider } from "@/lib/email/service";
+import { dispatchSystemEmail } from "@/lib/email/system-dispatch";
 import { invalidateHostCache } from "@/lib/saas/host";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { slugify } from "@/lib/admin/events";
@@ -60,7 +60,6 @@ async function notifyTenantAdminsAboutEventAction(params: {
   if (notifiedEmails.length === 0) return result;
 
   try {
-    const sysEmail = await resolveEmailSettings(null);
     const html = `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:20px;color:#0f172a">
       <h2 style="color:#0A2969;margin-top:0">${escapeHtml(params.headline)}</h2>
       <p>Tổ chức: <strong>${escapeHtml(tenant?.name || "Tổ chức của bạn")}</strong></p>
@@ -70,23 +69,18 @@ async function notifyTenantAdminsAboutEventAction(params: {
     const text = `${params.headline}\n${params.bodyLines.join("\n")}`;
 
     for (const email of notifiedEmails) {
-      try {
-        await sendEmailWithProvider(
-          {
-            to: email,
-            fromName: sysEmail.fromName,
-            fromEmail: sysEmail.fromEmail,
-            replyTo: sysEmail.replyTo || undefined,
-            subject: params.subject,
-            html,
-            text,
-          },
-          sysEmail
-        );
-        result.sent++;
-      } catch {
-        result.failed++;
-      }
+      const res = await dispatchSystemEmail({
+        kind: "SYSTEM_NOTICE",
+        template: "SUPER_EVENT_ADMIN_NOTICE",
+        tenantId: params.tenantId,
+        toEmail: email,
+        subject: params.subject,
+        html,
+        text,
+        strictSystemConfig: false,
+      }).catch(() => ({ success: false }));
+      if (res.success) result.sent++;
+      else result.failed++;
     }
   } catch {
     result.failed = notifiedEmails.length;

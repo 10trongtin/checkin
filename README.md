@@ -81,8 +81,8 @@ Mọi thay đổi schema phải được thể hiện bằng migration mới tro
 
 ## Tài liệu nguồn
 
-- [SPEC Phase 1 — Website Check-in](./spec-phase-1-website-check-in.md): nguồn yêu cầu chính cho nghiệp vụ Phase 1.
-- [SPEC Phase 2 — Bán SaaS](./spec-phase-2-batch2-ban-saas-HOAN-CHINH.md): phạm vi và điều kiện cho Phase 2; tài liệu này không đồng nghĩa mọi chức năng Phase 2 đã được nghiệm thu.
+- [SPEC Phase 1 — Website Check-in](./spec-phase-1-website-check-in.md): nguồn yêu cầu chính cho nghiệp vụ Phase 1 *(đã cập nhật đồng bộ email 2026-11-19)*.
+- [SPEC Phase 2 — Bán SaaS (v3)](./spec-phase-2-batch2-ban-saas-FINAL-2026-11-18-v3.md): phạm vi và điều kiện cho Phase 2 *(đã cập nhật đồng bộ email v3 2026-11-19)*; tài liệu này không đồng nghĩa mọi chức năng Phase 2 đã được nghiệm thu.
 - [DECISIONS-LOG.md](./DECISIONS-LOG.md): các quyết định triển khai đã chốt.
 - [AGENTS.md](./AGENTS.md): ràng buộc kỹ thuật và bảo mật của repository.
 

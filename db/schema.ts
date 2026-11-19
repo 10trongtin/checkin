@@ -5,6 +5,7 @@ import {
   uuid,
   boolean,
   integer,
+  smallint,
   bigint,
   jsonb,
   pgEnum,
@@ -81,7 +82,18 @@ export const authTokenPurposeEnum = pgEnum("auth_token_purpose", [
   "EMAIL_CHANGE",
 ]);
 export const emailTypeEnum = pgEnum("email_type", ["INVITATION", "REMINDER", "THANK_YOU"]);
-export const emailStatusEnum = pgEnum("email_status", ["QUEUED", "SENT", "FAILED", "BOUNCED"]);
+export const emailStatusEnum = pgEnum("email_status", [
+  "QUEUED",
+  "SENT",
+  "FAILED",
+  "BOUNCED",
+  "UNKNOWN",
+]);
+export const emailSuppressionReasonEnum = pgEnum("email_suppression_reason", [
+  "HARD_BOUNCE",
+  "COMPLAINT",
+  "UNSUBSCRIBED",
+]);
 export const emailSentByEnum = pgEnum("email_sent_by", ["SYSTEM", "USER_SELF", "ADMIN"]);
 export const emailSettingsScopeEnum = pgEnum("email_settings_scope", [
   "SYSTEM",
@@ -527,6 +539,8 @@ export const emailLogs = pgTable(
     fromDomain: text("fromDomain"),
     subject: text("subject").notNull(),
     status: emailStatusEnum("status").notNull().default("QUEUED"),
+    route: text("route"), // "SYSTEM" | "TENANT" | "DOMAIN" | "FALLBACK"
+    fallbackReason: text("fallbackReason"),
     providerMessageId: text("providerMessageId"),
     errorMessage: text("errorMessage"),
     sentBy: emailSentByEnum("sentBy").notNull().default("SYSTEM"),
@@ -539,6 +553,7 @@ export const emailLogs = pgTable(
     index("email_logs_tenant_id_idx").on(table.tenantId),
     index("email_logs_event_id_idx").on(table.eventId),
     index("email_logs_registration_id_idx").on(table.registrationId),
+    index("email_logs_route_idx").on(table.route),
   ]
 );
 
@@ -559,6 +574,11 @@ export const emailSettings = pgTable(
     smtpPassEncrypted: text("smtpPassEncrypted"),
     apiKeyEncrypted: text("apiKeyEncrypted"),
     replyTo: text("replyTo"),
+    customEmailStatus: text("customEmailStatus").notNull().default("OFF"), // "OFF" | "UNVERIFIED" | "ACTIVE" | "DEGRADED"
+    customEmailVerifiedAt: timestamp("customEmailVerifiedAt", { withTimezone: true, mode: "string" }),
+    customEmailFailStreak: integer("customEmailFailStreak").notNull().default(0),
+    customEmailLastErrorAt: timestamp("customEmailLastErrorAt", { withTimezone: true, mode: "string" }),
+    fallbackToSystem: boolean("fallbackToSystem").notNull().default(true),
     invitationSubject: text("invitationSubject").notNull(),
     invitationBodyHtml: text("invitationBodyHtml").notNull(),
     reminderSubject: text("reminderSubject").notNull(),
@@ -582,6 +602,7 @@ export const jobs = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     tenantId: uuid("tenantId").notNull().references(() => tenants.id, { onDelete: "cascade" }),
     type: jobTypeEnum("type").notNull(),
+    priority: smallint("priority").notNull().default(0),
     payload: jsonb("payload").notNull().default({}),
     dedupeKey: text("dedupeKey").unique(),
     status: jobStatusEnum("status").notNull().default("QUEUED"),
@@ -594,6 +615,7 @@ export const jobs = pgTable(
   (table) => [
     index("jobs_tenant_id_idx").on(table.tenantId),
     index("jobs_status_run_after_idx").on(table.status, table.runAfter),
+    index("jobs_priority_run_after_idx").on(table.status, table.priority, table.runAfter, table.createdAt),
   ]
 );
 
@@ -1460,9 +1482,13 @@ export const systemEmailLogs = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     scope: text("scope").notNull().default("SYSTEM"),
+    kind: text("kind").notNull().default("NOTICE"), // "CRITICAL" | "NOTICE"
+    route: text("route").notNull().default("SYSTEM"),
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "set null" }),
     template: text("template").notNull(),
     toEmail: text("toEmail").notNull(),
-    status: text("status").notNull(), // "SENT" | "FAILED"
+    status: text("status").notNull(), // "QUEUED" | "SENT" | "FAILED" | "BOUNCED"
+    providerMessageId: text("providerMessageId"),
     sentAt: timestamp("sentAt", { withTimezone: true, mode: "string" }),
     error: text("error"),
     idempotencyKey: text("idempotencyKey").notNull().unique(),
@@ -1471,6 +1497,10 @@ export const systemEmailLogs = pgTable(
   (table) => [
     index("system_email_logs_status_idx").on(table.status),
     index("system_email_logs_template_idx").on(table.template),
+    index("system_email_logs_kind_idx").on(table.kind),
+    index("system_email_logs_tenant_id_idx").on(table.tenantId),
+    index("system_email_logs_created_at_idx").on(table.createdAt),
+    index("system_email_logs_provider_msg_id_idx").on(table.providerMessageId),
   ]
 );
 
@@ -1482,7 +1512,7 @@ export const tenantFeatureGrants = pgTable(
     tenantId: uuid("tenantId")
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
-    feature: text("feature").notNull(), // "WEBHOOK" | "EMBED"
+    feature: text("feature").notNull(), // "WEBHOOK" | "EMBED" | "CUSTOM_EMAIL"
     grantedAt: timestamp("grantedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
     grantedBy: text("grantedBy").notNull(), // userId hoặc "SYSTEM_BACKFILL"
     reason: text("reason").notNull().default(""),
@@ -1560,4 +1590,20 @@ export const trialAbuseRecords = pgTable(
     index("trial_abuse_records_ip_hash_idx").on(table.ipHash),
     index("trial_abuse_records_tenant_id_idx").on(table.tenantId),
   ]
+);
+
+// 52. email_suppressions (Gói E2 — Danh sách email loại trừ khi hard bounce / complaint / unsubscribe, C.8)
+export const emailSuppressions = pgTable(
+  "email_suppressions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenantId").references(() => tenants.id, { onDelete: "cascade" }),
+    emailNormalized: text("emailNormalized").notNull(),
+    reason: emailSuppressionReasonEnum("reason").notNull(),
+    provider: text("provider"),
+    rawCode: text("rawCode"),
+    lastEventAt: timestamp("lastEventAt", { withTimezone: true, mode: "string" }),
+    createdAt: timestamp("createdAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [index("email_suppressions_email_idx").on(table.emailNormalized)]
 );

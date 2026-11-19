@@ -1,4 +1,9 @@
 import { SendEmailOptions, SendEmailResult } from "../types";
+import {
+  buildHttpFetchOptions,
+  classifyHttpStatusError,
+  handleHttpFetchException,
+} from "./http-helper";
 
 /**
  * Sends transactional email via Brevo API v3 (/v3/smtp/email).
@@ -12,6 +17,7 @@ export async function sendViaBrevo(
     return {
       success: false,
       errorMessage: "Thiếu Brevo API key (api-key)",
+      errorCategory: "INVALID_CONFIG",
       provider: "BREVO",
       fromDomain,
     };
@@ -45,22 +51,27 @@ export async function sendViaBrevo(
       payload.attachment = formattedAttachments;
     }
 
-    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "api-key": apiKey,
-      },
-      body: JSON.stringify(payload),
-    });
+    const response = await fetch(
+      "https://api.brevo.com/v3/smtp/email",
+      buildHttpFetchOptions({
+        timeoutMs: options.timeoutMs,
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "api-key": apiKey,
+        },
+        body: JSON.stringify(payload),
+      })
+    );
 
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
+      const msg = data.message || `Brevo API error (${response.status})`;
       return {
         success: false,
-        errorMessage: data.message || `Brevo API error (${response.status})`,
+        errorMessage: msg,
+        errorCategory: classifyHttpStatusError(response.status, msg),
         provider: "BREVO",
         fromDomain,
       };
@@ -73,11 +84,6 @@ export async function sendViaBrevo(
       fromDomain,
     };
   } catch (error: any) {
-    return {
-      success: false,
-      errorMessage: error.message || "Lỗi kết nối tới Brevo API",
-      provider: "BREVO",
-      fromDomain,
-    };
+    return handleHttpFetchException(error, "BREVO", fromDomain, "Lỗi kết nối tới Brevo API");
   }
 }

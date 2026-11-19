@@ -1,4 +1,9 @@
 import { SendEmailOptions, SendEmailResult } from "../types";
+import {
+  buildHttpFetchOptions,
+  classifyHttpStatusError,
+  handleHttpFetchException,
+} from "./http-helper";
 
 export async function sendViaResend(
   options: SendEmailOptions,
@@ -12,29 +17,34 @@ export async function sendViaResend(
       content_type: att.contentType,
     }));
 
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        from: `${options.fromName.replace(/[<>"]/g, "")} <${options.fromEmail}>`,
-        to: [options.to],
-        reply_to: options.replyTo || options.fromEmail,
-        subject: options.subject,
-        html: options.html,
-        text: options.text,
-        attachments: formattedAttachments.length > 0 ? formattedAttachments : undefined,
-      }),
-    });
+    const response = await fetch(
+      "https://api.resend.com/emails",
+      buildHttpFetchOptions({
+        timeoutMs: options.timeoutMs,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          from: `${options.fromName.replace(/[<>"]/g, "")} <${options.fromEmail}>`,
+          to: [options.to],
+          reply_to: options.replyTo || options.fromEmail,
+          subject: options.subject,
+          html: options.html,
+          text: options.text,
+          attachments: formattedAttachments.length > 0 ? formattedAttachments : undefined,
+        }),
+      })
+    );
 
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
+      const msg = data.message || `Resend API error (${response.status})`;
       return {
         success: false,
-        errorMessage: data.message || `Resend API error (${response.status})`,
+        errorMessage: msg,
+        errorCategory: classifyHttpStatusError(response.status, msg),
         provider: "RESEND",
         fromDomain,
       };
@@ -47,11 +57,6 @@ export async function sendViaResend(
       fromDomain,
     };
   } catch (error: any) {
-    return {
-      success: false,
-      errorMessage: error.message || "Lỗi kết nối tới Resend API",
-      provider: "RESEND",
-      fromDomain,
-    };
+    return handleHttpFetchException(error, "RESEND", fromDomain, "Lỗi kết nối tới Resend API");
   }
 }

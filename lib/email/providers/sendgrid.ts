@@ -1,4 +1,9 @@
 import { SendEmailOptions, SendEmailResult } from "../types";
+import {
+  buildHttpFetchOptions,
+  classifyHttpStatusError,
+  handleHttpFetchException,
+} from "./http-helper";
 
 export async function sendViaSendGrid(
   options: SendEmailOptions,
@@ -20,30 +25,35 @@ export async function sendViaSendGrid(
     }
     content.push({ type: "text/html", value: options.html });
 
-    const response = await fetch("https://api.sendgrid.com/v3/mail/send", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        personalizations: [{ to: [{ email: options.to }] }],
-        from: {
-          email: options.fromEmail,
-          name: options.fromName,
+    const response = await fetch(
+      "https://api.sendgrid.com/v3/mail/send",
+      buildHttpFetchOptions({
+        timeoutMs: options.timeoutMs,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
         },
-        reply_to: options.replyTo ? { email: options.replyTo } : undefined,
-        subject: options.subject,
-        content,
-        attachments: attachments.length > 0 ? attachments : undefined,
-      }),
-    });
+        body: JSON.stringify({
+          personalizations: [{ to: [{ email: options.to }] }],
+          from: {
+            email: options.fromEmail,
+            name: options.fromName,
+          },
+          reply_to: options.replyTo ? { email: options.replyTo } : undefined,
+          subject: options.subject,
+          content,
+          attachments: attachments.length > 0 ? attachments : undefined,
+        }),
+      })
+    );
 
     if (!response.ok) {
       const errorText = await response.text();
+      const msg = `SendGrid API error (${response.status}): ${errorText}`;
       return {
         success: false,
-        errorMessage: `SendGrid API error (${response.status}): ${errorText}`,
+        errorMessage: msg,
+        errorCategory: classifyHttpStatusError(response.status, msg),
         provider: "SENDGRID",
         fromDomain,
       };
@@ -57,11 +67,6 @@ export async function sendViaSendGrid(
       fromDomain,
     };
   } catch (error: any) {
-    return {
-      success: false,
-      errorMessage: error.message || "Lỗi kết nối tới SendGrid API",
-      provider: "SENDGRID",
-      fromDomain,
-    };
+    return handleHttpFetchException(error, "SENDGRID", fromDomain, "Lỗi kết nối tới SendGrid API");
   }
 }

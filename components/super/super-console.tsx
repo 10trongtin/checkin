@@ -167,6 +167,8 @@ export function SuperConsole({
   const [sysSettings, setSysSettings] = useState<any>(null);
   const [smtpPassInput, setSmtpPassInput] = useState("");
   const [apiKeyInput, setApiKeyInput] = useState("");
+  const [smtpPassEventInput, setSmtpPassEventInput] = useState("");
+  const [apiKeyEventInput, setApiKeyEventInput] = useState("");
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Super Admins (API #34)
@@ -622,6 +624,22 @@ export function SuperConsole({
       if (smtpPassInput.trim()) emailPayload.smtpPass = smtpPassInput.trim();
       if (apiKeyInput.trim()) emailPayload.apiKey = apiKeyInput.trim();
 
+      if (sysSettings.email?.eventDefault) {
+        const ev = sysSettings.email.eventDefault;
+        const eventDefaultPayload: Record<string, any> = {
+          providerType: ev.providerType || "SMTP",
+          fromName: ev.fromName || "",
+          fromEmail: ev.fromEmail || "",
+          replyTo: ev.replyTo || "",
+          smtpHost: ev.smtpHost || "",
+          smtpPort: ev.smtpPort ? Number(ev.smtpPort) : null,
+          smtpUser: ev.smtpUser || "",
+        };
+        if (smtpPassEventInput.trim()) eventDefaultPayload.smtpPass = smtpPassEventInput.trim();
+        if (apiKeyEventInput.trim()) eventDefaultPayload.apiKey = apiKeyEventInput.trim();
+        emailPayload.eventDefault = eventDefaultPayload;
+      }
+
       const res = await fetch("/api/super/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -644,6 +662,8 @@ export function SuperConsole({
       setSysSettings(json.settings);
       setSmtpPassInput("");
       setApiKeyInput("");
+      setSmtpPassEventInput("");
+      setApiKeyEventInput("");
       setFeedback({ type: "ok", message: "Đã lưu toàn bộ cấu hình & thương hiệu mặc định hệ thống." });
     } catch (err: any) {
       setFeedback({ type: "err", message: err.message });
@@ -2413,9 +2433,21 @@ export function SuperConsole({
             </div>
           </div>
 
-          {/* Group 2: System Email */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <h3 className="text-base font-bold text-slate-900">5.2. Email hệ thống (scope = SYSTEM) &amp; Mẫu thư</h3>
+          {/* Group 2: System Email (Dual Separated Identities — C.1) */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                5.2. Email hệ thống (Tách 2 danh tính — C.1) &amp; Mẫu thư
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Tách riêng danh tính gửi thư hệ thống/bảo mật (ví dụ <span className="font-mono">he-thong@…</span>)
+                và danh tính gửi thư sự kiện mặc định (ví dụ <span className="font-mono">thiep@…</span>) để bảo vệ uy tín gửi thư.
+              </p>
+            </div>
+
+            <div className="text-xs font-bold text-[#0A2969] uppercase tracking-wider">
+              Danh tính 1: Email Hệ thống (SYSTEM_CRITICAL &amp; SYSTEM_NOTICE — không dùng dự phòng localhost)
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Nhà cung cấp</label>
@@ -2459,6 +2491,20 @@ export function SuperConsole({
                     setSysSettings({
                       ...sysSettings,
                       email: { ...sysSettings.email, fromEmail: e.target.value },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Reply-To (Hệ thống)</label>
+                <input
+                  type="email"
+                  value={sysSettings.email.replyTo || ""}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      email: { ...sysSettings.email, replyTo: e.target.value },
                     })
                   }
                   className="w-full h-9 px-3 rounded-lg border border-slate-300"
@@ -2550,6 +2596,191 @@ export function SuperConsole({
               </div>
             </div>
             <EmailProviderQuotaWarning providerType={sysSettings.email.providerType} />
+
+            {/* Danh tính 2: Email Sự kiện mặc định (EVENT) */}
+            <div className="pt-4 border-t border-slate-200 space-y-3">
+              <div>
+                <div className="text-xs font-bold text-emerald-900 uppercase tracking-wider">
+                  Danh tính 2: Email Sự kiện mặc định (EVENT — vé mời, nhắc lịch, cảm ơn)
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Dùng cho thư sự kiện khi khách mua không bật máy chủ email riêng. Nếu để trống sẽ tự kế thừa Danh tính 1 hoặc biến môi trường EMAIL_EVENT_FALLBACK_*.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Nhà cung cấp (Sự kiện)</label>
+                  <select
+                    value={sysSettings.email?.eventDefault?.providerType || "SMTP"}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        email: {
+                          ...sysSettings.email,
+                          eventDefault: {
+                            ...(sysSettings.email?.eventDefault || {}),
+                            providerType: e.target.value,
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="SMTP">SMTP</option>
+                    <option value="RESEND">RESEND</option>
+                    <option value="SENDGRID">SENDGRID</option>
+                    <option value="SES">SES</option>
+                    <option value="BREVO">BREVO</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">From Name (Sự kiện)</label>
+                  <input
+                    type="text"
+                    value={sysSettings.email?.eventDefault?.fromName || ""}
+                    placeholder="Picity Events"
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        email: {
+                          ...sysSettings.email,
+                          eventDefault: {
+                            ...(sysSettings.email?.eventDefault || {}),
+                            fromName: e.target.value,
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">From Email (Sự kiện)</label>
+                  <input
+                    type="email"
+                    value={sysSettings.email?.eventDefault?.fromEmail || ""}
+                    placeholder="thiep@picity.vn"
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        email: {
+                          ...sysSettings.email,
+                          eventDefault: {
+                            ...(sysSettings.email?.eventDefault || {}),
+                            fromEmail: e.target.value,
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Reply-To (Sự kiện)</label>
+                  <input
+                    type="email"
+                    value={sysSettings.email?.eventDefault?.replyTo || ""}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        email: {
+                          ...sysSettings.email,
+                          eventDefault: {
+                            ...(sysSettings.email?.eventDefault || {}),
+                            replyTo: e.target.value,
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">SMTP Host (Sự kiện)</label>
+                  <input
+                    type="text"
+                    value={sysSettings.email?.eventDefault?.smtpHost || ""}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        email: {
+                          ...sysSettings.email,
+                          eventDefault: {
+                            ...(sysSettings.email?.eventDefault || {}),
+                            smtpHost: e.target.value,
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">SMTP Port (Sự kiện)</label>
+                  <input
+                    type="number"
+                    value={sysSettings.email?.eventDefault?.smtpPort || 587}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        email: {
+                          ...sysSettings.email,
+                          eventDefault: {
+                            ...(sysSettings.email?.eventDefault || {}),
+                            smtpPort: e.target.value,
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">SMTP User (Sự kiện)</label>
+                  <input
+                    type="text"
+                    value={sysSettings.email?.eventDefault?.smtpUser || ""}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        email: {
+                          ...sysSettings.email,
+                          eventDefault: {
+                            ...(sysSettings.email?.eventDefault || {}),
+                            smtpUser: e.target.value,
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    SMTP Password (Sự kiện) {sysSettings.email?.eventDefault?.hasSmtpPass && "(đã lưu)"}
+                  </label>
+                  <input
+                    type="password"
+                    value={smtpPassEventInput}
+                    onChange={(e) => setSmtpPassEventInput(e.target.value)}
+                    placeholder="Để trống nếu giữ nguyên"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    ESP API Key (Sự kiện) {sysSettings.email?.eventDefault?.hasApiKey && "(đã lưu)"}
+                  </label>
+                  <input
+                    type="password"
+                    value={apiKeyEventInput}
+                    onChange={(e) => setApiKeyEventInput(e.target.value)}
+                    placeholder="Để trống nếu giữ nguyên"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Group 3: Security */}
@@ -2730,6 +2961,232 @@ export function SuperConsole({
                     Tắt thì dừng toàn bộ việc đẩy dữ liệu đăng ký/check-in ra hệ thống ngoài trên toàn hệ thống.
                   </p>
                 </div>
+              </label>
+            </div>
+
+            {/* Email Quota & Safety Policy (C.1 / C.3 / C.4 / C.6 — Zero Hardcode) */}
+            <div className="pt-4 border-t border-slate-200 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-slate-900">
+                    Chính sách &amp; Hạn mức gửi Email sự kiện (C.4 — không hard-code)
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Bật/tắt và tuỳ chỉnh mọi ngưỡng gửi thư sự kiện, dự phòng, kiểm tra và cảnh báo ngay tại đây.
+                  </p>
+                </div>
+                <label className="flex items-center gap-2 font-bold text-[#0A2969] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sysSettings.operational?.emailPolicy?.eventDailyQuotaEnabled !== false}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        operational: {
+                          ...sysSettings.operational,
+                          emailPolicy: {
+                            ...(sysSettings.operational?.emailPolicy || {}),
+                            eventDailyQuotaEnabled: e.target.checked,
+                          },
+                        },
+                      })
+                    }
+                  />
+                  Bật hạn mức gửi EVENT hằng ngày
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
+                {["FREE", "TRIAL", "SINGLE", "STANDARD", "PREMIUM", "CUSTOM"].map((planKey) => (
+                  <div key={planKey}>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Hạn mức {planKey}/ngày
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={sysSettings.operational?.emailPolicy?.eventDailyQuotasByPlan?.[planKey] ?? 100}
+                      onChange={(e) =>
+                        setSysSettings({
+                          ...sysSettings,
+                          operational: {
+                            ...sysSettings.operational,
+                            emailPolicy: {
+                              ...(sysSettings.operational?.emailPolicy || {}),
+                              eventDailyQuotasByPlan: {
+                                ...(sysSettings.operational?.emailPolicy?.eventDailyQuotasByPlan || {}),
+                                [planKey]: Number(e.target.value),
+                              },
+                            },
+                          },
+                        })
+                      }
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Giới hạn EVENT / 1 người nhận / ngày
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={sysSettings.operational?.emailPolicy?.maxEventEmailsPerRecipientPerDay ?? 3}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        operational: {
+                          ...sysSettings.operational,
+                          emailPolicy: {
+                            ...(sysSettings.operational?.emailPolicy || {}),
+                            maxEventEmailsPerRecipientPerDay: Number(e.target.value),
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Trần fallback mặc định / tenant / ngày
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={sysSettings.operational?.emailPolicy?.fallbackDailyCap ?? 500}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        operational: {
+                          ...sysSettings.operational,
+                          emailPolicy: {
+                            ...(sysSettings.operational?.emailPolicy || {}),
+                            fallbackDailyCap: Number(e.target.value),
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Giới hạn gửi thử / tenant / giờ
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={sysSettings.operational?.emailPolicy?.testEmailMaxPerHourPerTenant ?? 5}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        operational: {
+                          ...sysSettings.operational,
+                          emailPolicy: {
+                            ...(sysSettings.operational?.emailPolicy || {}),
+                            testEmailMaxPerHourPerTenant: Number(e.target.value),
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Số lỗi liên tiếp báo DEGRADED
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={sysSettings.operational?.emailPolicy?.degradedFailStreakThreshold ?? 3}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        operational: {
+                          ...sysSettings.operational,
+                          emailPolicy: {
+                            ...(sysSettings.operational?.emailPolicy || {}),
+                            degradedFailStreakThreshold: Number(e.target.value),
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Timeout kết nối SMTP (ms)
+                  </label>
+                  <input
+                    type="number"
+                    min={1000}
+                    max={30000}
+                    value={sysSettings.operational?.emailPolicy?.smtpTimeoutMs ?? 10000}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        operational: {
+                          ...sysSettings.operational,
+                          emailPolicy: {
+                            ...(sysSettings.operational?.emailPolicy || {}),
+                            smtpTimeoutMs: Number(e.target.value),
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Email nhận kiểm tra sức khoẻ hằng ngày
+                  </label>
+                  <input
+                    type="email"
+                    placeholder="ops@picity.vn"
+                    value={sysSettings.operational?.emailPolicy?.healthCheckRecipientEmail || ""}
+                    onChange={(e) =>
+                      setSysSettings({
+                        ...sysSettings,
+                        operational: {
+                          ...sysSettings.operational,
+                          emailPolicy: {
+                            ...(sysSettings.operational?.emailPolicy || {}),
+                            healthCheckRecipientEmail: e.target.value.trim() || null,
+                          },
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={sysSettings.operational?.emailPolicy?.defaultFallbackToSystem !== false}
+                  onChange={(e) =>
+                    setSysSettings({
+                      ...sysSettings,
+                      operational: {
+                        ...sysSettings.operational,
+                        emailPolicy: {
+                          ...(sysSettings.operational?.emailPolicy || {}),
+                          defaultFallbackToSystem: e.target.checked,
+                        },
+                      },
+                    })
+                  }
+                />
+                Mặc định bật tự động dùng email hệ thống nếu email riêng của khách lỗi (fallbackToSystem = true)
               </label>
             </div>
           </div>

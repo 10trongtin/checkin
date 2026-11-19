@@ -6,10 +6,22 @@ import { planDisplayName } from "./plan-catalog";
 import { formatVnd, formatVietnamDateTime, buildOrderReceiptPdfFromRecords } from "./receipt";
 import { trackServerEvent } from "./tracking";
 import { escapeHtml } from "@/lib/email/composer";
-import { resolveEmailSettings, sendEmailWithProvider } from "@/lib/email/service";
+import { resolveEmailRoute, sendEmailWithProvider } from "@/lib/email/service";
 import { enqueueJob } from "@/lib/jobs/queue";
 import { logAudit } from "@/lib/audit/log";
-import type { EmailAttachment, EmailSettingsResolved, SendEmailOptions, SendEmailResult } from "@/lib/email/types";
+import type { EmailAttachment, EmailDeliveryKind, EmailSettingsResolved, SendEmailOptions, SendEmailResult } from "@/lib/email/types";
+
+export function classifySystemBillingTemplateKind(template: SystemBillingEmailTemplate): EmailDeliveryKind {
+  switch (template) {
+    case "PAYMENT_RECEIPT":
+    case "HELD_FUNDS_NOTICE":
+    case "LATE_PAYMENT_NOTICE":
+    case "REFUND_COMPLETED":
+      return "SYSTEM_CRITICAL";
+    default:
+      return "SYSTEM_NOTICE";
+  }
+}
 
 export type SystemBillingEmailTemplate =
   | "PAYMENT_RECEIPT"
@@ -351,13 +363,17 @@ async function deliverAndLogSystemEmail(params: {
     return { status: "SUCCEEDED", skipped: true };
   }
 
-  // Always resolve SYSTEM SMTP/transport (never tenant SMTP, §11)
-  const settings = await resolveEmailSettings(null);
+  // Always route through single resolveEmailRoute (SYSTEM identity, ignoring tenant custom email, E-01)
+  const semanticKind = classifySystemBillingTemplateKind(params.template);
+  const logKind: "CRITICAL" | "NOTICE" =
+    semanticKind === "SYSTEM_CRITICAL" ? "CRITICAL" : "NOTICE";
+  const routed = await resolveEmailRoute(semanticKind, null, null);
+  const settings = routed.credentials;
   const sendOpts: SendEmailOptions = {
     to: params.toEmail,
-    fromName: settings.fromName,
-    fromEmail: settings.fromEmail,
-    replyTo: settings.replyTo || undefined,
+    fromName: routed.from.name,
+    fromEmail: routed.from.email,
+    replyTo: routed.from.replyTo || undefined,
     subject: params.subject,
     html: params.html,
     text: params.text,
@@ -365,17 +381,27 @@ async function deliverAndLogSystemEmail(params: {
   };
 
   let sendResult: SendEmailResult;
-  try {
-    sendResult = systemEmailAdapterOverride
-      ? await systemEmailAdapterOverride.sendEmail(settings, sendOpts)
-      : await sendEmailWithProvider(sendOpts, settings);
-  } catch (err: any) {
+  if (routed.misconfiguredError && !systemEmailAdapterOverride) {
     sendResult = {
       success: false,
-      errorMessage: err?.message || "Lỗi gửi email hệ thống",
+      errorMessage: routed.misconfiguredError,
+      errorCategory: "INVALID_CONFIG",
       provider: settings.providerType,
       fromDomain: settings.fromDomain,
     };
+  } else {
+    try {
+      sendResult = systemEmailAdapterOverride
+        ? await systemEmailAdapterOverride.sendEmail(settings, sendOpts)
+        : await sendEmailWithProvider(sendOpts, settings);
+    } catch (err: any) {
+      sendResult = {
+        success: false,
+        errorMessage: err?.message || "Lỗi gửi email hệ thống",
+        provider: settings.providerType,
+        fromDomain: settings.fromDomain,
+      };
+    }
   }
 
   const timestampIso = nowIso();
@@ -385,6 +411,9 @@ async function deliverAndLogSystemEmail(params: {
     .insert(schema.systemEmailLogs)
     .values({
       scope: "SYSTEM",
+      kind: logKind,
+      route: "SYSTEM",
+      tenantId: params.tenantId,
       template: params.template,
       toEmail: params.toEmail,
       status,
