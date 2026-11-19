@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { resolveEmailRoute, sendEmailWithProvider } from "./service";
@@ -19,6 +20,7 @@ async function writeSystemEmailLog(params: {
   template: string;
   toEmail: string;
   status: "SENT" | "FAILED";
+  providerMessageId?: string | null;
   sentAt: string | null;
   error: string | null;
   idempotencyKey: string;
@@ -35,6 +37,7 @@ async function writeSystemEmailLog(params: {
         template: params.template,
         toEmail: params.toEmail,
         status: params.status,
+        providerMessageId: params.providerMessageId ?? null,
         sentAt: params.sentAt,
         error: params.error,
         idempotencyKey: params.idempotencyKey,
@@ -44,6 +47,7 @@ async function writeSystemEmailLog(params: {
         target: schema.systemEmailLogs.idempotencyKey,
         set: {
           status: params.status,
+          providerMessageId: params.providerMessageId ?? null,
           sentAt: params.sentAt,
           error: params.error,
         },
@@ -187,6 +191,7 @@ export async function dispatchSystemEmail(params: DispatchSystemEmailParams): Pr
     template: params.template,
     toEmail: cleanTo,
     status,
+    providerMessageId: lastResult.messageId ?? null,
     sentAt: lastResult.success ? nowIso : null,
     error: lastResult.success ? null : lastResult.errorMessage || "Lỗi gửi email hệ thống",
     idempotencyKey: logKey,
@@ -197,4 +202,65 @@ export async function dispatchSystemEmail(params: DispatchSystemEmailParams): Pr
     success: lastResult.success,
     result: lastResult,
   };
+}
+
+/**
+ * Sends a SYSTEM_NOTICE alert strictly via Identity 1 (`SYSTEM`) to all active ADMIN users
+ * of a tenant, honoring an optional dedupe prefix so fallback/degraded alerts never spam (E-11..E-13).
+ */
+export async function dispatchTenantAdminsNotice(params: {
+  tenantId: string;
+  template: string;
+  subject: string;
+  html: string;
+  text: string;
+  dedupeKeyPrefix?: string;
+}): Promise<number> {
+  let admins: Array<{ id: string; email: string }> = [];
+  try {
+    admins = await db
+      .select({ id: schema.users.id, email: schema.users.email })
+      .from(schema.users)
+      .where(
+        and(
+          eq(schema.users.tenantId, params.tenantId),
+          eq(schema.users.role, "ADMIN"),
+          eq(schema.users.isActive, true)
+        )
+      );
+  } catch {
+    return 0;
+  }
+
+  let notified = 0;
+  for (const admin of admins) {
+    if (!admin.email || !admin.email.includes("@")) continue;
+    const cleanEmail = admin.email.trim().toLowerCase();
+    const idempotencyKey = params.dedupeKeyPrefix
+      ? `${params.dedupeKeyPrefix}:${admin.id}`
+      : `${params.template}:${params.tenantId}:${admin.id}:${crypto.randomUUID()}`;
+
+    if (params.dedupeKeyPrefix) {
+      const existing = await db
+        .select({ id: schema.systemEmailLogs.id })
+        .from(schema.systemEmailLogs)
+        .where(eq(schema.systemEmailLogs.idempotencyKey, idempotencyKey))
+        .limit(1)
+        .catch(() => []);
+      if (existing.length > 0) continue;
+    }
+
+    await dispatchSystemEmail({
+      kind: "SYSTEM_NOTICE",
+      template: params.template,
+      tenantId: params.tenantId,
+      toEmail: cleanEmail,
+      subject: params.subject,
+      html: params.html,
+      text: params.text,
+      idempotencyKey,
+    }).catch(() => {});
+    notified += 1;
+  }
+  return notified;
 }

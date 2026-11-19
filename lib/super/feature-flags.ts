@@ -45,6 +45,11 @@ export const FEATURE_FLAG_DEFINITIONS: Array<{
     label: "Máy chủ Email riêng (ESP/SMTP)",
     description: "Cho phép tổ chức tự cấu hình SMTP/Brevo/Resend riêng; tắt thì dùng hạ tầng email mặc định của hệ thống.",
   },
+  {
+    key: "emailSendingEnabled",
+    label: "Cho phép gửi Email sự kiện",
+    description: "Tạm dừng gửi mọi thư EVENT của tổ chức khi cần xử lý sự cố/vi phạm mà không khoá cả tài khoản (C.9).",
+  },
 ];
 
 const VALID_FLAG_KEYS = new Set<string>(FEATURE_FLAG_DEFINITIONS.map((f) => f.key));

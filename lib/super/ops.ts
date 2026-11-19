@@ -3,6 +3,9 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
 import { getSystemSettings } from "@/lib/super/system-settings";
+import { resolveFeatureFlags } from "@/lib/saas/limits";
+
+export type UnifiedEmailKind = "SYSTEM_CRITICAL" | "SYSTEM_NOTICE" | "EVENT";
 
 function sanitizeErrorSummary(raw: string | null | undefined): string {
   if (!raw) return "";
@@ -17,6 +20,9 @@ export async function getSuperOpsSnapshot(filters?: {
   jobStatus?: string;
   jobType?: string;
   tenantId?: string;
+  emailKind?: string;
+  emailRoute?: string;
+  emailStatus?: string;
 }) {
   const now = new Date();
   const last24hIso = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
@@ -58,15 +64,137 @@ export async function getSuperOpsSnapshot(filters?: {
     })
     .from(schema.jobs);
 
-  // 2. Email logs summary + recent failures
-  const [emailSummary] = await db
+  // 2. Email logs summary + recent failures + unified email logs (E-25, §28.12 — no recipient PII)
+  const allTenants = await db
+    .select({
+      id: schema.tenants.id,
+      name: schema.tenants.name,
+      slug: schema.tenants.slug,
+      status: schema.tenants.status,
+      featureFlags: schema.tenants.featureFlags,
+    })
+    .from(schema.tenants)
+    .catch(() => [] as Array<{ id: string; name: string; slug: string; status: string; featureFlags: any }>);
+
+  const tenantNameById = new Map(allTenants.map((t) => [t.id, t.name]));
+
+  const [evSummary] = await db
     .select({
       sent24h: sql<number>`count(*) filter (where ${schema.emailLogs.status} = 'SENT' AND ${schema.emailLogs.createdAt} >= ${last24hIso}::timestamptz)::int`,
       failed24h: sql<number>`count(*) filter (where ${schema.emailLogs.status} = 'FAILED' AND ${schema.emailLogs.createdAt} >= ${last24hIso}::timestamptz)::int`,
+      bounced24h: sql<number>`count(*) filter (where ${schema.emailLogs.status} = 'BOUNCED' AND ${schema.emailLogs.createdAt} >= ${last24hIso}::timestamptz)::int`,
+      unknown24h: sql<number>`count(*) filter (where ${schema.emailLogs.status} = 'UNKNOWN' AND ${schema.emailLogs.createdAt} >= ${last24hIso}::timestamptz)::int`,
       sent7d: sql<number>`count(*) filter (where ${schema.emailLogs.status} = 'SENT' AND ${schema.emailLogs.createdAt} >= ${last7dIso}::timestamptz)::int`,
       failed7d: sql<number>`count(*) filter (where ${schema.emailLogs.status} = 'FAILED' AND ${schema.emailLogs.createdAt} >= ${last7dIso}::timestamptz)::int`,
     })
     .from(schema.emailLogs);
+
+  const [sysSummaryRow] = await db
+    .select({
+      sent24h: sql<number>`count(*) filter (where ${schema.systemEmailLogs.status} = 'SENT' AND ${schema.systemEmailLogs.createdAt} >= ${last24hIso}::timestamptz)::int`,
+      failed24h: sql<number>`count(*) filter (where ${schema.systemEmailLogs.status} = 'FAILED' AND ${schema.systemEmailLogs.createdAt} >= ${last24hIso}::timestamptz)::int`,
+      bounced24h: sql<number>`count(*) filter (where ${schema.systemEmailLogs.status} = 'BOUNCED' AND ${schema.systemEmailLogs.createdAt} >= ${last24hIso}::timestamptz)::int`,
+      sent7d: sql<number>`count(*) filter (where ${schema.systemEmailLogs.status} = 'SENT' AND ${schema.systemEmailLogs.createdAt} >= ${last7dIso}::timestamptz)::int`,
+      failed7d: sql<number>`count(*) filter (where ${schema.systemEmailLogs.status} = 'FAILED' AND ${schema.systemEmailLogs.createdAt} >= ${last7dIso}::timestamptz)::int`,
+      criticalSent24h: sql<number>`count(*) filter (where ${schema.systemEmailLogs.status} = 'SENT' AND ${schema.systemEmailLogs.kind} = 'CRITICAL' AND ${schema.systemEmailLogs.createdAt} >= ${last24hIso}::timestamptz)::int`,
+      noticeSent24h: sql<number>`count(*) filter (where ${schema.systemEmailLogs.status} = 'SENT' AND ${schema.systemEmailLogs.kind} = 'NOTICE' AND ${schema.systemEmailLogs.createdAt} >= ${last24hIso}::timestamptz)::int`,
+    })
+    .from(schema.systemEmailLogs)
+    .catch(() => [undefined]);
+
+  const emailSummary = {
+    sent24h: (evSummary?.sent24h ?? 0) + (sysSummaryRow?.sent24h ?? 0),
+    failed24h: (evSummary?.failed24h ?? 0) + (sysSummaryRow?.failed24h ?? 0),
+    bounced24h: (evSummary?.bounced24h ?? 0) + (sysSummaryRow?.bounced24h ?? 0),
+    unknown24h: evSummary?.unknown24h ?? 0,
+    sent7d: (evSummary?.sent7d ?? 0) + (sysSummaryRow?.sent7d ?? 0),
+    failed7d: (evSummary?.failed7d ?? 0) + (sysSummaryRow?.failed7d ?? 0),
+    eventSent24h: evSummary?.sent24h ?? 0,
+    eventFailed24h: evSummary?.failed24h ?? 0,
+    systemSent24h: sysSummaryRow?.sent24h ?? 0,
+    systemFailed24h: sysSummaryRow?.failed24h ?? 0,
+    systemCriticalSent24h: sysSummaryRow?.criticalSent24h ?? 0,
+    systemNoticeSent24h: sysSummaryRow?.noticeSent24h ?? 0,
+  };
+
+  const [recentEventLogs, recentSystemLogs] = await Promise.all([
+    db
+      .select({
+        id: schema.emailLogs.id,
+        tenantId: schema.emailLogs.tenantId,
+        type: schema.emailLogs.type,
+        route: schema.emailLogs.route,
+        fallbackReason: schema.emailLogs.fallbackReason,
+        status: schema.emailLogs.status,
+        errorMessage: schema.emailLogs.errorMessage,
+        createdAt: schema.emailLogs.createdAt,
+      })
+      .from(schema.emailLogs)
+      .orderBy(desc(schema.emailLogs.createdAt))
+      .limit(60)
+      .catch(() => []),
+    db
+      .select({
+        id: schema.systemEmailLogs.id,
+        kind: schema.systemEmailLogs.kind,
+        route: schema.systemEmailLogs.route,
+        tenantId: schema.systemEmailLogs.tenantId,
+        template: schema.systemEmailLogs.template,
+        status: schema.systemEmailLogs.status,
+        error: schema.systemEmailLogs.error,
+        createdAt: schema.systemEmailLogs.createdAt,
+      })
+      .from(schema.systemEmailLogs)
+      .orderBy(desc(schema.systemEmailLogs.createdAt))
+      .limit(60)
+      .catch(() => []),
+  ]);
+
+  const unifiedEmailLogs = [
+    ...recentEventLogs.map((r) => ({
+      id: `ev:${r.id}`,
+      sourceTable: "email_logs" as const,
+      tenantId: r.tenantId,
+      tenantName: tenantNameById.get(r.tenantId) || "Tổ chức",
+      kind: "EVENT" as UnifiedEmailKind,
+      typeOrTemplate: r.type,
+      route: r.route || "SYSTEM",
+      fallbackReason: r.fallbackReason || null,
+      status: r.status,
+      errorMessage: sanitizeErrorSummary(r.errorMessage),
+      createdAt: r.createdAt,
+    })),
+    ...recentSystemLogs.map((s) => ({
+      id: `sys:${s.id}`,
+      sourceTable: "system_email_logs" as const,
+      tenantId: s.tenantId,
+      tenantName: s.tenantId ? tenantNameById.get(s.tenantId) || "Tổ chức" : "Hệ thống",
+      kind: (s.kind === "CRITICAL" ? "SYSTEM_CRITICAL" : "SYSTEM_NOTICE") as UnifiedEmailKind,
+      typeOrTemplate: s.template,
+      route: s.route || "SYSTEM",
+      fallbackReason: null as string | null,
+      status: s.status,
+      errorMessage: sanitizeErrorSummary(s.error),
+      createdAt: s.createdAt,
+    })),
+  ]
+    .filter((item) => {
+      if (filters?.tenantId && item.tenantId !== filters.tenantId) return false;
+      if (filters?.emailKind && item.kind !== filters.emailKind) return false;
+      if (filters?.emailRoute && item.route !== filters.emailRoute) return false;
+      if (filters?.emailStatus && item.status !== filters.emailStatus) return false;
+      return true;
+    })
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .slice(0, 60);
+
+  const tenantEmailControls = allTenants.map((t) => ({
+    tenantId: t.id,
+    tenantName: t.name,
+    slug: t.slug,
+    status: t.status,
+    emailSendingEnabled: resolveFeatureFlags(t.featureFlags).emailSendingEnabled,
+  }));
 
   const emailErrors = await db
     .select({
@@ -147,7 +275,9 @@ export async function getSuperOpsSnapshot(filters?: {
       ...j,
       lastError: sanitizeErrorSummary(j.lastError),
     })),
-    emailSummary: emailSummary || { sent24h: 0, failed24h: 0, sent7d: 0, failed7d: 0 },
+    emailSummary,
+    unifiedEmailLogs,
+    tenantEmailControls,
     emailErrors: emailErrors.map((e) => ({
       ...e,
       errorMessage: sanitizeErrorSummary(e.errorMessage),

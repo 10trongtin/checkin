@@ -1,7 +1,8 @@
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { decryptSecret } from "@/lib/crypto/encryption";
+import { logAudit } from "@/lib/audit/log";
 import {
   CustomEmailStatus,
   EmailAttachment,
@@ -15,6 +16,7 @@ import {
   SendEmailResult,
 } from "./types";
 import {
+  appendEventFooter,
   buildDefaultMapUrl,
   composeInvitationEmail,
   composeReminderEmail,
@@ -23,6 +25,8 @@ import {
   renderTemplate,
   escapeHtml,
 } from "./composer";
+import { checkEmailSuppressed, normalizeEmailAddress } from "./suppressions";
+import { createUnsubscribeToken } from "./unsubscribe";
 import { sendViaMock } from "./providers/mock";
 import {
   sendViaSmtp,
@@ -48,11 +52,12 @@ import {
   isSecondLevelPublicSuffix,
   verifyEmailSenderDomainDns,
 } from "@/lib/saas/domains";
-import { resolveFeatureFlags } from "@/lib/saas/limits";
+import { getTenantPlanLimits, resolveFeatureFlags } from "@/lib/saas/limits";
 import {
   DEFAULT_EMAIL_POLICY_SEED,
   getEffectiveEmailPolicy,
   getInternalEventDefaultEmailConfig,
+  type SystemEmailPolicyConfig,
 } from "@/lib/super/system-settings";
 
 const SENDER_DNS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -788,6 +793,7 @@ export async function sendEmailWithProvider(
   if (
     provider === "MOCK" ||
     (process.env.NODE_ENV === "test" &&
+      process.env.EMAIL_RUN_SMTP_IN_TESTS !== "1" &&
       !runtimeOpts?.enforceSmtpSecurityInTests &&
       !runtimeOpts?.smtpTransportFactory &&
       !runtimeOpts?.dnsLookup)
@@ -957,8 +963,287 @@ export async function assertSafeEmailServerConfigInput(
   }
 }
 
+export function getVnDayStartIso(referenceDate = new Date()): string {
+  const vnDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(referenceDate);
+  return new Date(`${vnDate}T00:00:00+07:00`).toISOString();
+}
+
+export function getVnNextDayStartIso(referenceDate = new Date()): string {
+  const todayStartMs = new Date(getVnDayStartIso(referenceDate)).getTime();
+  // Schedule 00:05 Asia/Ho_Chi_Minh on next calendar day
+  return new Date(todayStartMs + 24 * 60 * 60 * 1000 + 5 * 60 * 1000).toISOString();
+}
+
+export function resolvePlanDailyEventQuota(
+  planKey: string | null | undefined,
+  billingStatus: string | null | undefined,
+  emailPolicy: SystemEmailPolicyConfig
+): number {
+  const tierKey =
+    billingStatus === "TRIAL"
+      ? "TRIAL"
+      : billingStatus === "FREE"
+        ? "FREE"
+        : String(planKey || "STANDARD").toUpperCase();
+  const configured = emailPolicy.eventDailyQuotasByPlan?.[tierKey];
+  if (typeof configured === "number" && Number.isFinite(configured) && configured >= 0) {
+    return configured;
+  }
+  return (
+    emailPolicy.eventDailyQuotasByPlan?.STANDARD ??
+    DEFAULT_EMAIL_POLICY_SEED.eventDailyQuotasByPlan.STANDARD
+  );
+}
+
+export async function countTenantSystemEventEmailsToday(
+  tenantId: string,
+  excludeEmailLogId?: string
+): Promise<number> {
+  try {
+    const dayStartIso = getVnDayStartIso();
+    const rows = await db
+      .select({
+        id: schema.emailLogs.id,
+        route: schema.emailLogs.route,
+        status: schema.emailLogs.status,
+        createdAt: schema.emailLogs.createdAt,
+      })
+      .from(schema.emailLogs)
+      .where(eq(schema.emailLogs.tenantId, tenantId));
+
+    return rows.filter(
+      (r) =>
+        r.id !== excludeEmailLogId &&
+        (r.route === "SYSTEM" || r.route === "FALLBACK") &&
+        (r.status === "SENT" || r.status === "UNKNOWN") &&
+        String(r.createdAt || "") >= dayStartIso
+    ).length;
+  } catch {
+    return 0;
+  }
+}
+
+export async function countRecipientEventEmailsToday(
+  tenantId: string,
+  eventId: string,
+  email: string,
+  excludeEmailLogId?: string
+): Promise<number> {
+  const cleanEmail = normalizeEmailAddress(email);
+  if (!cleanEmail) return 0;
+  try {
+    const dayStartIso = getVnDayStartIso();
+    const rows = await db
+      .select({
+        id: schema.emailLogs.id,
+        toEmail: schema.emailLogs.toEmail,
+        status: schema.emailLogs.status,
+        createdAt: schema.emailLogs.createdAt,
+      })
+      .from(schema.emailLogs)
+      .where(
+        and(
+          eq(schema.emailLogs.tenantId, tenantId),
+          eq(schema.emailLogs.eventId, eventId)
+        )
+      );
+
+    return rows.filter(
+      (r) =>
+        r.id !== excludeEmailLogId &&
+        normalizeEmailAddress(r.toEmail) === cleanEmail &&
+        (r.status === "SENT" || r.status === "UNKNOWN") &&
+        String(r.createdAt || "") >= dayStartIso
+    ).length;
+  } catch {
+    return 0;
+  }
+}
+
+async function recordCustomEmailDefiniteFailure(
+  tenantId: string,
+  errorMessage: string,
+  emailPolicy: SystemEmailPolicyConfig
+): Promise<{ transitionedToDegraded: boolean; nextStreak: number }> {
+  const [tenantRow] = await db
+    .select()
+    .from(schema.emailSettings)
+    .where(
+      and(
+        eq(schema.emailSettings.tenantId, tenantId),
+        eq(schema.emailSettings.scope, "TENANT")
+      )
+    )
+    .limit(1);
+
+  if (!tenantRow) {
+    return { transitionedToDegraded: false, nextStreak: 0 };
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextStreak = Number((tenantRow as any).customEmailFailStreak ?? 0) + 1;
+
+  // Also check >30% failure rate across last 20 TENANT custom sends (§9.1 L825)
+  let recentFailureRateExceeded = false;
+  try {
+    const recent20 = await db
+      .select({ status: schema.emailLogs.status })
+      .from(schema.emailLogs)
+      .where(
+        and(
+          eq(schema.emailLogs.tenantId, tenantId),
+          eq(schema.emailLogs.route, "TENANT")
+        )
+      )
+      .orderBy(desc(schema.emailLogs.createdAt))
+      .limit(20);
+
+    if (recent20.length >= 10) {
+      const failedCount = recent20.filter((r) => r.status === "FAILED").length;
+      if (failedCount / recent20.length > 0.3) {
+        recentFailureRateExceeded = true;
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  const shouldDegrade =
+    nextStreak >= emailPolicy.degradedFailStreakThreshold || recentFailureRateExceeded;
+  const currentStatus = normalizeCustomEmailStatus((tenantRow as any).customEmailStatus);
+  const transitionedToDegraded = currentStatus === "ACTIVE" && shouldDegrade;
+
+  await db
+    .update(schema.emailSettings)
+    .set({
+      customEmailFailStreak: nextStreak,
+      customEmailLastErrorAt: nowIso,
+      ...(transitionedToDegraded ? { customEmailStatus: "DEGRADED" } : {}),
+      updatedAt: nowIso,
+    })
+    .where(eq(schema.emailSettings.id, tenantRow.id));
+
+  if (transitionedToDegraded) {
+    const { dispatchTenantAdminsNotice } = await import("./system-dispatch");
+    const dayBucket = getVnDayStartIso().slice(0, 10);
+    await dispatchTenantAdminsNotice({
+      tenantId,
+      template: "CUSTOM_EMAIL_DEGRADED",
+      subject: "[Cảnh báo Email riêng] Tạm chuyển sang gửi qua hạ tầng hệ thống",
+      html: `<p>Máy chủ gửi thư riêng của tổ chức vừa gặp lỗi liên tiếp (${nextStreak} lần): <strong>${escapeHtml(errorMessage)}</strong>.</p>
+        <p>Hệ thống đã tạm chuyển thư sự kiện sang hạ tầng mặc định (nếu đang bật dự phòng) và sẽ tự kiểm tra lại mỗi 15 phút để khôi phục khi máy chủ riêng ổn định trở lại.</p>`,
+      text: `May chu gui thu rieng gap loi lien tiep (${nextStreak} lan: ${errorMessage}). He thong da tam chuyen qua ha tang mac dinh va tu kiem tra khoi phuc moi 15 phut.`,
+      dedupeKeyPrefix: `custom-email-degraded:${tenantId}:${dayBucket}:${nextStreak}`,
+    }).catch(() => {});
+  }
+
+  return { transitionedToDegraded, nextStreak };
+}
+
 /**
- * High-level function to send an email for a registration and record into email_logs (§8.4).
+ * 15-minute cron probe: tests connectivity/auth (WITHOUT sending mail) for all DEGRADED
+ * tenant email configs and automatically restores `ACTIVE` upon healthy verification (E-13 / C.2).
+ */
+export async function probeDegradedTenantEmailConfigs(runtimeOpts?: {
+  dnsLookup?: SmtpDnsLookupFn;
+  smtpTransportFactory?: SmtpTransportFactory;
+}): Promise<{ probed: number; recovered: number; stillDegraded: number }> {
+  const degradedRows = await db
+    .select()
+    .from(schema.emailSettings)
+    .where(
+      and(
+        eq(schema.emailSettings.scope, "TENANT"),
+        eq(schema.emailSettings.customEmailStatus, "DEGRADED")
+      )
+    );
+
+  let probed = 0;
+  let recovered = 0;
+  let stillDegraded = 0;
+
+  for (const row of degradedRows) {
+    if (!row.tenantId || !hasCustomEmailCredentials(row)) continue;
+    const planInfo = await getTenantPlanLimits(row.tenantId).catch(() => null);
+    if (planInfo && !planInfo.featureFlags.customEmailServerEnabled) continue;
+
+    probed += 1;
+    const creds = materializeRowCredentials(
+      row,
+      "TENANT",
+      "LEVEL_1",
+      row.fromEmail.split("@")[1] || "picity.vn",
+      null
+    );
+    const check = await verifyEmailTransportHealth(creds, runtimeOpts).catch((e: any) => ({
+      success: false,
+      errorMessage: e?.message || "Verification failed",
+    }));
+
+    const nowIso = new Date().toISOString();
+    if (check.success) {
+      await db
+        .update(schema.emailSettings)
+        .set({
+          customEmailStatus: "ACTIVE",
+          customEmailFailStreak: 0,
+          customEmailLastErrorAt: null,
+          customEmailVerifiedAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .where(eq(schema.emailSettings.id, row.id));
+
+      await logAudit({
+        tenantId: row.tenantId,
+        actorUserId: null,
+        action: "email.custom.auto_recovered",
+        entityType: "email_settings",
+        entityId: row.id,
+        detail: { previousStatus: "DEGRADED", newStatus: "ACTIVE" },
+      }).catch(() => {});
+      recovered += 1;
+    } else {
+      await db
+        .update(schema.emailSettings)
+        .set({
+          customEmailLastErrorAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .where(eq(schema.emailSettings.id, row.id));
+      stillDegraded += 1;
+    }
+  }
+
+  return { probed, recovered, stillDegraded };
+}
+
+export interface SendRegistrationEmailResult {
+  success: boolean;
+  emailLogId: string;
+  errorMessage?: string;
+  errorCode?:
+    | "EMAIL_SENDING_PAUSED"
+    | "EMAIL_SUPPRESSED"
+    | "RECIPIENT_DAILY_LIMIT"
+    | "EVENT_DAILY_QUOTA_DEFERRED"
+    | "CUSTOM_EMAIL_PENDING_NO_FALLBACK"
+    | "CUSTOM_EMAIL_TIMEOUT_UNKNOWN";
+  suppressed?: boolean;
+  deferredUntilIso?: string;
+  retryUnknownSameRoute?: boolean;
+  pendingFallbackDisabled?: boolean;
+  route?: EmailRouteType;
+  fallbackReason?: string | null;
+  messageId?: string;
+}
+
+/**
+ * High-level function to send an email for a registration and record into email_logs (§8.4, C.3, C.4, C.8).
  */
 export async function sendRegistrationEmail(params: {
   registrationId: string;
@@ -968,12 +1253,13 @@ export async function sendRegistrationEmail(params: {
   rejectionReason?: string;
   customCardBuffer?: Buffer;
   emailLogId?: string;
-}): Promise<{
-  success: boolean;
-  emailLogId: string;
-  errorMessage?: string;
-  messageId?: string;
-}> {
+  runtimeOpts?: {
+    dnsLookup?: SmtpDnsLookupFn;
+    smtpTransportFactory?: SmtpTransportFactory;
+    enforceSmtpSecurityInTests?: boolean;
+    isUnknownRetry?: boolean;
+  };
+}): Promise<SendRegistrationEmailResult> {
   const {
     registrationId,
     type,
@@ -982,6 +1268,7 @@ export async function sendRegistrationEmail(params: {
     rejectionReason,
     customCardBuffer,
     emailLogId,
+    runtimeOpts,
   } = params;
 
   const regList = await db
@@ -1005,6 +1292,62 @@ export async function sendRegistrationEmail(params: {
     throw new Error(`Event not found for registration: ${reg.eventId}`);
   }
   const event = eventList[0];
+
+  const [emailPolicy, tenantPlanInfo] = await Promise.all([
+    getEffectiveEmailPolicy().catch(() => DEFAULT_EMAIL_POLICY_SEED),
+    getTenantPlanLimits(reg.tenantId).catch(() => null),
+  ]);
+
+  // C.9: Super Admin per-tenant email sending pause toggle (does not lock tenant login/ops)
+  if (tenantPlanInfo && !tenantPlanInfo.featureFlags.emailSendingEnabled) {
+    return {
+      success: false,
+      emailLogId: emailLogId || "",
+      errorCode: "EMAIL_SENDING_PAUSED",
+      errorMessage:
+        "Việc gửi email sự kiện của tổ chức hiện đang được Quản trị nền tảng tạm dừng.",
+    };
+  }
+
+  // C.8 / E-18: Block suppressed emails (HARD_BOUNCE / COMPLAINT / UNSUBSCRIBED) BEFORE touching ESP
+  const supCheck = await checkEmailSuppressed(reg.email, reg.tenantId);
+  if (supCheck.suppressed) {
+    const supMsg = "Email này không nhận được thư (địa chỉ nằm trong danh sách loại trừ).";
+    if (emailLogId) {
+      await db
+        .update(schema.emailLogs)
+        .set({
+          status: "FAILED",
+          errorMessage: supMsg,
+          updatedAt: new Date().toISOString(),
+        })
+        .where(eq(schema.emailLogs.id, emailLogId))
+        .catch(() => {});
+    }
+    return {
+      success: false,
+      suppressed: true,
+      emailLogId: emailLogId || "",
+      errorCode: "EMAIL_SUPPRESSED",
+      errorMessage: supMsg,
+    };
+  }
+
+  // C.4 / E-23: Per-recipient daily cap per event (configurable in Super Admin, seed 3/day)
+  const recipientCountToday = await countRecipientEventEmailsToday(
+    reg.tenantId,
+    reg.eventId,
+    reg.email,
+    emailLogId
+  );
+  if (recipientCountToday >= emailPolicy.maxEventEmailsPerRecipientPerDay) {
+    return {
+      success: false,
+      emailLogId: emailLogId || "",
+      errorCode: "RECIPIENT_DAILY_LIMIT",
+      errorMessage: `Địa chỉ email này đã nhận tối đa ${emailPolicy.maxEventEmailsPerRecipientPerDay} thư/ngày cho sự kiện này.`,
+    };
+  }
 
   const agencyList = await db
     .select()
@@ -1041,6 +1384,64 @@ export async function sendRegistrationEmail(params: {
     effectiveDomain.activePrimaryDomainId
   );
   const emailSettings = routed.credentials;
+
+  let activeLogId: string | undefined;
+  if (emailLogId) {
+    const existingLog = await db
+      .select({ id: schema.emailLogs.id, status: schema.emailLogs.status })
+      .from(schema.emailLogs)
+      .where(eq(schema.emailLogs.id, emailLogId))
+      .limit(1);
+    if (
+      existingLog[0] &&
+      (existingLog[0].status === "QUEUED" || existingLog[0].status === "UNKNOWN")
+    ) {
+      activeLogId = existingLog[0].id;
+    }
+  }
+
+  // C.4 / E-15: Dynamic daily EVENT quota when using system infrastructure (`SYSTEM` / `EVENT_DEFAULT`)
+  if (
+    emailPolicy.eventDailyQuotaEnabled &&
+    routed.route === "SYSTEM"
+  ) {
+    const planQuota = resolvePlanDailyEventQuota(
+      tenantPlanInfo?.planKey,
+      tenantPlanInfo?.billingStatus,
+      emailPolicy
+    );
+    const usedToday = await countTenantSystemEventEmailsToday(reg.tenantId, activeLogId);
+    if (planQuota >= 0 && usedToday >= planQuota) {
+      const deferredUntilIso = getVnNextDayStartIso();
+      if (!activeLogId) {
+        const [queuedRow] = await db
+          .insert(schema.emailLogs)
+          .values({
+            tenantId: reg.tenantId,
+            registrationId: reg.id,
+            eventId: reg.eventId,
+            type: type === "REJECTION" ? "THANK_YOU" : type,
+            toEmail: reg.email,
+            fromDomain: emailSettings.fromDomain,
+            route: "SYSTEM",
+            fallbackReason: "EVENT_DAILY_QUOTA_DEFERRED",
+            subject: `Thiệp mời / Thông báo: ${event.name}`,
+            status: "QUEUED",
+            sentBy,
+            reminderOffsetHours: reminderOffsetHours || null,
+          })
+          .returning({ id: schema.emailLogs.id });
+        activeLogId = queuedRow.id;
+      }
+      return {
+        success: false,
+        emailLogId: activeLogId,
+        errorCode: "EVENT_DAILY_QUOTA_DEFERRED",
+        deferredUntilIso,
+        errorMessage: `Tổ chức đã đạt hạn mức ${planQuota} email sự kiện/ngày qua hạ tầng hệ thống; thư được dời sang ngày hôm sau.`,
+      };
+    }
+  }
 
   const landingCfg =
     event.landingConfig && typeof event.landingConfig === "object"
@@ -1080,6 +1481,16 @@ export async function sendRegistrationEmail(params: {
     year: "numeric",
   });
 
+  const unsubToken = createUnsubscribeToken({
+    tenantId: reg.tenantId,
+    eventId: event.id,
+    email: reg.email,
+    registrationId: reg.id,
+  });
+  const unsubscribeUrl = unsubToken
+    ? `${effectiveDomain.baseUrl}/email/unsubscribe?token=${encodeURIComponent(unsubToken)}`
+    : undefined;
+
   const vars: TemplateVariables = {
     fullName: reg.fullName,
     eventName: event.name,
@@ -1089,6 +1500,7 @@ export async function sendRegistrationEmail(params: {
     hotline: hotline || undefined,
     ticketCode: reg.ticketCode || "",
     ticketUrl,
+    unsubscribeUrl,
     agencyName,
     attendeeTypeName,
     timeSlotLabel,
@@ -1099,18 +1511,6 @@ export async function sendRegistrationEmail(params: {
 
   const logType: "INVITATION" | "REMINDER" | "THANK_YOU" =
     type === "REJECTION" ? "THANK_YOU" : type;
-
-  let activeLogId: string | undefined;
-  if (emailLogId) {
-    const existingLog = await db
-      .select({ id: schema.emailLogs.id, status: schema.emailLogs.status })
-      .from(schema.emailLogs)
-      .where(eq(schema.emailLogs.id, emailLogId))
-      .limit(1);
-    if (existingLog[0] && existingLog[0].status === "QUEUED") {
-      activeLogId = existingLog[0].id;
-    }
-  }
 
   let emailPayload: {
     subject: string;
@@ -1214,11 +1614,17 @@ export async function sendRegistrationEmail(params: {
     const subject = emailSettings.thankYouSubject
       ? renderTemplate(emailSettings.thankYouSubject, vars)
       : `Cảm ơn bạn đã tham dự: ${event.name}`;
-    const html = emailSettings.thankYouBodyHtml
+    const rawHtml = emailSettings.thankYouBodyHtml
       ? renderTemplate(emailSettings.thankYouBodyHtml, vars)
       : `<p>Kính gửi ${escapeHtml(reg.fullName)}, cảm ơn Quý khách đã tham dự sự kiện ${escapeHtml(event.name)}.</p>`;
-    const text = `Kính gửi ${reg.fullName}, cảm ơn Quý khách đã tham dự sự kiện ${event.name}.`;
-    emailPayload = { subject, html, text, attachments: [] };
+    const rawText = `Kính gửi ${reg.fullName}, cảm ơn Quý khách đã tham dự sự kiện ${event.name}.`;
+    const withFooter = appendEventFooter({
+      html: rawHtml,
+      text: rawText,
+      eventName: event.name,
+      unsubscribeUrl,
+    });
+    emailPayload = { subject, html: withFooter.html, text: withFooter.text, attachments: [] };
   }
 
   if (!activeLogId) {
@@ -1253,10 +1659,218 @@ export async function sendRegistrationEmail(params: {
       text: emailPayload.text,
       attachments: emailPayload.attachments,
     },
-    emailSettings
+    emailSettings,
+    runtimeOpts
   );
 
   const completedAt = new Date().toISOString();
+
+  // Happy path: sent successfully on primary resolved route
+  if (sendResult.success) {
+    await db
+      .update(schema.emailLogs)
+      .set({
+        fromDomain: sendResult.fromDomain,
+        route: routed.route,
+        fallbackReason: routed.fallbackReason,
+        subject: emailPayload.subject,
+        status: "SENT",
+        providerMessageId: sendResult.messageId || null,
+        errorMessage: null,
+        sentAt: completedAt,
+        updatedAt: completedAt,
+      })
+      .where(eq(schema.emailLogs.id, activeLogId));
+
+    // Reset TENANT fail streak upon successful custom send
+    if (routed.route === "TENANT" && emailSettings.id) {
+      await db
+        .update(schema.emailSettings)
+        .set({ customEmailFailStreak: 0, customEmailLastErrorAt: null, updatedAt: completedAt })
+        .where(eq(schema.emailSettings.id, emailSettings.id))
+        .catch(() => {});
+    }
+
+    return {
+      success: true,
+      emailLogId: activeLogId,
+      route: routed.route,
+      fallbackReason: routed.fallbackReason,
+      messageId: sendResult.messageId,
+    };
+  }
+
+  // C.3 Error handling when TENANT custom mail server fails
+  if (routed.route === "TENANT") {
+    // 1. TIMEOUT / ambiguous outcome (E-12): mark UNKNOWN, retry at most 1x on SAME route & SAME emailLogId, NEVER fallback immediately
+    if (sendResult.errorCategory === "TIMEOUT") {
+      const timeoutMsg =
+        sendResult.errorMessage || "Hết thời gian chờ phản hồi từ máy chủ gửi thư riêng (UNKNOWN).";
+
+      await db
+        .update(schema.emailLogs)
+        .set({
+          fromDomain: sendResult.fromDomain,
+          route: "TENANT",
+          fallbackReason: "SMTP_TIMEOUT_UNKNOWN",
+          subject: emailPayload.subject,
+          status: "UNKNOWN",
+          errorMessage: timeoutMsg,
+          updatedAt: completedAt,
+        })
+        .where(eq(schema.emailLogs.id, activeLogId));
+
+      if (runtimeOpts?.isUnknownRetry) {
+        const { dispatchTenantAdminsNotice } = await import("./system-dispatch");
+        await dispatchTenantAdminsNotice({
+          tenantId: reg.tenantId,
+          template: "CUSTOM_EMAIL_TIMEOUT_UNKNOWN",
+          subject: "[Cảnh báo Email riêng] Hết thời gian chờ gửi thư (UNKNOWN)",
+          html: `<p>Hệ thống gửi thư qua máy chủ riêng của tổ chức bị hết thời gian chờ 2 lần liên tiếp cho người nhận <strong>${escapeHtml(reg.email)}</strong> (${escapeHtml(timeoutMsg)}).</p>
+            <p>Hệ thống giữ trạng thái <code>UNKNOWN</code> và không tự gửi lại qua hạ tầng mặc định để tránh gửi trùng thư cho khách.</p>`,
+          text: `Gui thu qua may chu rieng bi timeout (${timeoutMsg}). Giu trang thai UNKNOWN de tranh gui trung.`,
+          dedupeKeyPrefix: `custom-email-timeout:${activeLogId}`,
+        }).catch(() => {});
+      }
+
+      return {
+        success: false,
+        emailLogId: activeLogId,
+        errorCode: "CUSTOM_EMAIL_TIMEOUT_UNKNOWN",
+        retryUnknownSameRoute: !runtimeOpts?.isUnknownRetry,
+        route: "TENANT",
+        errorMessage: timeoutMsg,
+      };
+    }
+
+    // 2. Definite error (auth rejected, TLS missing, hard error, SSRF, etc.): track fail streak -> DEGRADED (E-13)
+    const errText = sendResult.errorMessage || "Máy chủ email riêng từ chối gửi thư";
+    await recordCustomEmailDefiniteFailure(reg.tenantId, errText, emailPolicy);
+
+    // E-14: When tenant explicitly disables fallbackToSystem, keep email queued & NEVER fallback to system
+    if (!routed.fallbackToSystem) {
+      await db
+        .update(schema.emailLogs)
+        .set({
+          fromDomain: sendResult.fromDomain,
+          route: "TENANT",
+          fallbackReason: "FALLBACK_DISABLED_BY_TENANT",
+          subject: emailPayload.subject,
+          status: "QUEUED",
+          errorMessage: errText,
+          updatedAt: completedAt,
+        })
+        .where(eq(schema.emailLogs.id, activeLogId));
+
+      return {
+        success: false,
+        emailLogId: activeLogId,
+        errorCode: "CUSTOM_EMAIL_PENDING_NO_FALLBACK",
+        pendingFallbackDisabled: true,
+        route: "TENANT",
+        errorMessage: errText,
+      };
+    }
+
+    // Check daily quota & fallbackDailyCap (C.3 / C.4)
+    const planQuota = resolvePlanDailyEventQuota(
+      tenantPlanInfo?.planKey,
+      tenantPlanInfo?.billingStatus,
+      emailPolicy
+    );
+    const effectiveFallbackCap = Math.min(planQuota, emailPolicy.fallbackDailyCap);
+    const usedToday = await countTenantSystemEventEmailsToday(reg.tenantId, activeLogId);
+    if (
+      (emailPolicy.eventDailyQuotaEnabled && planQuota >= 0 && usedToday >= planQuota) ||
+      (effectiveFallbackCap >= 0 && usedToday >= effectiveFallbackCap)
+    ) {
+      const deferredUntilIso = getVnNextDayStartIso();
+      await db
+        .update(schema.emailLogs)
+        .set({
+          fromDomain: sendResult.fromDomain,
+          route: "FALLBACK",
+          fallbackReason: "FALLBACK_DAILY_CAP_DEFERRED",
+          subject: emailPayload.subject,
+          status: "QUEUED",
+          errorMessage: errText,
+          updatedAt: completedAt,
+        })
+        .where(eq(schema.emailLogs.id, activeLogId));
+
+      return {
+        success: false,
+        emailLogId: activeLogId,
+        errorCode: "EVENT_DAILY_QUOTA_DEFERRED",
+        deferredUntilIso,
+        route: "FALLBACK",
+        errorMessage: "Đã chạm trần dự phòng trong ngày; thư được dời sang ngày hôm sau.",
+      };
+    }
+
+    // E-11: Immediate 1x fallback through Identity 2 (`EVENT_DEFAULT`), keeping tenant Reply-To (C.3 #4)
+    const fallbackRoute = await resolveEmailRoute("EVENT", null, null);
+    const fallbackCreds: EmailSettingsResolved = {
+      ...fallbackRoute.credentials,
+      replyTo: emailSettings.replyTo || fallbackRoute.from.replyTo || null,
+    };
+
+    const fallbackSendResult = await sendEmailWithProvider(
+      {
+        to: reg.email,
+        fromName: fallbackCreds.fromName,
+        fromEmail: fallbackCreds.fromEmail,
+        replyTo: fallbackCreds.replyTo || undefined,
+        subject: emailPayload.subject,
+        html: emailPayload.html,
+        text: emailPayload.text,
+        attachments: emailPayload.attachments,
+      },
+      fallbackCreds,
+      runtimeOpts
+    );
+
+    const fbNow = new Date().toISOString();
+    const fallbackReason = `CUSTOM_ERROR:${sendResult.errorCategory || "HARD_ERROR"}`;
+    await db
+      .update(schema.emailLogs)
+      .set({
+        fromDomain: fallbackSendResult.fromDomain,
+        route: "FALLBACK",
+        fallbackReason,
+        subject: emailPayload.subject,
+        status: fallbackSendResult.success ? "SENT" : "FAILED",
+        providerMessageId: fallbackSendResult.messageId || null,
+        errorMessage: fallbackSendResult.success ? null : fallbackSendResult.errorMessage || errText,
+        sentAt: fbNow,
+        updatedAt: fbNow,
+      })
+      .where(eq(schema.emailLogs.id, activeLogId));
+
+    // Send 1 notification to tenant Admins (deduped per day so Admin is alerted cleanly)
+    const { dispatchTenantAdminsNotice } = await import("./system-dispatch");
+    const dayBucket = getVnDayStartIso().slice(0, 10);
+    await dispatchTenantAdminsNotice({
+      tenantId: reg.tenantId,
+      template: "CUSTOM_EMAIL_FALLBACK_USED",
+      subject: "[Thông báo] Đã tự động chuyển gửi thư sự kiện qua email hệ thống",
+      html: `<p>Máy chủ gửi thư riêng của tổ chức vừa gặp lỗi (${escapeHtml(errText)}).</p>
+        <p>Hệ thống đã tự động gửi thay bằng hạ tầng mặc định (${escapeHtml(fallbackCreds.fromEmail)}) để khách không bị lỡ vé.</p>`,
+      text: `May chu email rieng gap loi (${errText}). He thong da tu dong gui qua ${fallbackCreds.fromEmail}.`,
+      dedupeKeyPrefix: `custom-email-fallback:${reg.tenantId}:${dayBucket}`,
+    }).catch(() => {});
+
+    return {
+      success: fallbackSendResult.success,
+      emailLogId: activeLogId,
+      route: "FALLBACK",
+      fallbackReason,
+      messageId: fallbackSendResult.messageId,
+      errorMessage: fallbackSendResult.errorMessage,
+    };
+  }
+
+  // Standard SYSTEM / EVENT_DEFAULT / DOMAIN failure path
   await db
     .update(schema.emailLogs)
     .set({
@@ -1264,7 +1878,7 @@ export async function sendRegistrationEmail(params: {
       route: routed.route,
       fallbackReason: routed.fallbackReason,
       subject: emailPayload.subject,
-      status: sendResult.success ? "SENT" : "FAILED",
+      status: "FAILED",
       providerMessageId: sendResult.messageId || null,
       errorMessage: sendResult.errorMessage || null,
       sentAt: completedAt,
@@ -1273,8 +1887,10 @@ export async function sendRegistrationEmail(params: {
     .where(eq(schema.emailLogs.id, activeLogId));
 
   return {
-    success: sendResult.success,
+    success: false,
     emailLogId: activeLogId,
+    route: routed.route,
+    fallbackReason: routed.fallbackReason,
     messageId: sendResult.messageId,
     errorMessage: sendResult.errorMessage,
   };

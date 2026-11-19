@@ -14,6 +14,8 @@ export function OpsSection({
   const [loading, setLoading] = useState(true);
   const [jobStatus, setJobStatus] = useState("");
   const [jobType, setJobType] = useState("");
+  const [emailKind, setEmailKind] = useState("");
+  const [emailStatus, setEmailStatus] = useState("");
   const [incidents, setIncidents] = useState<any[]>([]);
   const [incImpact, setIncImpact] = useState("");
   const [incCause, setIncCause] = useState("");
@@ -26,6 +28,8 @@ export function OpsSection({
       const qs = new URLSearchParams();
       if (jobStatus) qs.set("jobStatus", jobStatus);
       if (jobType) qs.set("jobType", jobType);
+      if (emailKind) qs.set("emailKind", emailKind);
+      if (emailStatus) qs.set("emailStatus", emailStatus);
       const [res, incRes] = await Promise.all([
         fetch(`/api/super/ops?${qs.toString()}`),
         fetch("/api/super/incidents"),
@@ -42,7 +46,7 @@ export function OpsSection({
     } finally {
       setLoading(false);
     }
-  }, [jobStatus, jobType, onFeedback]);
+  }, [jobStatus, jobType, emailKind, emailStatus, onFeedback]);
 
   async function handleAddIncident(e: React.FormEvent) {
     e.preventDefault();
@@ -148,7 +152,10 @@ export function OpsSection({
             <span className={es.failed24h > 0 ? "text-rose-600" : ""}>{es.failed24h ?? 0} lỗi</span>
           </div>
           <div className="text-slate-600">
-            7 ngày: {es.sent7d ?? 0} thành công · {es.failed7d ?? 0} lỗi
+            7 ngày: {es.sent7d ?? 0} thành công · {es.failed7d ?? 0} lỗi · Hệ thống: {es.systemSent24h ?? 0} · Sự kiện: {es.eventSent24h ?? 0}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            Bounce 24h: {es.bounced24h ?? 0} · Unknown 24h: {es.unknown24h ?? 0}
           </div>
         </div>
 
@@ -296,6 +303,180 @@ export function OpsSection({
               ))}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Nhật ký Email hợp nhất (Hệ thống + Sự kiện — E-25, §28.12) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Nhật ký gửi Email hợp nhất (Hệ thống &amp; Sự kiện — đã che PII)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Gộp nhật ký thư hệ thống và thư sự kiện, hiển thị phân loại, đường gửi và lý do dự phòng (không hiển thị địa chỉ người nhận).
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <select
+              aria-label="Lọc loại email"
+              value={emailKind}
+              onChange={(e) => setEmailKind(e.target.value)}
+              className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white"
+            >
+              <option value="">Tất cả loại thư</option>
+              <option value="SYSTEM_CRITICAL">SYSTEM_CRITICAL</option>
+              <option value="SYSTEM_NOTICE">SYSTEM_NOTICE</option>
+              <option value="EVENT">EVENT</option>
+            </select>
+            <select
+              aria-label="Lọc trạng thái email"
+              value={emailStatus}
+              onChange={(e) => setEmailStatus(e.target.value)}
+              className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white"
+            >
+              <option value="">Mọi trạng thái</option>
+              <option value="SENT">SENT</option>
+              <option value="QUEUED">QUEUED</option>
+              <option value="UNKNOWN">UNKNOWN</option>
+              <option value="FAILED">FAILED</option>
+              <option value="BOUNCED">BOUNCED</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto max-h-72 overflow-y-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[11px]">
+                <th className="py-2 px-3">Loại</th>
+                <th className="py-2 px-3">Tổ chức / Mẫu</th>
+                <th className="py-2 px-3">Đường gửi</th>
+                <th className="py-2 px-3">Trạng thái</th>
+                <th className="py-2 px-3">Lý do / Lỗi (đã che PII)</th>
+                <th className="py-2 px-3">Thời gian</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(ops?.unifiedEmailLogs || []).length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-4 px-3 text-slate-500">
+                    Chưa có nhật ký gửi email phù hợp bộ lọc.
+                  </td>
+                </tr>
+              ) : (
+                ops.unifiedEmailLogs.map((log: any) => (
+                  <tr key={log.id}>
+                    <td className="py-2 px-3 font-mono font-bold text-[11px]">
+                      <span
+                        className={`inline-block px-1.5 py-0.5 rounded ${
+                          log.kind === "SYSTEM_CRITICAL"
+                            ? "bg-purple-100 text-purple-900"
+                            : log.kind === "SYSTEM_NOTICE"
+                              ? "bg-blue-100 text-blue-900"
+                              : "bg-slate-100 text-slate-800"
+                        }`}
+                      >
+                        {log.kind}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3">
+                      <div className="font-bold text-slate-800">{log.tenantName}</div>
+                      <div className="text-[11px] text-slate-500">{log.typeOrTemplate}</div>
+                    </td>
+                    <td className="py-2 px-3 font-mono font-bold text-slate-700">{log.route}</td>
+                    <td className="py-2 px-3 font-bold">
+                      <span
+                        className={
+                          log.status === "FAILED" || log.status === "BOUNCED"
+                            ? "text-rose-700"
+                            : log.status === "UNKNOWN"
+                              ? "text-amber-700"
+                              : "text-emerald-700"
+                        }
+                      >
+                        {log.status}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3 text-slate-600 max-w-xs truncate">
+                      {log.fallbackReason ? `[${log.fallbackReason}] ` : ""}
+                      {log.errorMessage || "—"}
+                    </td>
+                    <td className="py-2 px-3 text-slate-500 whitespace-nowrap">
+                      {formatVietnamTimestamp(log.createdAt)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Tạm dừng gửi email theo tổ chức không khoá tài khoản (C.9) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">
+            Kiểm soát gửi Email sự kiện theo tổ chức (Không khoá tài khoản)
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            Tạm dừng gửi thư sự kiện khi tổ chức bị phản ánh thư rác hoặc gửi sai mẫu — vẫn giữ quyền đăng nhập và quản lý sự kiện bình thường.
+          </p>
+        </div>
+        <div className="overflow-x-auto max-h-56 overflow-y-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[11px]">
+                <th className="py-2 px-3">Tổ chức</th>
+                <th className="py-2 px-3">Trạng thái gửi email sự kiện</th>
+                <th className="py-2 px-3 text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(ops?.tenantEmailControls || []).map((t: any) => (
+                <tr key={t.tenantId}>
+                  <td className="py-2 px-3 font-bold text-slate-800">
+                    {t.tenantName} <span className="font-mono text-slate-400">({t.slug})</span>
+                  </td>
+                  <td className="py-2 px-3">
+                    {t.emailSendingEnabled ? (
+                      <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
+                        Đang cho phép gửi
+                      </span>
+                    ) : (
+                      <span className="inline-block px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">
+                        Đang tạm dừng
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2 px-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOpsAction(
+                          {
+                            action: "toggle-tenant-email-sending",
+                            tenantId: t.tenantId,
+                            enabled: !t.emailSendingEnabled,
+                          },
+                          t.emailSendingEnabled
+                            ? `Đã tạm dừng gửi email sự kiện cho ${t.tenantName}.`
+                            : `Đã mở lại gửi email sự kiện cho ${t.tenantName}.`
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${
+                        t.emailSendingEnabled
+                          ? "border-rose-200 text-rose-700 hover:bg-rose-50"
+                          : "border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                      }`}
+                    >
+                      {t.emailSendingEnabled ? "Tạm dừng gửi email" : "Mở lại gửi email"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 

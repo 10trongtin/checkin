@@ -1,0 +1,3 @@
+export const JOB_PRIORITY_SYSTEM_CRITICAL = 100;
+export const JOB_PRIORITY_SYSTEM_NOTICE = 50;
+export const JOB_PRIORITY_EVENT = 0;

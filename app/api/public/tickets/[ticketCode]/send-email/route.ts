@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq, and, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
+import { checkEmailSuppressed } from "@/lib/email/suppressions";
 import { sendRegistrationEmail } from "@/lib/email/service";
 import { assertHostAllowsEvent } from "@/lib/saas/host";
 
@@ -61,6 +62,20 @@ export async function POST(
       );
     }
 
+    // Block suppressed emails (HARD_BOUNCE / COMPLAINT / UNSUBSCRIBED) immediately (§8.4, C.8, E-18)
+    const supCheck = await checkEmailSuppressed(reg.email, reg.tenantId);
+    if (supCheck.suppressed) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "EMAIL_SUPPRESSED",
+            message: "Email này không nhận được thư (địa chỉ nằm trong danh sách loại trừ).",
+          },
+        },
+        { status: 422 }
+      );
+    }
+
     // Rate limit check: max 5 resends / day per registration (§8.4, §15)
     const recentLogsQuery = await db
       .select({ count: sql<number>`count(*)::int` })
@@ -94,15 +109,45 @@ export async function POST(
     });
 
     if (!sendResult.success) {
+      if (
+        sendResult.errorCode === "EVENT_DAILY_QUOTA_DEFERRED" ||
+        sendResult.errorCode === "CUSTOM_EMAIL_PENDING_NO_FALLBACK"
+      ) {
+        return NextResponse.json(
+          {
+            emailLogId: sendResult.emailLogId,
+            status: "QUEUED",
+            queued: true,
+            errorCode: sendResult.errorCode,
+            deferredUntilIso: sendResult.deferredUntilIso || null,
+            message:
+              sendResult.errorMessage ||
+              "Thư đang được xếp hàng đợi để gửi ngay khi hạ tầng sẵn sàng.",
+          },
+          { status: 202 }
+        );
+      }
+
+      const status =
+        sendResult.errorCode === "EMAIL_SUPPRESSED"
+          ? 422
+          : sendResult.errorCode === "RECIPIENT_DAILY_LIMIT"
+            ? 429
+            : sendResult.errorCode === "EMAIL_SENDING_PAUSED"
+              ? 403
+              : 502;
+
       return NextResponse.json(
         {
           error: {
-            code: "EMAIL_SEND_FAILED",
-            message: sendResult.errorMessage || "Không thể gửi email thiệp mời lúc này, vui lòng thử lại sau.",
+            code: sendResult.errorCode || "EMAIL_SEND_FAILED",
+            message:
+              sendResult.errorMessage ||
+              "Không thể gửi email thiệp mời lúc này, vui lòng thử lại sau.",
           },
           emailLogId: sendResult.emailLogId,
         },
-        { status: 502 }
+        { status }
       );
     }
 

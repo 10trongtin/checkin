@@ -6,6 +6,7 @@ import {
 } from "@/lib/jobs/reminder";
 import { runBackgroundDomainHealthChecks } from "@/lib/saas/domains";
 import { recordCronHealth } from "@/lib/super/system-settings";
+import { probeDegradedTenantEmailConfigs } from "@/lib/email/service";
 import { runDailySystemEmailHealthCheck } from "@/lib/super/health";
 import { pruneOldLoginHistory } from "@/lib/super/compliance";
 import { runAutoSnapshotsAndCleanup } from "@/lib/super/snapshots";
@@ -82,10 +83,11 @@ async function handleCron(request: NextRequest) {
       lastError: null,
     });
 
-    const [u7Snapshots, u7Alerts, systemEmailHealth] = await Promise.all([
+    const [u7Snapshots, u7Alerts, systemEmailHealth, degradedEmailProbes] = await Promise.all([
       runAutoSnapshotsAndCleanup().catch(() => null),
       runProactiveAlertCheckCron().catch(() => null),
       runDailySystemEmailHealthCheck().catch(() => null),
+      probeDegradedTenantEmailConfigs().catch(() => null),
     ]);
 
     return NextResponse.json({
@@ -94,6 +96,7 @@ async function handleCron(request: NextRequest) {
       u7Snapshots,
       u7Alerts,
       systemEmailHealth,
+      degradedEmailProbes,
       expiredPendingApprovals,
       reminders: reminderResult,
       worker: workerResult,

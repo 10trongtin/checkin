@@ -23,6 +23,7 @@ export type BillingAction =
   | "manage_domain"
   | "use_data_push"
   | "use_embed"
+  | "use_custom_email"
   | "remove_powered_by_branding"
   | "create_order"
   | "view"
@@ -30,7 +31,7 @@ export type BillingAction =
   | "checkin"
   | "lcd";
 
-export type GrantableFeature = "WEBHOOK" | "EMBED";
+export type GrantableFeature = "WEBHOOK" | "EMBED" | "CUSTOM_EMAIL";
 
 export interface CanTenantInput extends BillingTenantInput {
   id: string;
@@ -42,6 +43,7 @@ export interface CanTenantInput extends BillingTenantInput {
     walkInEnabled?: boolean;
     bulkRemindersEnabled?: boolean;
     customEmailServerEnabled?: boolean;
+    emailSendingEnabled?: boolean;
   } | null;
 }
 
@@ -84,6 +86,7 @@ export interface CanDecision {
   eventCapacity: number | null;
   hasPlanOrGrantWebhook: boolean;
   hasPlanOrGrantEmbed: boolean;
+  hasPlanOrGrantCustomEmail: boolean;
 }
 
 function resolveFeatureFlagsSafe(raw: CanTenantInput["featureFlags"]) {
@@ -91,6 +94,10 @@ function resolveFeatureFlagsSafe(raw: CanTenantInput["featureFlags"]) {
     customDomainsEnabled: raw?.customDomainsEnabled !== undefined ? Boolean(raw.customDomainsEnabled) : true,
     embedFormEnabled: raw?.embedFormEnabled !== undefined ? Boolean(raw.embedFormEnabled) : true,
     integrationsEnabled: raw?.integrationsEnabled !== undefined ? Boolean(raw.integrationsEnabled) : true,
+    customEmailServerEnabled:
+      raw?.customEmailServerEnabled !== undefined ? Boolean(raw.customEmailServerEnabled) : true,
+    emailSendingEnabled:
+      raw?.emailSendingEnabled !== undefined ? Boolean(raw.emailSendingEnabled) : true,
   };
 }
 
@@ -170,6 +177,8 @@ export function can(
   // §3.5 Single feature gate formula: (planAllows || activeGrant) && system & tenant flags ON
   const webhookPlanOrGrant = planHasAdvanced || activeGrants.has("WEBHOOK");
   const embedPlanOrGrant = planHasAdvanced || activeGrants.has("EMBED");
+  // Decision #16 (2026-11-19): Custom Email is opened uniformly across all plans, retaining CUSTOM_EMAIL grant & Super Admin kill-switch
+  const customEmailPlanOrGrant = true || activeGrants.has("CUSTOM_EMAIL");
   const intent = options.intent ?? "configure";
 
   const makeDecision = (
@@ -185,6 +194,7 @@ export function can(
     eventCapacity,
     hasPlanOrGrantWebhook: webhookPlanOrGrant,
     hasPlanOrGrantEmbed: embedPlanOrGrant,
+    hasPlanOrGrantCustomEmail: customEmailPlanOrGrant,
   });
 
   // Creating payment orders is ALWAYS permitted even while FREE / SUSPENDED (§3.1)
@@ -329,6 +339,24 @@ export function can(
       });
     }
     return makeDecision(true);
+  }
+
+  if (action === "use_custom_email") {
+    if (!flags.emailSendingEnabled) {
+      return makeDecision(false, {
+        code: "EMAIL_SENDING_PAUSED",
+        message: "Việc gửi email sự kiện của tổ chức hiện đang được Quản trị nền tảng tạm dừng.",
+        statusCode: 403,
+      });
+    }
+    if (!flags.customEmailServerEnabled) {
+      return makeDecision(false, {
+        code: "FEATURE_DISABLED",
+        message: "Tổ chức chưa được cấp quyền tự cấu hình máy chủ Email riêng (vui lòng liên hệ Super Admin để bật).",
+        statusCode: 403,
+      });
+    }
+    return makeDecision(customEmailPlanOrGrant);
   }
 
   if (action === "add_registration") {
@@ -518,7 +546,7 @@ export async function loadCanContext(
     catalogLimits,
     activeGrants: grantRows
       .map((g) => g.feature)
-      .filter((f): f is GrantableFeature => f === "WEBHOOK" || f === "EMBED"),
+      .filter((f): f is GrantableFeature => f === "WEBHOOK" || f === "EMBED" || f === "CUSTOM_EMAIL"),
     poweredByText: sysSettings.systemBranding.poweredByText,
   };
 }

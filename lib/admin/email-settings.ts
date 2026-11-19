@@ -16,6 +16,11 @@ import type { CustomEmailStatus, EmailProviderType } from "@/lib/email/types";
 import type { SmtpDnsLookupFn } from "@/lib/email/providers/smtp-security";
 import type { SmtpTransportFactory } from "@/lib/email/providers/smtp";
 import { buildDefaultMapUrl, composeInvitationEmail, escapeHtml } from "@/lib/email/composer";
+import {
+  extractBlockedNamesFromPolicy,
+  sanitizeEmailTemplateHtml,
+  validateSenderDisplayName,
+} from "@/lib/email/sanitizer";
 import { renderInvitationCard } from "@/lib/ticket/render";
 import {
   resolveCardBrandOverride,
@@ -173,6 +178,11 @@ export interface AdminEmailSettingsView {
   customEmailFailStreak: number;
   customEmailLastErrorAt: string | null;
   fallbackToSystem: boolean;
+  emailSendingEnabled?: boolean;
+  queuedFallbackPendingCount?: number;
+  quotaDeferredCount?: number;
+  dailyEventQuotaUsed?: number | null;
+  dailyEventQuotaLimit?: number | null;
   domainEmailConfigs: DomainEmailConfigView[];
   previewDnsRecords: DomainEmailDnsRecord[];
 }
@@ -505,11 +515,62 @@ export async function getTenantEmailSettings(
       ? "Mức 2 — Gửi từ tên miền riêng đã xác thực"
       : "Mức 1 — Gửi từ địa chỉ mặc định của hệ thống";
 
-  const { featureFlags } = await getTenantPlanLimits(tenantId);
+  const { featureFlags, planKey, billingStatus } = await getTenantPlanLimits(tenantId);
   const hasTenantCredentials = hasCustomEmailCredentials(record);
   const routedPreview = await resolveEmailRoute("EVENT", tenantId, null, {
     dnsAdapter: options?.dnsAdapter,
   }).catch(() => null);
+
+  let queuedFallbackPendingCount = 0;
+  let quotaDeferredCount = 0;
+  let dailyEventQuotaUsed: number | null = null;
+  let dailyEventQuotaLimit: number | null = null;
+
+  try {
+    const queuedJobs = await db
+      .select({ lastError: schema.jobs.lastError })
+      .from(schema.jobs)
+      .where(and(eq(schema.jobs.tenantId, tenantId), eq(schema.jobs.status, "QUEUED")));
+    for (const j of queuedJobs) {
+      if (j.lastError === "EMAIL_CUSTOM_PENDING_NO_FALLBACK") queuedFallbackPendingCount += 1;
+      if (j.lastError === "EVENT_DAILY_QUOTA_DEFERRED") quotaDeferredCount += 1;
+    }
+
+    if (emailPolicy.eventDailyQuotaEnabled) {
+      const effectiveTier =
+        billingStatus === "TRIAL"
+          ? "TRIAL"
+          : billingStatus === "FREE"
+            ? "FREE"
+            : String(planKey || "STANDARD").toUpperCase();
+      dailyEventQuotaLimit = emailPolicy.eventDailyQuotasByPlan[effectiveTier] ?? null;
+
+      // Count today's VN non-custom system EVENT deliveries cleanly
+      const vnDayStr = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+      const startOfVnDayIso = new Date(`${vnDayStr}T00:00:00+07:00`).toISOString();
+      const todayLogs = await db
+        .select({
+          route: schema.emailLogs.route,
+          status: schema.emailLogs.status,
+          createdAt: schema.emailLogs.createdAt,
+        })
+        .from(schema.emailLogs)
+        .where(eq(schema.emailLogs.tenantId, tenantId));
+      dailyEventQuotaUsed = todayLogs.filter(
+        (l) =>
+          (l.route === "SYSTEM" || l.route === "FALLBACK") &&
+          (l.status === "SENT" || l.status === "UNKNOWN") &&
+          String(l.createdAt || "") >= startOfVnDayIso
+      ).length;
+    }
+  } catch {
+    // Keep non-fatal if test DB mock omits jobs/emailLogs details
+  }
 
   const customEmailStatus = (record.customEmailStatus || "OFF") as CustomEmailStatus;
   const systemFallbackActive =
@@ -546,6 +607,11 @@ export async function getTenantEmailSettings(
     thankYouSubject: record.thankYouSubject,
     thankYouBodyHtml: record.thankYouBodyHtml,
     customEmailServerEnabled: featureFlags.customEmailServerEnabled,
+    emailSendingEnabled: featureFlags.emailSendingEnabled,
+    queuedFallbackPendingCount,
+    quotaDeferredCount,
+    dailyEventQuotaUsed,
+    dailyEventQuotaLimit,
     hasTenantCredentials,
     systemFallbackActive,
     effectiveFromEmail,
@@ -643,11 +709,34 @@ export async function updateTenantEmailSettings(
   }
 
   if (input.fromName !== undefined) {
-    if (input.fromName.includes("\n") || input.fromName.includes("\r")) {
-      const error: any = new Error("Tên hiển thị người gửi không được chứa ký tự xuống dòng");
-      error.statusCode = 422;
-      error.code = "INVALID_FROM_NAME";
-      throw error;
+    const emailPolicy = await getEffectiveEmailPolicy().catch(() => DEFAULT_EMAIL_POLICY_SEED);
+    input.fromName = validateSenderDisplayName(
+      input.fromName,
+      extractBlockedNamesFromPolicy(emailPolicy)
+    );
+  }
+
+  // Determine whether tenant plan permits external HTTPS links in custom templates (C.9 / E-21)
+  let allowExternalLinks = true;
+  if (
+    input.invitationBodyHtml !== undefined ||
+    input.reminderBodyHtml !== undefined ||
+    input.thankYouBodyHtml !== undefined
+  ) {
+    try {
+      const planInfo = await getTenantPlanLimits(tenantId);
+      const upperPlan = String(planInfo.planKey || planInfo.plan || "").toUpperCase();
+      if (
+        upperPlan === "FREE" ||
+        upperPlan === "TRIAL" ||
+        upperPlan === "SINGLE" ||
+        planInfo.billingStatus === "FREE" ||
+        planInfo.billingStatus === "TRIAL"
+      ) {
+        allowExternalLinks = false;
+      }
+    } catch {
+      allowExternalLinks = false;
     }
   }
 
@@ -825,11 +914,24 @@ export async function updateTenantEmailSettings(
   }
 
   if (input.invitationSubject) patchData.invitationSubject = input.invitationSubject;
-  if (input.invitationBodyHtml) patchData.invitationBodyHtml = input.invitationBodyHtml;
+  if (input.invitationBodyHtml !== undefined) {
+    patchData.invitationBodyHtml = sanitizeEmailTemplateHtml(input.invitationBodyHtml, {
+      allowExternalLinks,
+    });
+  }
   if (input.reminderSubject) patchData.reminderSubject = input.reminderSubject;
-  if (input.reminderBodyHtml) patchData.reminderBodyHtml = input.reminderBodyHtml;
+  if (input.reminderBodyHtml !== undefined) {
+    patchData.reminderBodyHtml = sanitizeEmailTemplateHtml(input.reminderBodyHtml, {
+      allowExternalLinks,
+    });
+  }
   if (input.thankYouSubject !== undefined) patchData.thankYouSubject = input.thankYouSubject;
-  if (input.thankYouBodyHtml !== undefined) patchData.thankYouBodyHtml = input.thankYouBodyHtml;
+  if (input.thankYouBodyHtml !== undefined) {
+    patchData.thankYouBodyHtml =
+      input.thankYouBodyHtml === null
+        ? null
+        : sanitizeEmailTemplateHtml(input.thankYouBodyHtml, { allowExternalLinks });
+  }
 
   // C.2 / E-04: Editing any connection setting resets ACTIVE -> UNVERIFIED (or OFF if disabled)
   const touchesConnectionFields = changedCustomFields.some((f) =>

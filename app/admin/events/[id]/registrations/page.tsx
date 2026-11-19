@@ -51,6 +51,7 @@ interface RegistrationItem {
     sentAt: string | null;
     errorMessage: string | null;
   } | null;
+  emailSuppressed?: boolean;
 }
 
 interface AgencyOption {
@@ -375,6 +376,11 @@ function EventRegistrationsInner() {
                             {item.email}
                           </div>
                         )}
+                        {item.emailSuppressed && (
+                          <span className="mt-1 inline-block px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                            Email này không nhận được thư
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-800">{item.agencyName}</div>
@@ -516,6 +522,11 @@ function EventRegistrationsInner() {
                 <div className="font-semibold text-slate-700">
                   {selected.latestEmail ? `${selected.latestEmail.type} (${selected.latestEmail.status})` : "Chưa gửi"}
                 </div>
+                {selected.emailSuppressed && (
+                  <span className="mt-1 inline-block px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                    Email này không nhận được thư
+                  </span>
+                )}
               </div>
               <div>
                 <div className="text-slate-400 text-[10px] uppercase font-bold">

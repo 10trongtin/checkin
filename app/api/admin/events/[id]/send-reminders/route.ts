@@ -5,9 +5,11 @@ import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { getAdminContext, requireEventAccess, requireRole } from "@/lib/auth/context";
 import { enqueueJob } from "@/lib/jobs/queue";
+import { JOB_PRIORITY_EVENT } from "@/lib/jobs/priorities";
 import { triggerBackgroundJobDrain } from "@/lib/jobs/trigger";
 import { logAudit } from "@/lib/audit/log";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
+import { getSuppressedEmailSetForTenant, normalizeEmailAddress } from "@/lib/email/suppressions";
 
 /**
  * API #17: POST /api/admin/events/[id]/send-reminders (§9.3, §25.7, §25.9)
@@ -49,20 +51,31 @@ export async function POST(
       // Default to REMINDER when body is empty
     }
 
-    if (type === "REMINDER") {
-      const { featureFlags } = await getTenantPlanLimits(ctx.tenantId);
-      if (!featureFlags.bulkRemindersEnabled) {
-        return NextResponse.json(
-          {
-            error: {
-              code: "FEATURE_DISABLED",
-              message:
-                "Tính năng gửi nhắc lịch đang tắt cho tổ chức này bởi Quản trị nền tảng.",
-            },
+    const { featureFlags } = await getTenantPlanLimits(ctx.tenantId);
+    if (!featureFlags.emailSendingEnabled) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "EMAIL_SENDING_PAUSED",
+            message:
+              "Việc gửi email sự kiện của tổ chức hiện đang được Quản trị nền tảng tạm dừng.",
           },
-          { status: 403 }
-        );
-      }
+        },
+        { status: 403 }
+      );
+    }
+
+    if (type === "REMINDER" && !featureFlags.bulkRemindersEnabled) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "FEATURE_DISABLED",
+            message:
+              "Tính năng gửi nhắc lịch đang tắt cho tổ chức này bởi Quản trị nền tảng.",
+          },
+        },
+        { status: 403 }
+      );
     }
 
     const [event] = await db
@@ -122,14 +135,25 @@ export async function POST(
       }
     }
 
+    const suppressedSet = await getSuppressedEmailSetForTenant(
+      ctx.tenantId,
+      registrations.map((r) => r.email)
+    ).catch(() => new Set<string>());
+
     let queuedCount = 0;
     let skippedNoEmail = 0;
     let skippedConsent = 0;
+    let skippedSuppressed = 0;
 
     for (const reg of registrations) {
       const email = reg.email?.trim() || "";
       if (!email) {
         skippedNoEmail++;
+        continue;
+      }
+
+      if (suppressedSet.has(normalizeEmailAddress(email))) {
+        skippedSuppressed++;
         continue;
       }
 
@@ -158,6 +182,7 @@ export async function POST(
       await enqueueJob({
         tenantId: ctx.tenantId,
         type: "SEND_EMAIL",
+        priority: JOB_PRIORITY_EVENT,
         payload: {
           registrationId: reg.id,
           type,
@@ -185,6 +210,7 @@ export async function POST(
         queuedCount,
         skippedNoEmail,
         skippedConsent,
+        skippedSuppressed,
       },
     });
 
@@ -197,6 +223,7 @@ export async function POST(
       queuedCount,
       skippedNoEmail,
       skippedConsent,
+      skippedSuppressed,
     });
   } catch (error: any) {
     return NextResponse.json(

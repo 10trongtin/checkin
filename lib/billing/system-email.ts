@@ -7,7 +7,13 @@ import { formatVnd, formatVietnamDateTime, buildOrderReceiptPdfFromRecords } fro
 import { trackServerEvent } from "./tracking";
 import { escapeHtml } from "@/lib/email/composer";
 import { resolveEmailRoute, sendEmailWithProvider } from "@/lib/email/service";
+import { checkEmailSuppressed } from "@/lib/email/suppressions";
 import { enqueueJob } from "@/lib/jobs/queue";
+import {
+  JOB_PRIORITY_EVENT,
+  JOB_PRIORITY_SYSTEM_CRITICAL,
+  JOB_PRIORITY_SYSTEM_NOTICE,
+} from "@/lib/jobs/priorities";
 import { logAudit } from "@/lib/audit/log";
 import type { EmailAttachment, EmailDeliveryKind, EmailSettingsResolved, SendEmailOptions, SendEmailResult } from "@/lib/email/types";
 
@@ -150,9 +156,18 @@ export async function enqueueSystemBillingEmail(
   payload: EnqueueSystemEmailPayload
 ): Promise<{ jobId: string | null; isDuplicate: boolean }> {
   try {
+    const priority =
+      payload.jobKind === "GA4_CONVERSION"
+        ? JOB_PRIORITY_EVENT
+        : payload.template &&
+            classifySystemBillingTemplateKind(payload.template) === "SYSTEM_CRITICAL"
+          ? JOB_PRIORITY_SYSTEM_CRITICAL
+          : JOB_PRIORITY_SYSTEM_NOTICE;
+
     const res = await enqueueJob({
       tenantId: payload.tenantId,
       type: "SEND_EMAIL",
+      priority,
       payload,
       dedupeKey: payload.idempotencyKey,
     });
@@ -226,12 +241,6 @@ export async function processSystemBillingJob(rawPayload: Record<string, any>): 
     return { status: "SUCCEEDED" };
   }
 
-  const [order] = await db
-    .select()
-    .from(schema.orders)
-    .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
-    .limit(1);
-
   const [tenant] = await db
     .select({
       id: schema.tenants.id,
@@ -242,6 +251,38 @@ export async function processSystemBillingJob(rawPayload: Record<string, any>): 
     })
     .from(schema.tenants)
     .where(eq(schema.tenants.id, tenantId))
+    .limit(1);
+
+  if (
+    template !== "PAYMENT_RECEIPT" &&
+    template !== "HELD_FUNDS_NOTICE" &&
+    template !== "LATE_PAYMENT_NOTICE"
+  ) {
+    if (!tenant) {
+      return { status: "FAILED", error: "Tenant not found for system email" };
+    }
+    return await sendSystemBillingNotification({
+      template,
+      tenantId,
+      toEmail,
+      tenantName: tenant.name,
+      idempotencyKey,
+      orderDisplayCode: rawPayload.orderDisplayCode,
+      daysRemaining: rawPayload.daysRemaining,
+      planDisplayLabel: rawPayload.planDisplayLabel,
+      expiresAtIso: rawPayload.expiresAtIso,
+      eventName: rawPayload.eventName,
+      amountVnd: rawPayload.amountVnd,
+      refundRef: rawPayload.refundRef,
+      featureLabel: rawPayload.featureLabel,
+      revokeReason: rawPayload.revokeReason,
+    });
+  }
+
+  const [order] = await db
+    .select()
+    .from(schema.orders)
+    .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
     .limit(1);
 
   if (!order || !tenant) {
@@ -363,10 +404,39 @@ async function deliverAndLogSystemEmail(params: {
     return { status: "SUCCEEDED", skipped: true };
   }
 
-  // Always route through single resolveEmailRoute (SYSTEM identity, ignoring tenant custom email, E-01)
   const semanticKind = classifySystemBillingTemplateKind(params.template);
   const logKind: "CRITICAL" | "NOTICE" =
     semanticKind === "SYSTEM_CRITICAL" ? "CRITICAL" : "NOTICE";
+
+  const suppressed = await checkEmailSuppressed(params.toEmail, params.tenantId, {
+    deliveryKind: semanticKind,
+  });
+  if (suppressed.suppressed) {
+    const supMsg = `Địa chỉ nằm trong danh sách loại trừ (${suppressed.reason || "SUPPRESSED"})`;
+    const ts = nowIso();
+    await db
+      .insert(schema.systemEmailLogs)
+      .values({
+        scope: "SYSTEM",
+        kind: logKind,
+        route: "SYSTEM",
+        tenantId: params.tenantId,
+        template: params.template,
+        toEmail: params.toEmail,
+        status: "FAILED",
+        sentAt: null,
+        error: supMsg,
+        idempotencyKey: params.idempotencyKey,
+        createdAt: ts,
+      })
+      .onConflictDoUpdate({
+        target: schema.systemEmailLogs.idempotencyKey,
+        set: { status: "FAILED", error: supMsg },
+      });
+    return { status: "FAILED", error: supMsg };
+  }
+
+  // Always route through single resolveEmailRoute (SYSTEM identity, ignoring tenant custom email, E-01)
   const routed = await resolveEmailRoute(semanticKind, null, null);
   const settings = routed.credentials;
   const sendOpts: SendEmailOptions = {
@@ -417,6 +487,7 @@ async function deliverAndLogSystemEmail(params: {
       template: params.template,
       toEmail: params.toEmail,
       status,
+      providerMessageId: sendResult.messageId ?? null,
       sentAt: sendResult.success ? timestampIso : null,
       error: sendResult.success ? null : sendResult.errorMessage || "Lỗi gửi email",
       idempotencyKey: params.idempotencyKey,
@@ -426,6 +497,7 @@ async function deliverAndLogSystemEmail(params: {
       target: schema.systemEmailLogs.idempotencyKey,
       set: {
         status,
+        providerMessageId: sendResult.messageId ?? null,
         sentAt: sendResult.success ? timestampIso : null,
         error: sendResult.success ? null : sendResult.errorMessage || "Lỗi gửi email",
       },

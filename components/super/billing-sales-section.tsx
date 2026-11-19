@@ -131,7 +131,7 @@ export function BillingSalesSection({
   const [grants, setGrants] = useState<any[]>([]);
   const [trialsLoading, setTrialsLoading] = useState(false);
   const [grantTenantId, setGrantTenantId] = useState("");
-  const [grantFeature, setGrantFeature] = useState<"WEBHOOK" | "EMBED">("WEBHOOK");
+  const [grantFeature, setGrantFeature] = useState<"WEBHOOK" | "EMBED" | "CUSTOM_EMAIL">("WEBHOOK");
   const [grantReason, setGrantReason] = useState("");
   const [grantBusy, setGrantBusy] = useState(false);
 
@@ -1463,6 +1463,7 @@ export function BillingSalesSection({
                 >
                   <option value="WEBHOOK">Đẩy dữ liệu Webhook</option>
                   <option value="EMBED">Nhúng form website</option>
+                  <option value="CUSTOM_EMAIL">Email riêng của tổ chức</option>
                 </select>
               </div>
               <div>

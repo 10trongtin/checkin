@@ -11,6 +11,7 @@ import { signTicket } from "@/lib/ticket/crypto";
 import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import { enqueueJob } from "@/lib/jobs/queue";
 import { sendRegistrationEmail } from "@/lib/email/service";
+import { getSuppressedEmailSetForTenant, normalizeEmailAddress } from "@/lib/email/suppressions";
 import { DEFAULT_CONSENT_PURPOSES } from "@/lib/presets";
 import { hashConsentText, normalizePhone } from "@/lib/registration/validation";
 import { lcdBus } from "@/lib/lcd/events";
@@ -389,6 +390,14 @@ export async function listEventRegistrations(params: {
     }
   }
 
+  const suppressedEmailSet =
+    regIds.length > 0 && !isMaskedRole
+      ? await getSuppressedEmailSetForTenant(
+          tenantId,
+          rows.map((r) => r.reg.email)
+        ).catch(() => new Set<string>())
+      : new Set<string>();
+
   const items = rows.map(({ reg, agencyName, attendeeTypeName, attendeeTypeColorHex, timeSlotLabel }) => {
     const history = consentsByReg.get(reg.id) || [];
     const latestPrivacy =
@@ -446,6 +455,10 @@ export async function listEventRegistrations(params: {
       primaryConsent: isMaskedRole ? null : primaryConsent,
       consentHistory: isMaskedRole ? [] : [primaryConsent],
       latestEmail: isMaskedRole ? null : latestEmailByReg.get(reg.id) || null,
+      emailSuppressed:
+        !isMaskedRole && reg.email
+          ? suppressedEmailSet.has(normalizeEmailAddress(reg.email))
+          : false,
     };
   });
 
@@ -972,9 +985,26 @@ export async function resendRegistrationEmail(params: {
   });
 
   if (!sendResult.success) {
+    if (
+      sendResult.errorCode === "EVENT_DAILY_QUOTA_DEFERRED" ||
+      sendResult.errorCode === "CUSTOM_EMAIL_PENDING_NO_FALLBACK"
+    ) {
+      return {
+        ...sendResult,
+        queued: true,
+      };
+    }
+
     const err: any = new Error(sendResult.errorMessage || "Không gửi được email");
-    err.statusCode = 502;
-    err.code = "EMAIL_SEND_FAILED";
+    err.statusCode =
+      sendResult.errorCode === "EMAIL_SUPPRESSED"
+        ? 422
+        : sendResult.errorCode === "RECIPIENT_DAILY_LIMIT"
+          ? 429
+          : sendResult.errorCode === "EMAIL_SENDING_PAUSED"
+            ? 403
+            : 502;
+    err.code = sendResult.errorCode || "EMAIL_SEND_FAILED";
     throw err;
   }
 

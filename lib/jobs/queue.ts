@@ -1,6 +1,13 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
+import {
+  JOB_PRIORITY_EVENT,
+  JOB_PRIORITY_SYSTEM_CRITICAL,
+  JOB_PRIORITY_SYSTEM_NOTICE,
+} from "./priorities";
+
+export { JOB_PRIORITY_EVENT, JOB_PRIORITY_SYSTEM_CRITICAL, JOB_PRIORITY_SYSTEM_NOTICE };
 
 export type JobType =
   | "RENDER_INVITATION"
@@ -12,6 +19,7 @@ export type JobType =
 export interface EnqueueJobParams {
   tenantId: string;
   type: JobType;
+  priority?: number;
   payload: Record<string, any>;
   dedupeKey?: string;
   runAfter?: Date | string;
@@ -22,6 +30,10 @@ export async function enqueueJob(params: EnqueueJobParams): Promise<{
   isDuplicate: boolean;
 }> {
   const { tenantId, type, payload, dedupeKey, runAfter } = params;
+  const priority =
+    typeof params.priority === "number" && Number.isFinite(params.priority)
+      ? Math.trunc(params.priority)
+      : JOB_PRIORITY_EVENT;
 
   // Check if dedupeKey exists
   if (dedupeKey) {
@@ -49,6 +61,7 @@ export async function enqueueJob(params: EnqueueJobParams): Promise<{
     .values({
       tenantId,
       type,
+      priority,
       payload,
       dedupeKey: dedupeKey || null,
       status: "QUEUED",

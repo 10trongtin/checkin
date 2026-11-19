@@ -8,6 +8,7 @@ import {
 } from "@/lib/super/ops";
 import { getClientIp } from "@/lib/security/rate-limit";
 import { superErrorResponse } from "@/lib/super/http";
+import { setFeatureFlag } from "@/lib/super/feature-flags";
 
 export async function GET(request: NextRequest) {
   try {
@@ -17,6 +18,9 @@ export async function GET(request: NextRequest) {
       jobStatus: sp.get("jobStatus") || undefined,
       jobType: sp.get("jobType") || undefined,
       tenantId: sp.get("tenantId") || undefined,
+      emailKind: sp.get("emailKind") || undefined,
+      emailRoute: sp.get("emailRoute") || undefined,
+      emailStatus: sp.get("emailStatus") || undefined,
     });
     return NextResponse.json(ops);
   } catch (error: any) {
@@ -41,6 +45,18 @@ export async function POST(request: NextRequest) {
     if (body?.action === "retry-webhook" && body.deliveryId) {
       const delivery = await retrySuperWebhookDelivery(ctx.userId, body.deliveryId, ip);
       return NextResponse.json({ delivery });
+    }
+    if (body?.action === "toggle-tenant-email-sending" && body.tenantId) {
+      const result = await setFeatureFlag(
+        ctx.userId,
+        {
+          tenantId: String(body.tenantId),
+          featureKey: "emailSendingEnabled",
+          enabled: Boolean(body.enabled),
+        },
+        ip
+      );
+      return NextResponse.json(result);
     }
 
     return NextResponse.json(

@@ -9,6 +9,7 @@ export interface TemplateVariables {
   hotline?: string;
   ticketCode?: string;
   ticketUrl?: string;
+  unsubscribeUrl?: string;
   agencyName?: string;
   attendeeTypeName?: string;
   timeSlotLabel?: string;
@@ -44,6 +45,46 @@ export function renderTemplate(template: string, vars: TemplateVariables): strin
     result = result.replace(placeholder, safeValue);
   }
   return result;
+}
+
+/**
+ * Appends the uneditable fixed compliance footer required on every EVENT email (C.8).
+ */
+export function appendEventFooter(params: {
+  html: string;
+  text: string;
+  eventName: string;
+  unsubscribeUrl?: string | null;
+}): { html: string; text: string } {
+  const safeEvent = escapeHtml(params.eventName || "sự kiện");
+  const unsubHref =
+    typeof params.unsubscribeUrl === "string" && params.unsubscribeUrl.trim()
+      ? escapeHtml(params.unsubscribeUrl.trim())
+      : null;
+
+  const footerMarker = 'data-picity-event-footer="1"';
+  const html = params.html.includes(footerMarker)
+    ? params.html
+    : `${params.html}
+<div ${footerMarker} style="max-width:600px;margin:12px auto 0;padding:12px 16px;font-family:Arial,sans-serif;font-size:12px;line-height:1.5;color:#64748b;text-align:center;border-top:1px solid #e2e8f0;">
+  Bạn nhận thư này vì đã đăng ký sự kiện <strong>${safeEvent}</strong>. Không phải bạn? ${
+    unsubHref
+      ? `<a href="${unsubHref}" target="_blank" rel="noopener noreferrer" style="color:#0A2969;font-weight:600;text-decoration:underline;">Bấm đây để dừng nhận thư</a>.`
+      : `Liên hệ Ban tổ chức để dừng nhận thư.`
+  }
+</div>`;
+
+  const footerText = `Bạn nhận thư này vì đã đăng ký sự kiện ${params.eventName}. Không phải bạn? ${
+    params.unsubscribeUrl
+      ? `Dừng nhận thư tại: ${params.unsubscribeUrl}`
+      : "Liên hệ Ban tổ chức để dừng nhận thư."
+  }`;
+
+  const text = params.text.includes("Không phải bạn?")
+    ? params.text
+    : `${params.text}\n\n---\n${footerText}`;
+
+  return { html, text };
 }
 
 function removeInlineInvitationPreview(html: string): string {
@@ -181,9 +222,8 @@ export function composeInvitationEmail(
 </div>
 `;
 
-  const html = renderTemplate(isFullCustomLayout ? trimmedCustomBody : defaultBody, resolvedVars);
-
-  const text = `
+  const rawHtml = renderTemplate(isFullCustomLayout ? trimmedCustomBody : defaultBody, resolvedVars);
+  const rawText = `
 Kính gửi ${vars.fullName},
 
 Ban tổ chức trân trọng kính mời Quý khách tham dự sự kiện ${vars.eventName}.
@@ -200,6 +240,13 @@ ${vars.ticketUrl ? `\nLink xem thiệp trực tuyến: ${vars.ticketUrl}` : ""}
 File thiệp mời PNG đã được đính kèm trong thư: Thiep-moi-${ticketCode}.png.
 `.trim();
 
+  const withFooter = appendEventFooter({
+    html: rawHtml,
+    text: rawText,
+    eventName: vars.eventName,
+    unsubscribeUrl: vars.unsubscribeUrl,
+  });
+
   const filename = `Thiep-moi-${ticketCode}.png`;
   const attachments: EmailAttachment[] = [{
     filename,
@@ -208,7 +255,7 @@ File thiệp mời PNG đã được đính kèm trong thư: Thiep-moi-${ticketC
     disposition: "attachment",
   }];
 
-  return { subject, html, text, attachments };
+  return { subject, html: withFooter.html, text: withFooter.text, attachments };
 }
 
 /**
@@ -250,11 +297,11 @@ export function composeReminderEmail(
 </div>
 `;
 
-  const html = renderTemplate(
+  const rawHtml = renderTemplate(
     removeInlineInvitationPreview(customBodyHtml || defaultBody),
     vars
   );
-  const text = `
+  const rawText = `
 Xin chào ${vars.fullName},
 Sự kiện ${vars.eventName} sắp diễn ra.
 Thời gian: ${vars.eventDateTime}
@@ -263,6 +310,13 @@ Mã vé: ${ticketCode}
 ${vars.timeSlotLabel ? `Khung giờ: ${vars.timeSlotLabel}\n` : ""}
 Link vé: ${vars.ticketUrl || ""}
 `.trim();
+
+  const withFooter = appendEventFooter({
+    html: rawHtml,
+    text: rawText,
+    eventName: vars.eventName,
+    unsubscribeUrl: vars.unsubscribeUrl,
+  });
 
   const attachments: EmailAttachment[] = [];
   if (pngCardBuffer) {
@@ -274,7 +328,7 @@ Link vé: ${vars.ticketUrl || ""}
     });
   }
 
-  return { subject, html, text, attachments };
+  return { subject, html: withFooter.html, text: withFooter.text, attachments };
 }
 
 /**

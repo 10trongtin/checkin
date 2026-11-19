@@ -30,6 +30,18 @@ export async function POST(
       type,
     });
 
+    if ("queued" in result && result.queued) {
+      return NextResponse.json(
+        {
+          message:
+            result.errorMessage ||
+            "Email đã được giữ trong hàng đợi để gửi khi hạ tầng sẵn sàng",
+          ...result,
+        },
+        { status: 202 }
+      );
+    }
+
     return NextResponse.json({
       message: "Đã gửi lại email thành công",
       ...result,

@@ -519,6 +519,50 @@ export default function AdminEmailSettingsPage() {
         </div>
       </div>
 
+      {settings?.emailSendingEnabled === false && (
+        <div
+          data-testid="email-paused-banner"
+          role="alert"
+          className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 text-xs"
+        >
+          <strong>Tạm dừng gửi email sự kiện:</strong> Quản trị nền tảng đang tạm dừng gửi thư sự kiện của tổ chức (tài khoản và check-in vẫn hoạt động bình thường). Vui lòng liên hệ hỗ trợ để kiểm tra và mở lại.
+        </div>
+      )}
+
+      {Number(settings?.quotaDeferredCount || 0) > 0 && (
+        <div
+          data-testid="email-quota-deferred-banner"
+          className="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl p-4 text-xs flex flex-wrap items-center justify-between gap-3"
+        >
+          <div>
+            <strong>
+              Còn {settings.quotaDeferredCount} thư chờ — nâng cấp hoặc dùng email riêng để gửi ngay
+            </strong>
+            {typeof settings.dailyEventQuotaLimit === "number" && (
+              <div className="text-[11px] text-amber-800 mt-0.5">
+                Hạn mức gửi qua email hệ thống hôm nay: {settings.dailyEventQuotaUsed ?? 0} /{" "}
+                {settings.dailyEventQuotaLimit} thư/ngày.
+              </div>
+            )}
+          </div>
+          <Link
+            href="/admin/settings/billing"
+            className="px-3 py-1.5 rounded-lg bg-amber-900 text-white font-bold shrink-0"
+          >
+            Xem gói nâng cấp
+          </Link>
+        </div>
+      )}
+
+      {Number(settings?.queuedFallbackPendingCount || 0) > 0 && (
+        <div
+          data-testid="email-fallback-disabled-banner"
+          className="bg-slate-50 border border-slate-200 text-slate-800 rounded-2xl p-4 text-xs"
+        >
+          <strong>Đang giữ ở hàng đợi:</strong> Có {settings.queuedFallbackPendingCount} thư chưa gửi được qua máy chủ riêng và không tự chuyển sang email hệ thống theo cấu hình hiện tại.
+        </div>
+      )}
+
       {/* SECTION: TÊN MIỀN EMAIL RIÊNG (M4, M6, M7, M10) */}
       <div
         id="custom-domain-email"

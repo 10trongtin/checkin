@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { eq, and, sql, inArray, asc, isNull } from "drizzle-orm";
+import { eq, and, sql, inArray, asc, desc, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { sendRegistrationEmail } from "@/lib/email/service";
@@ -7,8 +7,12 @@ import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { getTenantPlanLimits } from "@/lib/saas/limits";
 import { dispatchDataPush } from "@/lib/integrations/push";
-import { processSystemBillingJob } from "@/lib/billing/system-email";
+import {
+  classifySystemBillingTemplateKind,
+  processSystemBillingJob,
+} from "@/lib/billing/system-email";
 import { enqueueJob } from "./queue";
+import { JOB_PRIORITY_SYSTEM_CRITICAL } from "./priorities";
 
 export interface JobProcessResult {
   processed: number;
@@ -111,15 +115,26 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
 
       case "SEND_EMAIL": {
         if ((job.payload as Record<string, any>)?.scope === "SYSTEM") {
-          const sysRes = await processSystemBillingJob(job.payload as Record<string, any>);
+          const rawPayload = job.payload as Record<string, any>;
+          const sysRes = await processSystemBillingJob(rawPayload);
           if (sysRes.status === "FAILED") {
             const errMsg = sysRes.error || "Failed to send system email";
             const isFinal = currentAttempts >= maxAttempts;
+            const isCritical =
+              Number(job.priority ?? 0) >= JOB_PRIORITY_SYSTEM_CRITICAL ||
+              (rawPayload.template &&
+                classifySystemBillingTemplateKind(rawPayload.template) === "SYSTEM_CRITICAL");
+            // E-17: SYSTEM_CRITICAL retries quickly (~20s) instead of waiting for next daily cron
+            const nextRunAfter = isCritical
+              ? new Date(Date.now() + 20_000).toISOString()
+              : new Date(Date.now() + 30_000 * Math.pow(2, currentAttempts - 1)).toISOString();
+
             await db
               .update(schema.jobs)
               .set({
                 status: isFinal ? "FAILED" : "QUEUED",
                 attempts: currentAttempts,
+                runAfter: isFinal ? job.runAfter : nextRunAfter,
                 lastError: errMsg,
                 updatedAt: new Date().toISOString(),
               })
@@ -151,6 +166,7 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
           reminderOffsetHours,
           rejectionReason,
           emailLogId,
+          isUnknownRetry,
         } = job.payload as {
           registrationId: string;
           type: "INVITATION" | "REMINDER" | "THANK_YOU" | "REJECTION";
@@ -158,6 +174,7 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
           reminderOffsetHours?: number;
           rejectionReason?: string;
           emailLogId?: string;
+          isUnknownRetry?: boolean;
         };
 
         const result = await sendRegistrationEmail({
@@ -167,7 +184,116 @@ export async function processJob(job: typeof schema.jobs.$inferSelect): Promise<
           reminderOffsetHours,
           rejectionReason,
           emailLogId,
+          runtimeOpts: isUnknownRetry ? { isUnknownRetry: true } : undefined,
         });
+
+        if (result.suppressed) {
+          await db
+            .update(schema.jobs)
+            .set({
+              status: "SUCCEEDED",
+              attempts: currentAttempts,
+              lastError: null,
+              updatedAt: new Date().toISOString(),
+            })
+            .where(eq(schema.jobs.id, job.id));
+
+          return { status: "SUCCEEDED" };
+        }
+
+        if (result.deferredUntilIso) {
+          await db
+            .update(schema.jobs)
+            .set({
+              status: "QUEUED",
+              runAfter: result.deferredUntilIso,
+              lastError: "EVENT_DAILY_QUOTA_DEFERRED",
+              updatedAt: new Date().toISOString(),
+            })
+            .where(eq(schema.jobs.id, job.id));
+
+          return {
+            status: "RETRYING",
+            error: result.errorMessage || "EVENT_DAILY_QUOTA_DEFERRED",
+          };
+        }
+
+        if (result.pendingFallbackDisabled) {
+          await db
+            .update(schema.jobs)
+            .set({
+              status: "QUEUED",
+              runAfter: new Date(Date.now() + 15 * 60_000).toISOString(),
+              lastError: "EMAIL_CUSTOM_PENDING_NO_FALLBACK",
+              updatedAt: new Date().toISOString(),
+            })
+            .where(eq(schema.jobs.id, job.id));
+
+          return {
+            status: "RETRYING",
+            error: result.errorMessage || "EMAIL_CUSTOM_PENDING_NO_FALLBACK",
+          };
+        }
+
+        if (result.errorCode === "CUSTOM_EMAIL_TIMEOUT_UNKNOWN") {
+          if (result.retryUnknownSameRoute) {
+            await db
+              .update(schema.jobs)
+              .set({
+                status: "QUEUED",
+                attempts: currentAttempts,
+                runAfter: new Date(Date.now() + 30_000).toISOString(),
+                payload: {
+                  ...(job.payload as Record<string, any>),
+                  emailLogId: result.emailLogId,
+                  isUnknownRetry: true,
+                },
+                lastError: "SMTP_TIMEOUT_UNKNOWN_RETRY",
+                updatedAt: new Date().toISOString(),
+              })
+              .where(eq(schema.jobs.id, job.id));
+
+            return {
+              status: "RETRYING",
+              error: result.errorMessage,
+            };
+          }
+
+          await db
+            .update(schema.jobs)
+            .set({
+              status: "FAILED",
+              attempts: currentAttempts,
+              lastError: result.errorMessage || "SMTP_TIMEOUT_UNKNOWN",
+              updatedAt: new Date().toISOString(),
+            })
+            .where(eq(schema.jobs.id, job.id));
+
+          return {
+            status: "FAILED",
+            error: result.errorMessage || "SMTP_TIMEOUT_UNKNOWN",
+          };
+        }
+
+        if (
+          result.errorCode === "RECIPIENT_DAILY_LIMIT" ||
+          result.errorCode === "EMAIL_SENDING_PAUSED"
+        ) {
+          await db
+            .update(schema.jobs)
+            .set({
+              status: "FAILED",
+              attempts: currentAttempts,
+              lastError: result.errorMessage || result.errorCode,
+              updatedAt: new Date().toISOString(),
+            })
+            .where(eq(schema.jobs.id, job.id));
+
+          return {
+            status: "FAILED",
+            error: result.errorMessage || result.errorCode,
+          };
+        }
 
         if (!result.success) {
           throw new Error(result.errorMessage || "Email delivery failed");
@@ -373,7 +499,7 @@ export async function processNextJobs(batchSize = 10, tenantId?: string): Promis
       .select()
       .from(schema.jobs)
       .where(and(...conditions))
-      .orderBy(asc(schema.jobs.attempts), asc(schema.jobs.createdAt))
+      .orderBy(desc(schema.jobs.priority), asc(schema.jobs.attempts), asc(schema.jobs.createdAt))
       .limit(batchSize)
       .for("update", { skipLocked: true });
 

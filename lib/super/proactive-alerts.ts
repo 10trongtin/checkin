@@ -4,6 +4,7 @@ import {
   dataSnapshots,
   dataSubjectRequests,
   emailLogs,
+  emailSuppressions,
   jobs,
   loginHistory,
   platformSettings,
@@ -14,6 +15,7 @@ import { logAudit } from "@/lib/audit/log";
 
 export type AlertRuleKey =
   | "HIGH_EMAIL_FAILURE_RATE"
+  | "SPAM_COMPLAINT_DETECTED"
   | "JOB_BACKLOG"
   | "FAILED_LOGIN_SPIKE"
   | "TENANT_EXPIRING_SOON"
@@ -48,11 +50,20 @@ export interface ProactiveAlertItem {
 export const DEFAULT_ALERT_RULES: AlertRuleConfig[] = [
   {
     key: "HIGH_EMAIL_FAILURE_RATE",
-    label: "Tỷ lệ email lỗi cao (24h)",
-    description: "Cảnh báo khi tỷ lệ email FAILED trong 24h vượt ngưỡng %",
+    label: "Tỷ lệ email lỗi hoặc bounce cao (24h)",
+    description: "Cảnh báo khi tỷ lệ email FAILED vượt ngưỡng % hoặc tỷ lệ BOUNCED > 5% trong 24h",
     enabled: true,
     threshold: 10,
     unit: "%",
+    severity: "CRITICAL",
+  },
+  {
+    key: "SPAM_COMPLAINT_DETECTED",
+    label: "Phát hiện khiếu nại thư rác (Complaint)",
+    description: "Cảnh báo ngay khi ghi nhận lượt khiếu nại thư rác (COMPLAINT >= ngưỡng, mặc định 1) theo §28.12",
+    enabled: true,
+    threshold: 1,
+    unit: "lượt",
     severity: "CRITICAL",
   },
   {
@@ -243,17 +254,36 @@ export async function evaluateProactiveAlerts(): Promise<{
         .groupBy(emailLogs.status);
       let total = 0;
       let failed = 0;
+      let bounced = 0;
       for (const r of rows) {
         total += Number(r.cnt);
         if (r.status === "FAILED") failed += Number(r.cnt);
+        if (r.status === "BOUNCED") bounced += Number(r.cnt);
       }
-      const rate = total > 0 ? Math.round((failed / total) * 100) : 0;
-      if (total >= 5 && rate > rule.threshold) {
+      const failRate = total > 0 ? Math.round((failed / total) * 100) : 0;
+      const bounceRate = total > 0 ? Math.round((bounced / total) * 100) : 0;
+      if ((total >= 5 && failRate > rule.threshold) || (total >= 5 && bounceRate > 5)) {
         pushAlert(
           rule,
           rule.label,
-          `Có ${failed}/${total} email lỗi trong 24h (${rate}% > ngưỡng ${rule.threshold}%).`,
-          rate
+          bounceRate > 5
+            ? `Có ${bounced}/${total} email bị trả về BOUNCED (${bounceRate}% > 5%) và ${failed} FAILED trong 24h.`
+            : `Có ${failed}/${total} email lỗi trong 24h (${failRate}% > ngưỡng ${rule.threshold}%).`,
+          Math.max(failRate, bounceRate)
+        );
+      }
+    } else if (rule.key === "SPAM_COMPLAINT_DETECTED") {
+      const rows = await db
+        .select({ cnt: sql<number>`count(*)::int` })
+        .from(emailSuppressions)
+        .where(eq(emailSuppressions.reason, "COMPLAINT"));
+      const cnt = Number(rows[0]?.cnt ?? 0);
+      if (cnt >= rule.threshold) {
+        pushAlert(
+          rule,
+          rule.label,
+          `Ghi nhận ${cnt} khiếu nại thư rác (ngưỡng ${rule.threshold}) — kiểm tra ngay danh sách gửi thư của tenant liên quan.`,
+          cnt
         );
       }
     } else if (rule.key === "JOB_BACKLOG") {

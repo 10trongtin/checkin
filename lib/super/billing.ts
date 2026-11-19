@@ -1112,8 +1112,12 @@ export async function createFeatureGrant(params: {
   ip?: string | null;
 }) {
   const feature = String(params.feature || "").toUpperCase();
-  if (feature !== "WEBHOOK" && feature !== "EMBED") {
-    throw new SuperBillingError("Chỉ hỗ trợ cấp tính năng WEBHOOK hoặc EMBED.", 422, "INVALID_FEATURE");
+  if (feature !== "WEBHOOK" && feature !== "EMBED" && feature !== "CUSTOM_EMAIL") {
+    throw new SuperBillingError(
+      "Chỉ hỗ trợ cấp tính năng WEBHOOK, EMBED hoặc CUSTOM_EMAIL.",
+      422,
+      "INVALID_FEATURE"
+    );
   }
   const cleanReason = params.reason?.trim() || "";
   if (cleanReason.length < 3) {
@@ -1209,7 +1213,9 @@ export async function revokeFeatureGrant(params: {
       featureLabel:
         grant.feature === "WEBHOOK"
           ? "Đẩy dữ liệu qua Webhook"
-          : "Nhúng form vào website khác",
+          : grant.feature === "CUSTOM_EMAIL"
+            ? "Email riêng của tổ chức"
+            : "Nhúng form vào website khác",
       revokeReason: cleanReason,
       entityType: "tenant_feature_grant",
       entityId: grant.id,
