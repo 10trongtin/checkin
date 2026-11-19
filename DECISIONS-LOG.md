@@ -134,3 +134,20 @@
   - Trong `vercel.json`, `/api/cron/jobs` hiện chỉ chạy lịch Vercel Hobby `"0 1 * * *"` (1 lần/ngày lúc 01:00 UTC = 08:00 VN) trừ khi có cron ngoài (`cron-job.org`) gọi định kỳ mỗi 15 phút (trên `checkin-dev`, `platform_settings.cronHealth.lastRunAt = 2026-11-18T10:25:42.432Z` xác nhận chưa chạy chu kỳ 15 phút tự động).
 - **Quyết định câu chữ Gói M:** Giữ rõ thực tế trên giao diện — Bước 3 và thẻ tên miền ghi rõ: *"Thường mất 15 phút tới 24 giờ để mạng cập nhật; hệ thống tự kiểm tra mỗi 30 giây khi bạn mở trang này (và tự kiểm tra định kỳ theo lịch hệ thống), hoặc bấm 'Kiểm tra lại ngay'."* — không gây hiểu lầm là nền máy chủ chạy 30 giây liên tục khi đã đóng trình duyệt.
 
+## 7. Quyết định đồng bộ & Hoàn thiện Task 1–3 (2026-11-19)
+
+1. **Email riêng (`#16` / `Gói E1` & `E2`):** Mở đồng bộ quyền tự cấu hình máy chủ email riêng cho mọi gói dịch vụ; giữ bảng `tenant_feature_grants` (`CUSTOM_EMAIL`) cùng backfill từ Phase 1 và công tắc kỹ thuật `customEmailServerEnabled` ở Super Admin (`403 FEATURE_DISABLED` khi tắt).
+2. **Hạn mức `EVENT` & chính sách gửi email cấu hình động:** Bật mặc định kiểm soát hạn mức `EVENT`/ngày theo từng gói (`platform_settings.operationalDefaults.emailPolicy`); toàn bộ ngưỡng (`eventDailyQuotasByPlan`, `maxEventEmailsPerRecipientPerDay`, `fallbackDailyCap`, `degradedFailStreakThreshold`, `testEmailMaxPerHourPerTenant`, `defaultFallbackToSystem`, `blockedSenderDisplayNames`) cấu hình trực tiếp tại Super Admin, không hard-code.
+3. **Tách 2 danh tính gửi (`#17` / `C.1`):** Tách độc lập **Email hệ thống** (cho `SYSTEM_CRITICAL` / `SYSTEM_NOTICE`) và **Email sự kiện mặc định** (cho `EVENT` dùng hạ tầng hệ thống và dự phòng `FALLBACK` giữ nguyên `replyTo` của tổ chức).
+4. **Ngưỡng hoàn tiền mặc định 1 người duyệt (`#12`):** Chốt `refundApprovalThreshold = 0` trong `DEFAULT_OPERATIONAL_DEFAULTS` (`0` = 1 người duyệt cho mọi khoản hoàn tiền; nhập số `> 0` tại Super Admin → Bán hàng sẽ bật quy trình 2 người duyệt từ ngưỡng đó trở lên).
+5. **Email thiệp mời `INVITATION` tối giản (GHI ĐÈ `spec-phase-1 §19.1`):** Thư `INVITATION` chỉ gồm bảng thông tin sự kiện chi tiết trong thân email + 1 file đính kèm PNG thật `Thiep-moi-<ticketCode>.png`; loại bỏ ảnh inline `cid:invitation-preview` và loại bỏ nút `"Xem thiệp mời"` (`ticketUrl`) khỏi thân email `INVITATION`.
+6. **Thứ tự ưu tiên hạn mức & Nhãn `INTERNAL`/`MANUAL` (`lib/billing/plan-catalog.ts`):** `getEffectiveLimits()` chỉ dùng `plan_catalog` làm fallback khi `!billingEnabled || planCode === "INTERNAL"`, để `configuredTierLimits` (`platform_settings`) và định mức v2 §2.2 không bị ghi đè ngược; `getBillingStatus()` trả `"ACTIVE"` cho tenant `INTERNAL`/`MANUAL` chưa có subscription payOS để không hiển thị nhầm badge `"Dùng thử"`.
+
+## 18. Quyết định chốt tại GÓI S4 (Khôi phục đối chiếu Phase 1 BT-01..BT-78)
+
+- **BT-61:** Thống nhất dùng hàm `maskPhone()` (`lib/checkin/service.ts`) dựa theo vai trò (`RECEPTIONIST` bị che) cho cả Dashboard stats và danh sách đăng ký, xoá logic che tự phát 3 sao rời rạc trong `lib/admin/events.ts`.
+- **BT-62:** Tách huy hiệu `ticketVersion` (`Lần cấp v{item.ticketVersion}`) thành badge riêng khỏi `ticketCode` ở màn danh sách đăng ký và chi tiết đăng ký để tránh hiểu nhầm mã vé chứa hậu tố phiên bản.
+- **BT-77:** Không hard-code câu mẫu `"Gia hạn gói nhé"` hay dữ liệu giả trong tab Hỗ trợ & Truyền thông (`comms-breakglass-sections.tsx`), giữ nội dung thông báo đọc/ghi đồng nhất qua `content || body`.
+- **BT-42 / BT-43 / BT-44 / BT-67 / BT-74 / BT-76 / BT-78:** Chuẩn hoá điều hướng Super Admin, modal `"Tất cả cảnh báo vận hành"`, disambiguation badge `"Khoá tạm (sai MK)"`, text hướng dẫn 6 nhóm, và `break-words max-w-[240px]` chống tràn tên tổ chức.
+
+

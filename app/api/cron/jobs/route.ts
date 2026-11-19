@@ -11,6 +11,7 @@ import { runDailySystemEmailHealthCheck } from "@/lib/super/health";
 import { pruneOldLoginHistory } from "@/lib/super/compliance";
 import { runAutoSnapshotsAndCleanup } from "@/lib/super/snapshots";
 import { runProactiveAlertCheckCron } from "@/lib/super/proactive-alerts";
+import { verifyCronSecret } from "@/lib/billing/crons";
 
 export async function POST(request: NextRequest) {
   return handleCron(request);
@@ -21,14 +22,7 @@ export async function GET(request: NextRequest) {
 }
 
 async function handleCron(request: NextRequest) {
-  const cronSecret = process.env.CRON_SECRET;
-  const authHeader = request.headers.get("authorization");
-  const providedSecret =
-    authHeader?.replace(/^Bearer\s+/i, "").trim() ||
-    request.nextUrl.searchParams.get("key");
-
-  // Require CRON_SECRET (Bearer token or ?key=) whenever configured
-  if (cronSecret && providedSecret !== cronSecret) {
+  if (!verifyCronSecret(request)) {
     return NextResponse.json(
       { error: { code: "UNAUTHORIZED", message: "Invalid or missing CRON_SECRET" } },
       { status: 401 }

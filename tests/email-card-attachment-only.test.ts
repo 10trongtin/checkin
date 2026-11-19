@@ -17,10 +17,19 @@ describe("Invitation card email attachment", () => {
     vi.unstubAllGlobals();
   });
 
-  it("includes the invitation card once as a PNG attachment, not inline", () => {
+  it("includes event info + minimalist attachment-only invitation PNG without inline image or 'Xem thiệp mời' CTA button", () => {
     const invitation = composeInvitationEmail(vars, card);
 
     expect(invitation.html).not.toContain("cid:invitation-preview");
+    expect(invitation.html).not.toContain("<img");
+    expect(invitation.html).not.toContain("Xem thiệp mời");
+    expect(invitation.html).not.toContain(vars.ticketUrl);
+    expect(invitation.text).not.toContain(vars.ticketUrl);
+    expect(invitation.html).toContain(vars.eventName);
+    expect(invitation.html).toContain(vars.eventDateTime);
+    expect(invitation.html).toContain(vars.eventLocation);
+    expect(invitation.html).toContain(vars.ticketCode);
+    expect(invitation.html).toContain("Thiep-moi-PCT-TEST01.png");
     expect(invitation.attachments).toHaveLength(1);
     expect(invitation.attachments[0]).toMatchObject({
       filename: "Thiep-moi-PCT-TEST01.png",

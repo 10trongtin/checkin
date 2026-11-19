@@ -1658,6 +1658,9 @@ export function BillingSalesSection({
                       }
                       className="w-full border border-slate-300 rounded-xl px-3 py-1.5 tabular-nums"
                     />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      0 = 1 người duyệt mọi mức (mặc định). Nhập số &gt; 0 để bật quy trình 2 người duyệt từ mức đó trở lên.
+                    </p>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">

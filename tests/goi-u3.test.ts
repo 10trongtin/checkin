@@ -18,6 +18,7 @@ import {
 import { POST as postEventIntegrationTestApi } from "@/app/api/admin/events/[id]/integration/test/route";
 import { POST as postRetryDeliveryApi } from "@/app/api/admin/integration-deliveries/[id]/retry/route";
 import { dispatchDataPush } from "@/lib/integrations/push";
+import { DEFAULT_CONSENT_TEXT_VERSION } from "@/lib/presets";
 import { processJob } from "@/lib/jobs/worker";
 import {
   getSystemSettings,
@@ -123,7 +124,7 @@ describe("GÓI U3 — Tích hợp đẩy dữ liệu (dataPushEnabled) & Cấu h
       companionsEnabled: false,
       allowDuplicatePhone: false,
       consentConfig: {
-        textVersion: "DRAFT-0.0",
+        textVersion: DEFAULT_CONSENT_TEXT_VERSION,
         purposes: [
           {
             purposeKey: "PRIVACY_POLICY",

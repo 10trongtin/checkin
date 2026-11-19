@@ -1,3 +1,5 @@
+import { DEFAULT_PRIVACY_VERSION } from "./legal";
+
 /**
  * System Presets & Default Configuration (§25.1, §25.2, §25.9, §25.11)
  *
@@ -38,7 +40,7 @@ export interface EventPresetConfig {
   };
 }
 
-export const DEFAULT_CONSENT_TEXT_VERSION = "DRAFT-0.0"; // Bản nháp chi tiết — chờ pháp chế duyệt (§22 mục 5, §25.9)
+export const DEFAULT_CONSENT_TEXT_VERSION = DEFAULT_PRIVACY_VERSION; // Bản hiện hành Staging — chờ pháp chế duyệt trước mở sự kiện Production (§22 mục 5, §25.9)
 export const DEFAULT_CONSENT_CHECKBOX_LABEL =
   "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư";
 

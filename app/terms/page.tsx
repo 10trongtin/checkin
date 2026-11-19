@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { DEFAULT_TERMS_VERSION } from "@/lib/legal";
 
-// Bản nháp Điều khoản sử dụng dịch vụ SaaS — cần Pháp chế duyệt trước khi bật mở bán công khai (§4.3).
+// Điều khoản sử dụng dịch vụ SaaS (§4.3).
 
 export const metadata: Metadata = {
   title: "Điều khoản sử dụng | Picity Check-in",
@@ -56,13 +57,16 @@ export default function TermsPage() {
           </p>
         </section>
 
-        <div className="pt-4 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
-          <Link href="/privacy" className="underline hover:text-slate-800">
-            Xem Chính sách quyền riêng tư
-          </Link>
-          <Link href="/trial" className="font-semibold text-blue-900 hover:underline">
-            Về trang đăng ký thử
-          </Link>
+        <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+          <span>Phiên bản {DEFAULT_TERMS_VERSION}</span>
+          <div className="flex items-center gap-4">
+            <Link href="/privacy" className="underline hover:text-slate-800">
+              Xem Chính sách quyền riêng tư
+            </Link>
+            <Link href="/trial" className="font-semibold text-blue-900 hover:underline">
+              Về trang đăng ký thử
+            </Link>
+          </div>
         </div>
       </div>
     </main>

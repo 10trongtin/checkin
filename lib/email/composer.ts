@@ -205,16 +205,8 @@ export function composeInvitationEmail(
 
   ${eventInfoTableHtml}
 
-  ${
-    resolvedVars.ticketUrl
-      ? `<div style="text-align: center; margin: 24px 0;">
-    <a href="{{ticketUrl}}" target="_blank" style="display: inline-block; background-color: #0A2969; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">Xem thiệp mời</a>
-  </div>`
-      : ""
-  }
-
   <p style="font-size: 13px; color: #64748b; background-color: #f1f5f9; padding: 12px; border-radius: 6px;">
-    <strong>Lưu ý:</strong> File thiệp mời gốc độ phân giải cao đã được đính kèm trực tiếp trong email này với tên file <code>Thiep-moi-{{ticketCode}}.png</code>. Quý khách có thể tải về điện thoại hoặc in ra giấy để đưa mã QR khi check-in ngay cả khi không có kết nối Internet tại quầy lễ tân.
+    <strong>Thiệp mời đính kèm:</strong> File ảnh thiệp mời của Quý khách (<code>Thiep-moi-{{ticketCode}}.png</code>) được đính kèm trực tiếp trong email này. Quý khách có thể tải về điện thoại hoặc in ra để xuất trình mã QR khi check-in.
   </p>
 
   <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
@@ -234,8 +226,7 @@ THÔNG TIN SỰ KIỆN:
 ${vars.timeSlotLabel ? `- Khung giờ: ${vars.timeSlotLabel}\n` : ""}- Địa điểm: ${vars.eventLocation}${resolvedMapUrl ? ` (Bản đồ: ${resolvedMapUrl})` : ""}
 - Mã vé cá nhân: ${ticketCode}
 - Hotline BTC: ${resolvedHotline}
-${vars.agencyName ? `- Sàn / Đơn vị: ${vars.agencyName}\n` : ""}${vars.plannedGuestCount ? `- Người đi cùng dự kiến: ${vars.plannedGuestCount}\n` : ""}- Hướng dẫn check-in: Vui lòng xuất trình mã QR trên thiệp tại quầy lễ tân khi tham dự.
-${vars.ticketUrl ? `\nLink xem thiệp trực tuyến: ${vars.ticketUrl}` : ""}
+${vars.agencyName ? `- Sàn / Đơn vị: ${vars.agencyName}\n` : ""}${vars.plannedGuestCount ? `- Người đi cùng dự kiến: ${vars.plannedGuestCount}\n` : ""}- Hướng dẫn check-in: Vui lòng xuất trình mã QR trên file thiệp đính kèm tại quầy lễ tân khi tham dự.
 
 File thiệp mời PNG đã được đính kèm trong thư: Thiep-moi-${ticketCode}.png.
 `.trim();

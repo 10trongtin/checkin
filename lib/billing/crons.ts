@@ -17,11 +17,15 @@ const HOUR_MS = 60 * 60 * 1000;
 
 export function verifyCronSecret(request: Request): boolean {
   const cronSecret = process.env.CRON_SECRET?.trim();
-  if (!cronSecret) return true;
+  if (!cronSecret) {
+    // Fail closed in production runtime if CRON_SECRET is missing; allow unauthenticated only in local test/dev mocks when unset
+    return process.env.NODE_ENV !== "production";
+  }
   const authHeader = request.headers.get("authorization") || "";
   const url = new URL(request.url);
   const keyParam = url.searchParams.get("key") || "";
-  const provided = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : keyParam.trim();
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const provided = bearerMatch ? bearerMatch[1].trim() : keyParam.trim();
   return provided === cronSecret;
 }
 

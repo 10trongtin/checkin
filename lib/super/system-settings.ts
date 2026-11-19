@@ -180,7 +180,7 @@ const DEFAULT_OPERATIONAL_DEFAULTS: SystemOperationalDefaults = {
   trialDays: 14,
   planPrices: {},
   eventTierPrices: [],
-  refundApprovalThreshold: 500000,
+  refundApprovalThreshold: 0,
   tierLimits: {},
   sellerInfo: null,
   disposableEmailDomains: [],

@@ -6,6 +6,7 @@ import {
   formatVietnamCompactDateTime,
 } from "@/lib/format/datetime";
 import { WizardExampleBar, WizardExampleBanner, FieldHelpButton } from "./wizard-example-bar";
+import { DEFAULT_CONSENT_TEXT_VERSION } from "@/lib/presets";
 
 export interface WizardAgency {
   id: string;
@@ -115,7 +116,7 @@ export function WizardStep2Setup({
   formConfig,
   setFormConfig,
   consentConfig = {
-    textVersion: "DRAFT-0.0",
+    textVersion: DEFAULT_CONSENT_TEXT_VERSION,
     checkboxLabel: "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư",
   },
   setConsentConfig,
@@ -1545,7 +1546,7 @@ export function WizardStep2Setup({
               Ô đồng ý dữ liệu cá nhân trên form (1 ô duy nhất, không tích sẵn, bắt buộc):
             </div>
             <span className="text-[10px] font-mono font-semibold text-slate-500">
-              Phiên bản: {consentConfig.textVersion || "DRAFT-0.0"}
+              Phiên bản: {consentConfig.textVersion || DEFAULT_CONSENT_TEXT_VERSION}
             </span>
           </div>
 
@@ -1568,7 +1569,7 @@ export function WizardStep2Setup({
               onChange={(e) => {
                 if (!setConsentConfig) return;
                 setConsentConfig({
-                  textVersion: consentConfig.textVersion || "DRAFT-0.0",
+                  textVersion: consentConfig.textVersion || DEFAULT_CONSENT_TEXT_VERSION,
                   checkboxLabel: e.target.value,
                 });
               }}

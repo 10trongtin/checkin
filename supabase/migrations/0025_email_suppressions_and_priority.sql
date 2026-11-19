@@ -44,3 +44,59 @@ ALTER TABLE public.system_email_logs
 
 CREATE INDEX IF NOT EXISTS system_email_logs_provider_msg_id_idx
   ON public.system_email_logs ("providerMessageId");
+
+-- 5. Mở rộng CHECK constraint của tenant_feature_grants để cho phép 'CUSTOM_EMAIL' (E.3 / §3.5)
+DO $$
+DECLARE
+  c record;
+BEGIN
+  FOR c IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'public.tenant_feature_grants'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) ILIKE '%feature%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.tenant_feature_grants DROP CONSTRAINT IF EXISTS %I;', c.conname);
+  END LOOP;
+
+  ALTER TABLE public.tenant_feature_grants
+    ADD CONSTRAINT tenant_feature_grants_feature_check
+    CHECK (feature IN ('WEBHOOK', 'EMBED', 'CUSTOM_EMAIL'));
+END $$;
+
+-- 6. RLS & Least-Privilege Grants cho email_suppressions
+ALTER TABLE public.email_suppressions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.email_suppressions FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.email_suppressions TO postgres;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'email_suppressions'
+      AND policyname = 'email_suppressions_tenant_isolation_policy'
+  ) THEN
+    CREATE POLICY email_suppressions_tenant_isolation_policy
+      ON public.email_suppressions
+      FOR ALL
+      USING (
+        current_user IN ('postgres', 'checkin_user', 'service_role')
+        OR "tenantId" IS NULL
+        OR "tenantId" = public.current_tenant_id()
+      )
+      WITH CHECK (
+        current_user IN ('postgres', 'checkin_user', 'service_role')
+        OR "tenantId" IS NULL
+        OR "tenantId" = public.current_tenant_id()
+      );
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'checkin_user') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON public.email_suppressions TO checkin_user;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'checkin_app') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON public.email_suppressions TO checkin_app;
+  END IF;
+END $$;

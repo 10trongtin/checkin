@@ -184,16 +184,46 @@ describe("Gói a — Nền billing (P2-17 + v2 lifecycle + static scans)", () =>
       ).maxRegistrationsPerEvent
     ).toBe(50);
 
-    // MANUAL Phase 1 tenant keeps plan limits even when billing is enabled
+    // MANUAL & INTERNAL Phase 1 tenants stay ACTIVE (never TRIAL) and keep plan limits even when billing is enabled
     expect(
       isSelfServeTenant({ plan: "STANDARD", registrationSource: "MANUAL", hasPaidSubscription: false })
     ).toBe(false);
+    expect(
+      getBillingStatus({
+        plan: "INTERNAL",
+        registrationSource: "MANUAL",
+        hasPaidSubscription: false,
+        planExpiresAt: "2026-11-25T00:00:00.000Z",
+      })
+    ).toBe("ACTIVE");
     expect(
       getEffectiveLimits(
         { plan: "STANDARD", registrationSource: "MANUAL", hasPaidSubscription: false },
         { billingEnabled: true }
       )
     ).toEqual(getDefaultLimitsForPlan("STANDARD"));
+
+    // Legacy Phase 1 catalogLimits (2000/10000) MUST NOT override v2 SaaS limits or Super Admin configuredTierLimits when billingEnabled=true
+    expect(
+      getEffectiveLimits(
+        {
+          plan: "STANDARD",
+          registrationSource: "SELF",
+          hasPaidSubscription: true,
+          planExpiresAt: "2026-11-25T00:00:00.000Z",
+        },
+        {
+          billingEnabled: true,
+          catalogLimits: { maxRegistrationsPerEvent: 2000, maxCustomDomainsPerEvent: 1 },
+          configuredTierLimits: { STANDARD: { maxRegistrationsPerEvent: 650 } },
+        }
+      )
+    ).toEqual({
+      maxOpenEvents: 5,
+      maxRegistrationsPerEvent: 650,
+      maxCustomDomainsPerEvent: 0,
+      maxUsers: 10,
+    });
   });
 
   it("planDisplayName maps all codes to Vietnamese buyer-facing labels", () => {

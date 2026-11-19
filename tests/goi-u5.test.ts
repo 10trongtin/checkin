@@ -6,7 +6,11 @@ import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
-import { EVENT_PRESETS, DEFAULT_CONSENT_CHECKBOX_LABEL } from "@/lib/presets";
+import {
+  EVENT_PRESETS,
+  DEFAULT_CONSENT_CHECKBOX_LABEL,
+  DEFAULT_CONSENT_TEXT_VERSION,
+} from "@/lib/presets";
 import {
   getPublicEventData,
   registerAttendee,
@@ -179,7 +183,7 @@ describe("GÓI U5 — Gộp 1 ô đồng ý PRIVACY_POLICY & Trang Chính sách 
     const pub = await getPublicEventData(eventSlug);
     expect(pub).not.toBeNull();
     expect(pub!.consentConfig).toEqual({
-      textVersion: "DRAFT-0.0",
+      textVersion: DEFAULT_CONSENT_TEXT_VERSION,
       checkboxLabel: DEFAULT_CONSENT_CHECKBOX_LABEL,
     });
     expect(pub!.consentPurposes).toHaveLength(1);
@@ -316,7 +320,7 @@ describe("GÓI U5 — Gộp 1 ô đồng ý PRIVACY_POLICY & Trang Chính sách 
     const guestA = listRes.items.find((i: any) => i.fullName === "Khách Có Ảnh");
     expect(guestA).toBeTruthy();
     expect(guestA?.primaryConsent?.purposeKey).toBe("PRIVACY_POLICY");
-    expect(guestA?.primaryConsent?.textVersion).toBe("DRAFT-0.0");
+    expect(guestA?.primaryConsent?.textVersion).toBe(DEFAULT_CONSENT_TEXT_VERSION);
     expect(guestA?.primaryConsent?.createdAt).toBeTruthy();
     expect(guestA?.primaryConsent?.ip).toBe("203.0.113.10");
     expect(guestA?.consentHistory).toHaveLength(1);
@@ -339,7 +343,7 @@ describe("GÓI U5 — Gộp 1 ô đồng ý PRIVACY_POLICY & Trang Chính sách 
 
     for (const preset of Object.values(EVENT_PRESETS)) {
       expect(preset.consentConfig).toEqual({
-        textVersion: "DRAFT-0.0",
+        textVersion: DEFAULT_CONSENT_TEXT_VERSION,
         checkboxLabel: DEFAULT_CONSENT_CHECKBOX_LABEL,
       });
     }

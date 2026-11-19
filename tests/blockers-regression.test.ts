@@ -10,7 +10,7 @@ import {
   formatVietnamCardDateTime,
   formatVietnamTimestamp,
 } from "@/lib/format/datetime";
-import { EVENT_PRESETS } from "@/lib/presets";
+import { DEFAULT_CONSENT_TEXT_VERSION, EVENT_PRESETS } from "@/lib/presets";
 import { getPublicEventData } from "@/lib/registration/service";
 import { createAdminEvent, updateAdminEvent, cloneAdminEvent } from "@/lib/admin/events";
 
@@ -72,7 +72,7 @@ describe("Blocker ★ Regression Checks", () => {
 
   it("includes single §25.9 privacy policy consent config in every event preset", () => {
     for (const preset of Object.values(EVENT_PRESETS)) {
-      expect(preset.consentConfig.textVersion).toBe("DRAFT-0.0");
+      expect(preset.consentConfig.textVersion).toBe(DEFAULT_CONSENT_TEXT_VERSION);
       expect(preset.consentConfig.checkboxLabel).toBe(
         "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư"
       );
@@ -95,7 +95,7 @@ describe("Blocker ★ Regression Checks", () => {
         ticketPrefix: "LGC",
         status: "OPEN",
         consentConfig: {
-          textVersion: "DRAFT-0.0",
+          textVersion: DEFAULT_CONSENT_TEXT_VERSION,
         },
       })
       .returning();

@@ -1,4 +1,4 @@
-import "dotenv/config";
+import { loadLocalEnvFiles } from "../lib/load-local-env";
 import { db } from "@/lib/db";
 import {
   tenants,
@@ -13,9 +13,10 @@ import { eq, and } from "drizzle-orm";
 import { createHash, randomBytes } from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { SYSTEM_INVITATION_TEMPLATES } from "@/lib/templates";
-import { DEFAULT_ATTENDEE_TYPES, EVENT_PRESETS } from "@/lib/presets";
+import { DEFAULT_ATTENDEE_TYPES, DEFAULT_CONSENT_TEXT_VERSION, EVENT_PRESETS } from "@/lib/presets";
 
 async function runSeed() {
+  loadLocalEnvFiles();
   console.log("============================================================");
   console.log("Picity Check-in Platform — Database Seeding (§22, §25)");
   console.log("============================================================");
@@ -276,7 +277,7 @@ async function runSeed() {
           allowedOrigins: [],
         },
         consentConfig: {
-          textVersion: "DRAFT-0.0", // Bản nháp chi tiết — chờ pháp chế duyệt, không dùng mở sự kiện thật (§22 mục 5, §25.9)
+          textVersion: DEFAULT_CONSENT_TEXT_VERSION, // chờ pháp chế duyệt trước mở sự kiện thật (§22 mục 5, §25.9)
           checkboxLabel: thamQuanPreset.consentConfig.checkboxLabel,
         },
         invitationConfig: {
@@ -305,7 +306,7 @@ async function runSeed() {
         slotsEnabled: thamQuanPreset.slotsEnabled,
         companionsEnabled: thamQuanPreset.companionsEnabled,
         consentConfig: {
-          textVersion: "DRAFT-0.0", // chờ pháp chế duyệt
+          textVersion: DEFAULT_CONSENT_TEXT_VERSION, // chờ pháp chế duyệt
           checkboxLabel: thamQuanPreset.consentConfig.checkboxLabel,
         },
         lcdConfig: {

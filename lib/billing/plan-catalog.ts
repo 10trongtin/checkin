@@ -110,6 +110,11 @@ export function getBillingStatus(
   tenant: BillingTenantInput,
   currentNow: Date = now()
 ): BillingStatus {
+  // Phase 1 MANUAL / INTERNAL tenants remain ACTIVE under manual arrangement and never show TRIAL badge (§2.6, §3.1, M9)
+  if (!isSelfServeTenant(tenant) && !tenant.hasPaidSubscription) {
+    return "ACTIVE";
+  }
+
   const hasPaid = Boolean(tenant.hasPaidSubscription);
   const expiresAt = parseBillingDate(tenant.planExpiresAt);
 
@@ -180,13 +185,15 @@ export function getEffectiveLimits(
       : "INTERNAL";
 
   let base: PlanLimits = SEED_PLAN_LIMITS[planCode];
+  // Legacy Phase 1 `plan_catalog` only acts as fallback for Phase 1 (!billingEnabled) or INTERNAL tenants,
+  // so stale rows (e.g., 2000/10000) never overwrite v2 SaaS limits or Super Admin `configuredTierLimits`.
+  if (options.catalogLimits && (!billingEnabled || planCode === "INTERNAL")) {
+    base = mergeLimits(base, options.catalogLimits);
+  }
   if (planCode === "STANDARD" && options.configuredTierLimits?.STANDARD) {
     base = mergeLimits(base, options.configuredTierLimits.STANDARD);
   } else if (planCode === "PREMIUM" && options.configuredTierLimits?.PREMIUM) {
     base = mergeLimits(base, options.configuredTierLimits.PREMIUM);
-  }
-  if (options.catalogLimits) {
-    base = mergeLimits(base, options.catalogLimits);
   }
 
   if (billingEnabled && isSelfServeTenant(tenant)) {

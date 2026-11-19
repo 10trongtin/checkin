@@ -12,7 +12,7 @@ import { renderRegistrationInvitationCard } from "@/lib/ticket/render-service";
 import { enqueueJob } from "@/lib/jobs/queue";
 import { sendRegistrationEmail } from "@/lib/email/service";
 import { getSuppressedEmailSetForTenant, normalizeEmailAddress } from "@/lib/email/suppressions";
-import { DEFAULT_CONSENT_PURPOSES } from "@/lib/presets";
+import { DEFAULT_CONSENT_PURPOSES, DEFAULT_CONSENT_TEXT_VERSION } from "@/lib/presets";
 import { hashConsentText, normalizePhone } from "@/lib/registration/validation";
 import { lcdBus } from "@/lib/lcd/events";
 
@@ -421,7 +421,7 @@ export async function listEventRegistrations(params: {
           id: reg.id,
           purposeKey: "PRIVACY_POLICY" as const,
           granted: true,
-          textVersion: "DRAFT-0.0",
+          textVersion: DEFAULT_CONSENT_TEXT_VERSION,
           source: reg.registrationSource,
           ip: reg.sourceIp || null,
           createdAt: reg.createdAt,
@@ -1063,7 +1063,7 @@ export async function withdrawRegistrationConsent(params: {
     .limit(1);
 
   const defaultPurpose = DEFAULT_CONSENT_PURPOSES[0];
-  const textVersion = previousRow?.textVersion || "DRAFT-0.0";
+  const textVersion = previousRow?.textVersion || DEFAULT_CONSENT_TEXT_VERSION;
   const textHash =
     previousRow?.textHash || hashConsentText(defaultPurpose?.label || purposeKey);
 

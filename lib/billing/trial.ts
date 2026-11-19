@@ -21,6 +21,7 @@ import { ensureSupabaseAuthUser } from "@/lib/auth/emails";
 import { logAudit } from "@/lib/audit/log";
 import { slugify } from "@/lib/admin/events";
 import { DEFAULT_ATTENDEE_TYPES, EVENT_PRESETS } from "@/lib/presets";
+import { DEFAULT_PRIVACY_VERSION, DEFAULT_TERMS_VERSION } from "@/lib/legal";
 import type { SendEmailOptions, SendEmailResult, EmailSettingsResolved } from "@/lib/email/types";
 
 export const TRIAL_SIGNUP_GENERIC_MESSAGE =
@@ -417,8 +418,8 @@ export async function submitTrialSignup(input: SubmitTrialSignupInput): Promise<
       utmMedium,
       utmCampaign,
       resendCount: 0,
-      termsVersion: "DRAFT-0.0",
-      privacyVersion: "DRAFT-0.0",
+      termsVersion: DEFAULT_TERMS_VERSION,
+      privacyVersion: DEFAULT_PRIVACY_VERSION,
       consentedAt: currentIso,
       createdAt: currentIso,
       updatedAt: currentIso,

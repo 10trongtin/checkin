@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { DEFAULT_PRIVACY_VERSION } from "@/lib/legal";
 
-// Bản nháp chi tiết Chính sách quyền riêng tư — chờ pháp chế của chủ dữ liệu duyệt trước khi mở sự kiện đầu tiên (§25.9, §22 mục 5, F.7).
-// Không hiển thị chữ "nháp" ra giao diện công khai của khách tham dự.
+// Chính sách quyền riêng tư (§25.9, §22 mục 5, F.7).
+// Không hiển thị chữ "bản nháp" hay "chờ pháp chế duyệt" ra giao diện công khai của khách tham dự.
 
 export const metadata: Metadata = {
   title: "Chính sách quyền riêng tư | Picity Check-in",
@@ -252,7 +253,10 @@ export default function PrivacyPolicyPage() {
         </section>
 
         <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-          <span>Áp dụng theo Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 &amp; NĐ 356/2025/NĐ-CP</span>
+          <span>
+            Phiên bản {DEFAULT_PRIVACY_VERSION} · Áp dụng theo Luật Bảo vệ dữ liệu cá nhân số
+            91/2025/QH15 &amp; NĐ 356/2025/NĐ-CP
+          </span>
           <Link
             href="/"
             className="inline-flex items-center font-bold hover:underline"

@@ -30,6 +30,7 @@ import {
   getSystemTemplateByKey,
   normalizeCustomInvitationLayout,
 } from "@/lib/templates";
+import { DEFAULT_CONSENT_TEXT_VERSION } from "@/lib/presets";
 
 interface AgendaItem {
   time: string;
@@ -187,7 +188,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
     textVersion: string;
     checkboxLabel: string;
   }>({
-    textVersion: "DRAFT-0.0",
+    textVersion: DEFAULT_CONSENT_TEXT_VERSION,
     checkboxLabel: "Tôi đã đọc và đồng ý với Chính sách quyền riêng tư",
   });
   const [confirmImportLater, setConfirmImportLater] = useState(false);
@@ -438,7 +439,7 @@ export function EventWizard({ initialEventId, initialStep }: EventWizardProps) {
       textVersion:
         typeof rawConsentCfg.textVersion === "string" && rawConsentCfg.textVersion.trim()
           ? rawConsentCfg.textVersion.trim()
-          : "DRAFT-0.0",
+          : DEFAULT_CONSENT_TEXT_VERSION,
       checkboxLabel:
         typeof rawConsentCfg.checkboxLabel === "string" && rawConsentCfg.checkboxLabel.trim()
           ? rawConsentCfg.checkboxLabel.trim()

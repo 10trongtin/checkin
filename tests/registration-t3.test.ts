@@ -15,6 +15,7 @@ import {
   stripHtml,
 } from "@/lib/registration/validation";
 import { validateImageBuffer } from "@/lib/storage";
+import { DEFAULT_CONSENT_TEXT_VERSION } from "@/lib/presets";
 
 describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §26)", () => {
   const tenantId = "30000000-0000-0000-0000-000000000003";
@@ -898,7 +899,7 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
         expect(consentRows).toHaveLength(1);
         expect(consentRows[0].purposeKey).toBe("PRIVACY_POLICY");
         expect(consentRows[0].granted).toBe(true);
-        expect(consentRows[0].textVersion).toBe("DRAFT-0.0");
+        expect(consentRows[0].textVersion).toBe(DEFAULT_CONSENT_TEXT_VERSION);
       }
     });
   });

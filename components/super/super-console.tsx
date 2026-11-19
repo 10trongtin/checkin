@@ -1510,6 +1510,9 @@ export function SuperConsole({
           {/* TAB 2: TENANTS LIST (API #21) */}
           {activeTab === "tenants" && (
             <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-900">2. Quản lý khách thuê</h2>
+              </div>
               {/* Segmented 7-KPI Ribbon — single hairline container, active indicator */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
                 <button
@@ -1926,7 +1929,7 @@ export function SuperConsole({
                                   <Link
                                     href={`/super/tenants/${t.id}`}
                                     title={t.name}
-                                    className="font-semibold text-[#0A2969] hover:underline line-clamp-2 text-[13px] leading-snug max-w-[220px]"
+                                    className="font-semibold text-[#0A2969] hover:underline break-words max-w-[240px] block text-[13px] leading-snug"
                                   >
                                     {t.name}
                                   </Link>

@@ -2374,7 +2374,9 @@ Quy tắc chung cho mọi trạng thái: mỗi trạng thái chỉ trả lời 3
 >
 > Ba phần của §19 liên kết chặt với nhau: branding đã phân giải (§19.3) là đầu vào của cả mẫu thiệp (§19.2) và landing (§19.4); mẫu thiệp quyết định file PNG mà email phải đính kèm (§19.1); landing là nơi sale nhìn thấy branding và đăng ký trước khi nhận thiệp đó.
 
-### 19.1. Email thiệp mời — phần chữ + file đính kèm thật + ảnh xem trước inline (chốt cứng)
+### 19.1. Email thiệp mời — phần chữ tối giản + file đính kèm thật PNG (cập nhật 2026-11-19)
+
+> **Quyết định chốt 2026-11-19 (GHI ĐÈ quy tắc ảnh inline & nút Xem thiệp cũ):** Theo chốt tối giản của dự án, email `INVITATION` (và test email Wizard bước 3) chỉ gồm **2 thành phần**: (1) bảng thông tin sự kiện chi tiết trong thân email + hướng dẫn check-in, và (2) **1 file thiệp PNG đính kèm thật** (`Thiep-moi-<ticketCode>.png`). **Không** nhúng ảnh xem trước inline (`cid:invitation-preview`) và **không** hiển thị nút/link `"Xem thiệp mời"` trong thân email `INVITATION`. (`DECISIONS-LOG.md` mục 7/18).
 
 Đây là quy tắc chốt cho §8.3/§8.4, nhắc lại ở đây để không ai triển khai email chỉ-có-link:
 

@@ -8,6 +8,7 @@ import { generateTicketCode } from "@/lib/ticket/code";
 import { broadcastLcdWelcome, LcdWelcomeMessage } from "@/lib/lcd/events";
 import { getSignedAvatarUrl } from "@/lib/storage";
 import { dispatchDataPush } from "@/lib/integrations/push";
+import { DEFAULT_CONSENT_TEXT_VERSION } from "@/lib/presets";
 import { getEffectiveEventDomainInfo } from "@/lib/saas/domains";
 import { getEffectiveEventCapacity } from "@/lib/saas/limits";
 import {
@@ -781,7 +782,7 @@ export async function walkInRegisterAndCheckIn(input: WalkInRegistrationInput): 
   const textVersion =
     typeof rawConsentConfig.textVersion === "string" && rawConsentConfig.textVersion.trim()
       ? rawConsentConfig.textVersion.trim()
-      : "DRAFT-0.0";
+      : DEFAULT_CONSENT_TEXT_VERSION;
   await db.insert(schema.registrationConsents).values({
     tenantId: event.tenantId,
     registrationId: reg.id,

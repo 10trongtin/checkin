@@ -1191,6 +1191,17 @@ describe("Phase 2 Batch 2 — Gói d (Quản lý + Super Admin Nhóm 11 + Cron +
         validUntil: "2026-12-30T16:59:59.000Z",
         paidAt: "2026-11-18T08:30:00.000Z",
         createdAt: "2026-11-18T08:30:00.000Z",
+      },
+      {
+        id: "ord-one-approver",
+        tenantId: t.id,
+        kind: "SUBSCRIPTION",
+        orderDisplayCode: "PICITY-20261118-0202",
+        amountVnd: 600000,
+        paidAmount: 600000,
+        status: "PAID",
+        paidAt: "2026-11-18T08:40:00.000Z",
+        createdAt: "2026-11-18T08:40:00.000Z",
       }
     );
     mockState.subscriptions.push({
@@ -1203,6 +1214,34 @@ describe("Phase 2 Batch 2 — Gói d (Quản lý + Super Admin Nhóm 11 + Cron +
       orderId: "ord-big",
       status: "ACTIVE",
     });
+
+    // Step 0: Verify 1-approver mode when refundApprovalThreshold = 0 (Decision #12, 2026-11-19)
+    await superSettingsPatch(
+      new NextRequest("http://localhost/api/super/billing/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ refundApprovalThreshold: 0 }),
+      })
+    );
+    const reqOneApproverRes = await superRefundsPost(
+      new NextRequest("http://localhost/api/super/billing/refunds", {
+        method: "POST",
+        body: JSON.stringify({
+          orderId: "ord-one-approver",
+          amountVnd: 600000,
+          reason: "Kiểm tra mặc định 1 người duyệt",
+        }),
+      })
+    );
+    expect(reqOneApproverRes.status).toBe(201);
+    const singleRef = (await reqOneApproverRes.json()).refund;
+    const oneApproveOk = await superRefundDecisionPost(
+      new NextRequest(`http://localhost/api/super/billing/refunds/${singleRef.id}/decision`, {
+        method: "POST",
+        body: JSON.stringify({ decision: "APPROVE" }),
+      }),
+      { params: Promise.resolve({ id: singleRef.id }) }
+    );
+    expect(oneApproveOk.status).toBe(200);
 
     // Configure threshold dynamically via Super Admin API (990k >= 750k -> dual approval required)
     const setRes = await superSettingsPatch(
@@ -1321,7 +1360,8 @@ describe("Phase 2 Batch 2 — Gói d (Quản lý + Super Admin Nhóm 11 + Cron +
     const listRefRes = await superRefundsGet(new NextRequest("http://localhost/api/super/billing/refunds"));
     expect(listRefRes.status).toBe(200);
     const listRefJson = await listRefRes.json();
-    expect(listRefJson.refunds[0].evidenceSignedUrl).toContain("https://signed.mock/");
+    const completedBig = listRefJson.refunds.find((r: any) => r.orderId === "ord-big");
+    expect(completedBig?.evidenceSignedUrl).toContain("https://signed.mock/");
     expect(listRefJson.singleAdminWarning).toBe(false);
   });
 

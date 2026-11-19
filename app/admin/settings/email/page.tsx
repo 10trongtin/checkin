@@ -496,7 +496,7 @@ export default function AdminEmailSettingsPage() {
                 ? "Mức 2 · Tên miền riêng sẵn sàng"
                 : settings?.systemFallbackActive
                 ? "Mức 1 · Mặc định hệ thống"
-                : `Máy chủ gửi thư riêng (${settings?.providerType || "SMTP"})`}
+                : "Máy chủ gửi thư riêng của tổ chức"}
             </span>
           </div>
           <p className="text-xs text-slate-700 mt-1 leading-relaxed">
@@ -510,9 +510,7 @@ export default function AdminEmailSettingsPage() {
               ? "Tổ chức đang sử dụng hạ tầng gửi email mặc định của hệ thống (địa chỉ gửi: " +
                 (settings?.effectiveFromEmail || fromEmail) +
                 "). Các sự kiện thuộc tổ chức đều dùng chung cấu hình này."
-              : "Tổ chức đang gửi email qua máy chủ gửi thư riêng đã cấu hình (dịch vụ gửi email ngoài " +
-                (settings?.providerType || "SMTP") +
-                " · " +
+              : "Tổ chức đang gửi email qua máy chủ gửi thư riêng đã cấu hình (" +
                 (settings?.effectiveFromEmail || fromEmail) +
                 ") áp dụng chung cho mọi sự kiện của tổ chức."}
           </p>
@@ -1050,7 +1048,7 @@ export default function AdminEmailSettingsPage() {
             <p className="text-[11px] leading-relaxed">
               SMTP / ESP là dịch vụ máy chủ gửi email riêng do tổ chức tự kết nối. Bạn không cần
               cài đặt mục này vì hệ thống đã lo sẵn việc gửi thư mặc định. Nếu bộ phận kỹ thuật cần
-              tự kết nối tài khoản gửi thư riêng (Brevo / SMTP / Resend), vui lòng liên hệ Quản trị
+              tự kết nối tài khoản gửi thư riêng, vui lòng liên hệ Quản trị
               hệ thống nền tảng để bật quyền.
             </p>
           </div>
