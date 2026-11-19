@@ -84,6 +84,7 @@ export interface AdminEmailSettingsView {
   systemFallbackActive: boolean;
   effectiveFromEmail: string;
   domainEmailConfigs: DomainEmailConfigView[];
+  previewDnsRecords: DomainEmailDnsRecord[];
 }
 
 export interface UpdateEmailSettingsInput {
@@ -334,6 +335,7 @@ export async function getTenantEmailSettings(
     systemFallbackActive,
     effectiveFromEmail,
     domainEmailConfigs,
+    previewDnsRecords: buildEmailDnsInstructions(""),
   };
 }
 

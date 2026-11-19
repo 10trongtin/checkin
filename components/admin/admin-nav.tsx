@@ -43,7 +43,7 @@ export const ADMIN_NAV_ITEMS: readonly NavMainItem[] = [
       { href: "/admin/billing", label: "Gói & Nâng cấp" },
       { href: "/admin/audit-logs", label: "Nhật ký hoạt động" },
       { href: "/admin/guide", label: "Hướng dẫn nhanh" },
-      { href: "/admin/settings#domains", label: "Tên miền riêng" },
+      { href: "/admin/settings/domains", label: "Tên miền riêng" },
       { href: "/admin/settings#embed", label: "Nhúng vào website" },
     ],
   },
@@ -333,9 +333,6 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
   };
 
   const resolveSubHref = (rawHref: string): string => {
-    if (rawHref === "/admin/settings#domains") {
-      return latestEventId ? `/admin/events/${latestEventId}/domains` : "/admin/settings";
-    }
     if (rawHref === "/admin/settings#embed") {
       return latestEventId ? `/admin/events/${latestEventId}/embed` : "/admin/settings";
     }
@@ -390,6 +387,11 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
     if (pathname.startsWith("/admin/settings/email")) {
       items.push({ label: "Cài đặt", href: "/admin/settings" });
       items.push({ label: "Tích hợp Email", href: "/admin/settings/email" });
+      return items;
+    }
+    if (pathname.startsWith("/admin/settings/domains")) {
+      items.push({ label: "Cài đặt", href: "/admin/settings" });
+      items.push({ label: "Tên miền riêng", href: "/admin/settings/domains" });
       return items;
     }
     if (pathname.startsWith("/admin/billing")) {
@@ -510,7 +512,7 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
                       const targetHref = resolveSubHref(sub.href);
                       const subActive =
                         pathname === targetHref ||
-                        (sub.href === "/admin/settings#domains" && pathname.includes("/domains")) ||
+                        (sub.href === "/admin/settings/domains" && pathname.includes("/domains")) ||
                         (sub.href === "/admin/settings#embed" && pathname.includes("/embed"));
                       return (
                         <Link

@@ -1,6 +1,6 @@
 import dns from "node:dns/promises";
 import { randomBytes } from "crypto";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { logAudit } from "@/lib/audit/log";
@@ -712,7 +712,7 @@ export async function listEventDomains(tenantId: string, eventId: string, fallba
     throw createDomainError("Sự kiện không tồn tại", 404, "EVENT_NOT_FOUND");
   }
 
-  const [effective, rows, planInfo, tenantEvents] = await Promise.all([
+  const [effective, rows, planInfo, tenantEventsRaw, domainCountRows] = await Promise.all([
     getEffectiveEventDomainInfo(event.id, event.slug, fallbackBaseUrl),
     db
       .select()
@@ -736,9 +736,33 @@ export async function listEventDomains(tenantId: string, eventId: string, fallba
       .where(and(eq(schema.events.tenantId, tenantId), ne(schema.events.status, "DELETED")))
       .orderBy(desc(schema.events.createdAt))
       .limit(50),
+    db
+      .select({
+        eventId: schema.eventDomains.eventId,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(schema.eventDomains)
+      .where(
+        and(
+          eq(schema.eventDomains.tenantId, tenantId),
+          ne(schema.eventDomains.status, "DISABLED")
+        )
+      )
+      .groupBy(schema.eventDomains.eventId),
   ]);
 
+  const domainCountByEvent = new Map<string, number>();
+  for (const dc of domainCountRows) {
+    domainCountByEvent.set(dc.eventId, Number(dc.count) || 0);
+  }
+  const tenantEvents = tenantEventsRaw.map((ev) => ({
+    ...ev,
+    domainCount: domainCountByEvent.get(ev.id) ?? 0,
+  }));
+
   const maxPerEvent = planInfo.limits.maxCustomDomainsPerEvent;
+  const disabledBySuperAdmin =
+    !planInfo.allowCustomDomains || !planInfo.featureFlags.customDomainsEnabled;
   const rootOrBase = getSaasRootDomain() || normalizeHost(fallbackBaseUrl || getAppPathBaseUrl(fallbackBaseUrl));
 
   return {
@@ -750,6 +774,7 @@ export async function listEventDomains(tenantId: string, eventId: string, fallba
     txtPrefix: getDomainTxtPrefix(),
     limits: {
       customDomainsEnabled: maxPerEvent > 0,
+      disabledBySuperAdmin,
       maxCustomDomainsPerEvent: Number.isFinite(maxPerEvent) ? maxPerEvent : null,
       currentCount: rows.length,
     },

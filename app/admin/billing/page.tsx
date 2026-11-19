@@ -102,7 +102,7 @@ export default function TenantBillingPage() {
             <p data-testid="billing-powered-by-benefit" className="text-xs text-slate-600">
               {sub.poweredBy.visible ? (
                 <>
-                  Thiệp, vé và màn hình chào đang hiển thị{" "}
+                  Thiệp, vé và màn chào sự kiện đang hiển thị{" "}
                   <strong className="text-slate-900">&ldquo;{sub.poweredBy.text}&rdquo;</strong> —{" "}
                   <span className="font-semibold text-[#0A2969]">
                     Nâng cấp gói tháng/năm để {sub.poweredBy.removalBenefitLabel.toLowerCase()}.
@@ -110,7 +110,7 @@ export default function TenantBillingPage() {
                 </>
               ) : (
                 <span className="text-emerald-700 font-semibold">
-                  ✓ Đã {sub.poweredBy.removalBenefitLabel.toLowerCase()} trên thiệp mời, trang vé và LCD.
+                  ✓ Đã {sub.poweredBy.removalBenefitLabel.toLowerCase()} trên thiệp mời, trang vé và màn chào sự kiện.
                 </span>
               )}
             </p>
@@ -196,17 +196,53 @@ export default function TenantBillingPage() {
 
         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
           <div className="text-slate-500 font-semibold">Quyền tính năng nâng cao</div>
-          <ul className="space-y-1 text-[11px] text-slate-700">
-            <li>• Tên miền riêng: {sub.limits.maxCustomDomainsPerEvent ?? "Không giới hạn"} / sự kiện</li>
-            <li>• Nhúng form website: {sub.features.websiteForm ? "Có" : "Theo gói Nâng cao"}</li>
-            <li>• Đẩy dữ liệu Webhook: {sub.features.dataPush ? "Có" : "Theo gói Nâng cao"}</li>
+          <ul className="space-y-1.5 text-[11px] text-slate-700">
+            {sub.limits.maxCustomDomainsPerEvent === 0 ? (
+              <li data-testid="billing-custom-domain-locked" className="space-y-1.5">
+                <div className="text-slate-600 leading-snug">
+                  <span aria-hidden="true">🔒</span>{" "}
+                  Tên miền riêng: <strong>0 / sự kiện</strong> — Gói hiện tại chưa hỗ trợ gắn tên miền riêng cho sự kiện.
+                </div>
+                <Link
+                  href={pricing?.plans?.length > 0 ? "#upgrade-plans" : "/checkout"}
+                  data-testid="billing-custom-domain-upgrade-cta"
+                  className="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold text-white"
+                  style={{ backgroundColor: "#0A2969" }}
+                >
+                  Nâng cấp để dùng
+                </Link>
+              </li>
+            ) : (
+              <li data-testid="billing-custom-domain-quota">
+                • Tên miền riêng: {sub.limits.maxCustomDomainsPerEvent ?? "Không giới hạn"} / sự kiện
+              </li>
+            )}
+            <li>
+              • Nhúng form vào website của bạn:{" "}
+              {sub.features.websiteForm ? (
+                "Có"
+              ) : (
+                <span className="text-slate-500">🔒 Theo gói Nâng cao</span>
+              )}
+            </li>
+            <li>
+              • Đẩy dữ liệu đăng ký sang bảng tính / hệ thống khác:{" "}
+              {sub.features.dataPush ? (
+                "Có"
+              ) : (
+                <span className="text-slate-500">🔒 Theo gói Nâng cao</span>
+              )}
+            </li>
           </ul>
         </div>
       </div>
 
       {/* Paid Plan Comparison Strip (no cancel/downgrade button §7.4) */}
       {pricing?.plans?.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        <div
+          id="upgrade-plans"
+          className="scroll-mt-24 bg-white rounded-2xl border border-slate-200 p-5 space-y-4"
+        >
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900">Nâng cấp gói dịch vụ</h2>
             <span className="text-[11px] text-slate-500">
@@ -239,6 +275,23 @@ export default function TenantBillingPage() {
                   <div className="text-[11px] text-slate-600">
                     {p.maxOpenEvents} sự kiện đang mở • {p.maxRegsPerEvent.toLocaleString("vi-VN")} khách/sự kiện •{" "}
                     {p.maxAccounts} thành viên • {sub.poweredBy?.removalBenefitLabel}
+                  </div>
+                  <div
+                    data-testid={`plan-card-custom-domains-${idx}`}
+                    className="text-[11px] font-semibold text-slate-700"
+                  >
+                    Tên miền riêng:{" "}
+                    <span
+                      className={
+                        p.maxCustomDomains > 0
+                          ? "text-emerald-700 font-bold"
+                          : "text-slate-600"
+                      }
+                    >
+                      {p.maxCustomDomains != null
+                        ? `${p.maxCustomDomains} / sự kiện`
+                        : "Không giới hạn"}
+                    </span>
                   </div>
                 </div>
                 <div className="flex gap-2">

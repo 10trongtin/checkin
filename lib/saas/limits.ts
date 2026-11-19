@@ -90,6 +90,7 @@ export async function getTenantPlanLimits(tenantId: string): Promise<{
   planKey: string;
   limits: PlanLimits;
   featureFlags: TenantFeatureFlags;
+  allowCustomDomains: boolean;
   billingStatus: BillingStatus;
   hasPaidSubscription: boolean;
   activeGrants: GrantableFeature[];
@@ -116,6 +117,7 @@ export async function getTenantPlanLimits(tenantId: string): Promise<{
       planKey: "INTERNAL",
       limits: getDefaultLimitsForPlan("INTERNAL"),
       featureFlags: DEFAULT_FEATURE_FLAGS,
+      allowCustomDomains: true,
       billingStatus: "ACTIVE",
       hasPaidSubscription: true,
       activeGrants: [],
@@ -217,6 +219,7 @@ export async function getTenantPlanLimits(tenantId: string): Promise<{
     planKey: effectivePlanKey,
     limits,
     featureFlags,
+    allowCustomDomains: t.allowCustomDomains !== false,
     billingStatus,
     hasPaidSubscription,
     activeGrants: grantRows

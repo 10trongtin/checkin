@@ -3,6 +3,10 @@
 import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import {
+  formatEventDomainOptionLabel,
+  resolveDomainAddFormState,
+} from "@/lib/admin/mail-domain-ui";
 
 interface DomainItem {
   id: string;
@@ -57,6 +61,7 @@ interface DomainsResponse {
   txtPrefix: string;
   limits?: {
     customDomainsEnabled: boolean;
+    disabledBySuperAdmin?: boolean;
     maxCustomDomainsPerEvent: number | null;
     currentCount: number;
   };
@@ -64,6 +69,7 @@ interface DomainsResponse {
     id: string;
     name: string;
     status: string;
+    domainCount?: number;
   }>;
   domains: DomainItem[];
 }
@@ -167,7 +173,7 @@ export default function EventDomainsPage() {
   async function handleAddDomain(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = newHostname.trim();
-    if (!cleaned) return;
+    if (!cleaned || addFormState.formDisabled) return;
     try {
       setAdding(true);
       setError(null);
@@ -294,13 +300,84 @@ export default function EventDomainsPage() {
 
   const saasEnabled = data.saasEnabled !== false;
   const customDomainsEnabled = data.limits?.customDomainsEnabled !== false;
+  const disabledBySuperAdmin = Boolean(data.limits?.disabledBySuperAdmin);
   const maxDomains = data.limits?.maxCustomDomainsPerEvent ?? null;
   const currentCount = data.limits?.currentCount ?? data.domains.length;
-  const atPlanLimit = maxDomains !== null && currentCount >= maxDomains;
+  const addFormState = resolveDomainAddFormState({
+    saasEnabled,
+    customDomainsEnabled,
+    disabledBySuperAdmin,
+    maxDomains,
+    currentCount,
+  });
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
-      {/* Header + Breadcrumb + Event Switcher */}
+      {/* M2: Event Selector Bar right at the top so user always knows which event is being configured */}
+      <div
+        data-testid="domain-event-selector"
+        className="bg-white rounded-2xl border border-slate-200 px-4 py-3.5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3"
+      >
+        <div className="min-w-0 space-y-0.5">
+          <div className="text-[11px] font-semibold text-slate-500">
+            Sự kiện đang cấu hình tên miền riêng
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-bold text-slate-900 break-words">
+              {data.event.name}
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-slate-100 text-slate-700 border-slate-200">
+              {data.event.status}
+            </span>
+            {maxDomains !== null && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-blue-50 text-[#0A2969] border-blue-200 tabular-nums">
+                {currentCount}/{maxDomains} tên miền
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {data.tenantEvents && data.tenantEvents.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="domain-event-switcher"
+                className="text-[11px] font-semibold text-slate-600 whitespace-nowrap"
+              >
+                Đổi sự kiện:
+              </label>
+              <select
+                id="domain-event-switcher"
+                aria-label="Chọn sự kiện cần cấu hình tên miền"
+                value={eventId}
+                disabled={data.tenantEvents.length <= 1}
+                onChange={(e) => {
+                  if (e.target.value && e.target.value !== eventId) {
+                    router.push(`/admin/events/${e.target.value}/domains`);
+                  }
+                }}
+                className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-800 max-w-[280px] disabled:bg-slate-50 disabled:text-slate-500"
+              >
+                {data.tenantEvents.map((ev) => (
+                  <option key={ev.id} value={ev.id}>
+                    {formatEventDomainOptionLabel(ev, maxDomains)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {data.tenantEvents && data.tenantEvents.length > 1 && (
+            <Link
+              href="/admin/settings/domains"
+              className="px-3 py-2 rounded-xl text-[11px] font-bold border border-slate-200 text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            >
+              Tất cả sự kiện
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {/* Header + Breadcrumb */}
       <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-200">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -324,27 +401,9 @@ export default function EventDomainsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {data.tenantEvents && data.tenantEvents.length > 1 && (
-            <select
-              aria-label="Chọn sự kiện cần cấu hình tên miền"
-              value={eventId}
-              onChange={(e) => {
-                if (e.target.value && e.target.value !== eventId) {
-                  router.push(`/admin/events/${e.target.value}/domains`);
-                }
-              }}
-              className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-800 max-w-[220px]"
-            >
-              {data.tenantEvents.map((ev) => (
-                <option key={ev.id} value={ev.id}>
-                  Sự kiện: {ev.name}
-                </option>
-              ))}
-            </select>
-          )}
-
           <Link
-            href="/admin/settings/email"
+            href="/admin/settings/email#custom-domain-email"
+            data-testid="domain-email-shortcut"
             className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-800 hover:bg-slate-200 whitespace-nowrap"
           >
             ✉️ Email tên miền riêng
@@ -434,29 +493,37 @@ export default function EventDomainsPage() {
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1">
             <div className="font-bold text-[#0A2969]">Bước 2 · Gửi tin nhắn cho IT</div>
             <p className="text-[11px] text-slate-600 leading-relaxed">
-              Bấm <strong>Sao chép gửi IT</strong> để gửi 2 dòng cấu hình sẵn có cho bộ phận
-              quản lý tên miền của công ty.
+              Bấm <strong>Sao chép gửi IT</strong> để gửi 2 dòng cấu hình trỏ tên miền web (CNAME + mã xác minh TXT). Email gửi đi cần thêm 3 dòng xác thực riêng ở trang{" "}
+              <Link
+                href="/admin/settings/email#custom-domain-email"
+                className="font-semibold text-[#0A2969] underline"
+              >
+                Tích hợp Email
+              </Link>
+              .
             </p>
           </div>
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1">
             <div className="font-bold text-[#0A2969]">Bước 3 · Tự động kiểm tra</div>
             <p className="text-[11px] text-slate-600 leading-relaxed">
-              Sau khi IT thêm xong (thường mất 15 phút – 2 giờ cập nhật mạng), hệ thống tự kiểm
-              tra mỗi 30 giây tới khi xong bảo mật.
+              Sau khi IT thêm xong (thường mất 15 phút tới 24 giờ để mạng cập nhật), hệ thống tự kiểm
+              tra mỗi 30 giây khi bạn mở trang này (và tự kiểm tra định kỳ theo lịch hệ thống) cho tới
+              khi xong bảo mật.
             </p>
           </div>
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1">
             <div className="font-bold text-[#0A2969]">Bước 4 · Đặt làm link chính</div>
             <p className="text-[11px] text-slate-600 leading-relaxed">
               Khi thấy nhãn <strong>Đã sẵn sàng</strong>, bấm <strong>Đặt làm link chính</strong>{" "}
-              để các thiệp mời và mã QR mới dùng tên miền này.
+              (nghĩa là trang đăng ký, thiệp mời và mã QR tạo mới sẽ ưu tiên dùng tên miền này; link
+              mặc định cũ vẫn mở được song song).
             </p>
           </div>
         </div>
       </div>
 
-      {/* Add Domain Form (Guarded by SaaS / Plan Limits) */}
-      {!saasEnabled ? (
+      {/* Add Domain Form (Guarded by SaaS / Plan Limits — M1 keeps form visible & disabled at limit) */}
+      {addFormState.mode === "SAAS_DISABLED" ? (
         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 text-xs text-amber-950 space-y-1">
           <div className="font-bold">Tính năng tên miền riêng chưa bật trên môi trường này</div>
           <p className="text-[11px] leading-relaxed">
@@ -464,34 +531,50 @@ export default function EventDomainsPage() {
             riêng cho từng sự kiện. Liên hệ quản trị hệ thống nếu cần bật chế độ đa tên miền.
           </p>
         </div>
-      ) : !customDomainsEnabled ? (
+      ) : addFormState.mode === "DISABLED_BY_SUPER_ADMIN" ? (
         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 text-xs text-amber-950 space-y-1">
-          <div className="font-bold">Gói dịch vụ hiện tại chưa hỗ trợ Tên miền riêng</div>
+          <div className="font-bold">Quyền thêm tên miền riêng đang tạm tắt cho tổ chức này</div>
           <p className="text-[11px] leading-relaxed">
-            Tổ chức của bạn hiện chưa được mở quyền gắn tên miền riêng cho sự kiện (link mặc định
-            vẫn sử dụng bình thường). Vui lòng liên hệ quản trị nền tảng để nâng cấp gói hoặc mở
-            quyền.
+            Quản trị nền tảng đang tạm tắt quyền gắn tên miền riêng mới (các tên miền đã sẵn sàng bên
+            dưới và link mặc định vẫn hoạt động bình thường). Vui lòng liên hệ quản trị nền tảng nếu
+            cần mở lại.
           </p>
         </div>
-      ) : atPlanLimit ? (
-        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 text-xs text-slate-700 space-y-1">
-          <div className="font-bold text-slate-900">
-            Sự kiện đã đạt số lượng tên miền riêng tối đa ({currentCount}/{maxDomains})
+      ) : addFormState.mode === "PLAN_LOCKED" ? (
+        <div
+          data-testid="domain-plan-locked-box"
+          className="bg-amber-50 border border-amber-200 rounded-2xl p-5 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="space-y-1">
+            <div className="font-bold flex items-center gap-1.5">
+              <span aria-hidden="true">🔒</span>
+              <span>Gói dịch vụ hiện tại chưa hỗ trợ Tên miền riêng (0 / sự kiện)</span>
+            </div>
+            <p className="text-[11px] leading-relaxed">
+              Nâng cấp gói để gắn tên miền riêng của công ty cho trang đăng ký và thiệp mời (link mặc
+              định vẫn hoạt động bình thường).
+            </p>
           </div>
-          <p className="text-[11px] leading-relaxed">
-            Nếu muốn thay tên miền khác, bạn có thể gỡ tên miền không còn dùng bên dưới hoặc liên hệ
-            quản trị nền tảng để tăng hạn mức.
-          </p>
+          <Link
+            href="/admin/billing"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-bold text-white shrink-0"
+            style={{ backgroundColor: "#0A2969" }}
+          >
+            Nâng cấp để dùng
+          </Link>
         </div>
       ) : (
         <form
           onSubmit={handleAddDomain}
-          className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-3"
+          data-testid="add-domain-form"
+          className={`bg-white rounded-2xl border p-6 shadow-xs space-y-3 ${
+            addFormState.formDisabled ? "border-slate-200 bg-slate-50/60" : "border-slate-200"
+          }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900">Gắn tên miền riêng mới</h2>
             {maxDomains !== null && (
-              <span className="text-[11px] text-slate-500">
+              <span data-testid="domain-usage-counter" className="text-[11px] text-slate-600">
                 Đang dùng: <strong>{currentCount}/{maxDomains}</strong> tên miền cho sự kiện này
               </span>
             )}
@@ -503,28 +586,48 @@ export default function EventDomainsPage() {
               </label>
               <input
                 id="custom-domain-input"
+                data-testid="custom-domain-input"
                 name="hostname"
                 type="text"
                 required
+                disabled={adding || addFormState.formDisabled}
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="Ví dụ: checkin.tencongty.vn hoặc dangky.duan.com.vn"
                 value={newHostname}
                 onChange={(e) => setNewHostname(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
+                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
               />
-              <span className="block text-[11px] text-slate-500 mt-1.5 leading-relaxed">
-                Nhập <strong>tên miền phụ</strong> dành riêng cho sự kiện (nên đặt dạng{" "}
-                <code className="font-mono">checkin.tencongty.vn</code> hoặc{" "}
-                <code className="font-mono">dangky.tencongty.vn</code> để không ảnh hưởng website
-                chính của công ty). Không cần gõ <code className="font-mono">https://</code> hay dấu{" "}
-                <code className="font-mono">/</code>.
-              </span>
+              {addFormState.atPlanLimit ? (
+                <p
+                  data-testid="domain-limit-reason"
+                  className="text-[11px] text-amber-950 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mt-2 leading-relaxed"
+                >
+                  Sự kiện này đã dùng hết {maxDomains} tên miền riêng. Gỡ tên miền cũ bên dưới để thêm
+                  tên miền khác, hoặc{" "}
+                  <Link
+                    href="/admin/billing"
+                    className="font-bold text-[#0A2969] underline hover:opacity-80"
+                  >
+                    nâng cấp gói
+                  </Link>{" "}
+                  để tăng hạn mức.
+                </p>
+              ) : (
+                <span className="block text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                  Nhập <strong>tên miền phụ</strong> dành riêng cho sự kiện (nên đặt dạng{" "}
+                  <code className="font-mono">checkin.tencongty.vn</code> hoặc{" "}
+                  <code className="font-mono">dangky.tencongty.vn</code> để không ảnh hưởng website
+                  chính của công ty). Không cần gõ <code className="font-mono">https://</code> hay dấu{" "}
+                  <code className="font-mono">/</code>.
+                </span>
+              )}
             </div>
             <button
               type="submit"
-              disabled={adding}
-              className="px-5 py-2.5 rounded-xl text-xs font-bold text-white shrink-0 self-start cursor-pointer disabled:opacity-50"
+              data-testid="add-domain-submit"
+              disabled={adding || addFormState.formDisabled}
+              className="px-5 py-2.5 rounded-xl text-xs font-bold text-white shrink-0 self-start cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               style={{ backgroundColor: "#0A2969" }}
             >
               {adding ? "Đang tạo…" : "+ Thêm tên miền riêng"}
@@ -544,11 +647,15 @@ export default function EventDomainsPage() {
             const techOpen = Boolean(techOpenIds[dom.id]);
             const ins = dom.dnsInstructions;
             const fallbackItBundle = [
-              `Nhờ anh/chị IT thêm giúp 2 dòng cấu hình tên miền dưới đây cho ${dom.hostname}:`,
+              `Nhờ anh/chị IT thêm giúp 2 dòng cấu hình trỏ tên miền web dưới đây cho ${dom.hostname}:`,
               `1) Loại: ${ins.cnameType || "CNAME"} | Tên/Host: ${ins.cnameName} | Giá trị đích: ${ins.cnameTarget} (tắt Proxy nếu dùng Cloudflare)`,
               `2) Loại: ${ins.txtType || "TXT"} | Tên/Host: ${ins.txtName} | Giá trị: ${ins.txtValue}`,
             ].join("\n");
             const itBundle = ins.itBundle || fallbackItBundle;
+            const isPendingCheck =
+              dom.status === "PENDING_DNS" ||
+              dom.status === "PENDING_VERIFY" ||
+              dom.status === "SSL_PENDING";
 
             return (
               <div
@@ -583,6 +690,8 @@ export default function EventDomainsPage() {
                             timeZone: "Asia/Ho_Chi_Minh",
                           })}`
                         : "Chưa kiểm tra lần đầu"}
+                      {isPendingCheck &&
+                        " · Tự kiểm tra lại mỗi 30 giây khi bạn mở trang này (hoặc bấm \"Kiểm tra lại ngay\")."}
                     </p>
                   </div>
 
@@ -602,6 +711,7 @@ export default function EventDomainsPage() {
                       <button
                         type="button"
                         onClick={() => setConfirmPrimaryDomain(dom)}
+                        title="Thiệp mời, trang đăng ký và mã QR tạo mới sẽ ưu tiên dùng tên miền này"
                         className="px-3.5 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
                         style={{ backgroundColor: "#0A2969" }}
                       >
@@ -611,6 +721,7 @@ export default function EventDomainsPage() {
 
                     <button
                       type="button"
+                      data-testid={`remove-domain-btn-${dom.id}`}
                       onClick={() => openDeleteModal(dom)}
                       className="px-3 py-2 rounded-xl text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 cursor-pointer"
                     >
@@ -619,17 +730,46 @@ export default function EventDomainsPage() {
                   </div>
                 </div>
 
-                {/* Copy-paste 2 dòng gửi IT (có đủ Loại bản ghi, Host rút gọn & lưu ý Cloudflare) */}
+                {/* M7: Suggestion to enable custom-domain email once web domain is ACTIVE */}
+                {dom.status === "ACTIVE" && (
+                  <div
+                    data-testid={`domain-ready-email-hint-${dom.id}`}
+                    className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs text-emerald-950 leading-relaxed"
+                  >
+                    Tên miền đã sẵn sàng — bạn có thể gửi email từ địa chỉ trên tên miền này. Vào{" "}
+                    <Link
+                      href="/admin/settings/email#custom-domain-email"
+                      className="font-bold text-[#0A2969] underline hover:opacity-80"
+                    >
+                      Tích hợp Email → Gửi bằng địa chỉ email tên miền riêng
+                    </Link>{" "}
+                    để bật.
+                  </div>
+                )}
+
+                {/* Copy-paste 2 dòng gửi IT (cho tên miền web — M6 & M10) */}
                 {dom.status !== "ACTIVE" && (
                   <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-1">
                         <span className="text-xs font-bold text-slate-900 block">
                           2 dòng cấu hình gửi cho bộ phận IT / quản trị tên miền:
                         </span>
-                        <span className="text-[11px] text-slate-500">
-                          Bạn chỉ cần bấm nút bên phải để copy toàn bộ tin nhắn chuẩn (đã kèm loại
-                          bản ghi và lưu ý Cloudflare) gửi cho IT.
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          2 dòng này để trỏ <strong>tên miền web</strong> của sự kiện về hệ thống
+                          (CNAME + mã xác minh TXT). Email gửi đi cần thêm{" "}
+                          <strong>3 dòng xác thực riêng</strong> — xem ở{" "}
+                          <Link
+                            href="/admin/settings/email#custom-domain-email"
+                            className="font-bold text-[#0A2969] underline hover:opacity-80"
+                          >
+                            trang Tích hợp Email
+                          </Link>
+                          .
+                        </p>
+                        <span className="text-[11px] text-slate-500 block">
+                          Bạn chỉ cần bấm nút bên phải để sao chép sẵn toàn bộ tin nhắn gửi IT (không
+                          cần tự nhập tay từng dòng kỹ thuật).
                         </span>
                       </div>
                       <button
@@ -654,6 +794,11 @@ export default function EventDomainsPage() {
                               Loại: {ins.cnameType || "CNAME"}
                             </span>
                           </div>
+                          <p className="text-[11px] text-slate-600">
+                            Dòng CNAME này bảo trình duyệt: tên miền này trỏ về hệ thống check-in. Giá
+                            trị đích bên dưới là địa chỉ máy chủ của hệ thống để IT dán vào — bạn chỉ
+                            cần sao chép.
+                          </p>
                           <div className="font-mono text-[11px] text-slate-700 break-all">
                             Tên/Host: <strong>{ins.cnameName}</strong> → Giá trị đích:{" "}
                             <strong>{ins.cnameTarget}</strong>
@@ -663,7 +808,8 @@ export default function EventDomainsPage() {
                               Mẹo cho IT: Nếu trang quản lý tên miền (Tenten, Mắt Bão, Nhân Hòa…) tự
                               nối sẵn <code className="font-mono">.{ins.rootDomain}</code>, ô Tên/Host
                               chỉ cần nhập <strong className="font-mono">{ins.cnameShortName}</strong>.
-                              Nếu dùng Cloudflare, hãy <strong>tắt Proxy (chọn đám mây xám)</strong>.
+                              Nếu dùng Cloudflare, nhờ IT <strong>tắt chế độ trung gian Proxy (chọn biểu tượng đám mây xám)</strong>{" "}
+                              để hệ thống cấp bảo mật HTTPS trực tiếp.
                             </div>
                           )}
                         </div>
@@ -686,6 +832,11 @@ export default function EventDomainsPage() {
                               Loại: {ins.txtType || "TXT"}
                             </span>
                           </div>
+                          <p className="text-[11px] text-slate-600">
+                            Dòng TXT (có tiền tố xác minh{" "}
+                            <code className="font-mono">{data.txtPrefix}</code>) chứng minh bạn là chủ
+                            tên miền — bạn chỉ cần sao chép gửi IT.
+                          </p>
                           <div className="font-mono text-[11px] text-slate-700 break-all">
                             Tên/Host: <strong>{ins.txtName}</strong> → Giá trị:{" "}
                             <strong>{ins.txtValue}</strong>
@@ -728,7 +879,7 @@ export default function EventDomainsPage() {
                     <div className="mt-2 rounded-xl bg-slate-900 text-slate-100 p-3.5 font-mono text-[11px] space-y-1">
                       <div>Trạng thái xử lý: {dom.buyerStatus.label}</div>
                       <div>
-                        Kết nối an toàn (HTTPS):{" "}
+                        Kết nối an toàn (HTTPS — biểu tượng ổ khoá trên trình duyệt):{" "}
                         {dom.sslStatus === "ISSUED" ? "Đã kích hoạt" : "Đang cấp phát"}
                       </div>
                       <div>

@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { EmailProviderQuotaWarning } from "@/components/email/provider-quota-warning";
+import {
+  buildEmailDnsItBundle,
+  getEmailDnsRecordExplanation,
+  resolveFromEmailFieldState,
+  shouldAutoExpandCustomDomainEmail,
+} from "@/lib/admin/mail-domain-ui";
 
 export default function AdminEmailSettingsPage() {
   const [settings, setSettings] = useState<any>(null);
@@ -13,6 +20,7 @@ export default function AdminEmailSettingsPage() {
   // Form Fields
   const [fromName, setFromName] = useState("");
   const [fromEmail, setFromEmail] = useState("");
+  const [customServerFromEmail, setCustomServerFromEmail] = useState("");
   const [replyTo, setReplyTo] = useState("");
   const [providerType, setProviderType] = useState("SMTP");
   const [smtpHost, setSmtpHost] = useState("");
@@ -56,9 +64,17 @@ export default function AdminEmailSettingsPage() {
       if (!res.ok) throw new Error(data.error?.message || "Lỗi tải cấu hình email");
 
       const s = data.settings;
+      const configs: any[] = s.domainEmailConfigs || [];
+      const activeLevel2Config = configs.find((c) => c.level2Ready) || null;
+
       setSettings(s);
       setFromName(s.fromName || "");
-      setFromEmail(s.effectiveFromEmail || s.fromEmail || "");
+      setFromEmail(
+        s.level === 2 && activeLevel2Config?.fromEmail
+          ? activeLevel2Config.fromEmail
+          : s.effectiveFromEmail || s.fromEmail || ""
+      );
+      setCustomServerFromEmail(s.fromEmail || "");
       setReplyTo(s.replyTo || "");
       setProviderType(s.providerType || "SMTP");
       setSmtpHost(s.smtpHost || "");
@@ -69,15 +85,18 @@ export default function AdminEmailSettingsPage() {
       setReminderSubject(s.reminderSubject || "");
       setReminderBodyHtml(s.reminderBodyHtml || "");
 
-      const configs: any[] = s.domainEmailConfigs || [];
       if (configs.length > 0) {
         const chosen =
-          configs.find((c) => c.eventDomainId === selectedDomainId) || configs[0];
+          configs.find((c) => c.eventDomainId === selectedDomainId) ||
+          configs.find((c) => c.domainStatus === "ACTIVE") ||
+          configs[0];
         setSelectedDomainId(chosen.eventDomainId);
         setDomainFromEmail(chosen.fromEmail || `ve-moi@${chosen.senderDomain}`);
-        if (chosen.configured || chosen.level2Ready) {
-          setShowLevel2(true);
-        }
+      }
+
+      const currentHash = typeof window !== "undefined" ? window.location.hash : "";
+      if (shouldAutoExpandCustomDomainEmail(configs, currentHash)) {
+        setShowLevel2(true);
       }
     } catch (err: any) {
       setError(err.message);
@@ -89,6 +108,20 @@ export default function AdminEmailSettingsPage() {
   useEffect(() => {
     loadSettings(true);
   }, []);
+
+  // M7: Auto-expand and smooth-scroll to #custom-domain-email once settings finish loading
+  useEffect(() => {
+    if (loading || !settings) return;
+    if (typeof window !== "undefined" && window.location.hash === "#custom-domain-email") {
+      setShowLevel2(true);
+      const timer = setTimeout(() => {
+        document
+          .getElementById("custom-domain-email")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+      return () => clearTimeout(timer);
+    }
+  }, [loading, settings]);
 
   const selectedDomainConfig =
     (settings?.domainEmailConfigs || []).find(
@@ -206,9 +239,23 @@ export default function AdminEmailSettingsPage() {
         reminderBodyHtml,
       };
 
+      const activeLevel2Config = (settings?.domainEmailConfigs || []).find(
+        (c: any) => c.level2Ready
+      );
+
+      // M3: Saving fromEmail follows the actual sending mode, never the collapsed/expanded UI toggle
+      if (
+        settings?.level !== 2 &&
+        settings?.systemFallbackActive === false &&
+        settings?.customEmailServerEnabled &&
+        fromEmail.trim()
+      ) {
+        payload.fromEmail = fromEmail.trim().toLowerCase();
+      }
+
       if (settings?.customEmailServerEnabled && showAdvanced) {
-        if (fromEmail.trim()) {
-          payload.fromEmail = fromEmail.trim().toLowerCase();
+        if (settings?.systemFallbackActive && customServerFromEmail.trim()) {
+          payload.fromEmail = customServerFromEmail.trim().toLowerCase();
         }
         payload.providerType = providerType;
         payload.smtpHost = smtpHost.trim() || null;
@@ -226,6 +273,30 @@ export default function AdminEmailSettingsPage() {
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error?.message || "Lỗi lưu cấu hình");
+
+      if (
+        settings?.level === 2 &&
+        activeLevel2Config &&
+        fromEmail.trim() &&
+        fromEmail.trim().toLowerCase() !== activeLevel2Config.fromEmail
+      ) {
+        const domainRes = await fetch("/api/admin/settings/email", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            eventDomainId: activeLevel2Config.eventDomainId,
+            fromName,
+            fromEmail: fromEmail.trim().toLowerCase(),
+            replyTo: replyTo.trim() || null,
+          }),
+        });
+        const domainData = await domainRes.json();
+        if (!domainRes.ok) {
+          throw new Error(
+            domainData.error?.message || "Lỗi cập nhật địa chỉ gửi trên tên miền riêng"
+          );
+        }
+      }
 
       setSuccess("Cấu hình gửi email đã được lưu thành công");
       setSmtpPass("");
@@ -274,6 +345,15 @@ export default function AdminEmailSettingsPage() {
     );
   }
 
+  const fromEmailField = resolveFromEmailFieldState(settings);
+  const activeDnsRecords: any[] =
+    domainDnsResult?.dnsRecords || selectedDomainConfig?.dnsRecords || [];
+  const previewDnsRecords: any[] = settings?.previewDnsRecords || [];
+  const activeSenderDomain =
+    domainDnsResult?.senderDomain || selectedDomainConfig?.senderDomain || "";
+  const activeItBundle = buildEmailDnsItBundle(activeSenderDomain, activeDnsRecords);
+  const previewItBundle = buildEmailDnsItBundle("", previewDnsRecords);
+
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       <div className="pb-6 border-b border-slate-200">
@@ -297,6 +377,7 @@ export default function AdminEmailSettingsPage() {
 
       {/* Sending Level Badge (§10.5, §10.6) */}
       <div
+        data-testid="email-status-banner"
         className={`border rounded-2xl p-5 flex items-start space-x-3.5 ${
           settings?.level === 2
             ? "bg-emerald-50 border-emerald-200"
@@ -327,21 +408,21 @@ export default function AdminEmailSettingsPage() {
               }`}
             >
               {settings?.level === 2
-                ? "Tên miền riêng sẵn sàng"
+                ? "Mức 2 · Tên miền riêng sẵn sàng"
                 : settings?.systemFallbackActive
-                ? "Mặc định hệ thống"
-                : `ESP riêng (${settings?.providerType || "SMTP"})`}
+                ? "Mức 1 · Mặc định hệ thống"
+                : `Máy chủ gửi thư riêng (${settings?.providerType || "SMTP"})`}
             </span>
           </div>
           <p className="text-xs text-slate-700 mt-1 leading-relaxed">
             {settings?.level === 2
               ? "Email gửi từ tên miền riêng cho sự kiện đã hoàn tất xác thực tên miền gửi email. Nếu có trục trặc kết nối, hệ thống tự động quay về cấu hình mặc định chung để khách luôn nhận được vé."
               : settings?.systemFallbackActive
-              ? "Tổ chức đang sử dụng hạ tầng gửi email mặc định của hệ thống Picity (địa chỉ gửi: " +
-                (settings?.effectiveFromEmail || fromEmail || "no-reply@picity.vn") +
+              ? "Tổ chức đang sử dụng hạ tầng gửi email mặc định của hệ thống (địa chỉ gửi: " +
+                (settings?.effectiveFromEmail || fromEmail) +
                 "). Các sự kiện thuộc tổ chức đều dùng chung cấu hình này."
-              : "Tổ chức đang gửi email qua máy chủ riêng đã cấu hình (" +
-                (settings?.providerType || "ESP") +
+              : "Tổ chức đang gửi email qua máy chủ gửi thư riêng đã cấu hình (dịch vụ gửi email ngoài " +
+                (settings?.providerType || "SMTP") +
                 " · " +
                 (settings?.effectiveFromEmail || fromEmail) +
                 ") áp dụng chung cho mọi sự kiện của tổ chức."}
@@ -349,19 +430,26 @@ export default function AdminEmailSettingsPage() {
         </div>
       </div>
 
-      {/* SECTION: TÊN MIỀN EMAIL RIÊNG */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+      {/* SECTION: TÊN MIỀN EMAIL RIÊNG (M4, M6, M7, M10) */}
+      <div
+        id="custom-domain-email"
+        data-testid="custom-domain-email-section"
+        className="scroll-mt-24 bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4"
+      >
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-slate-900">
               Gửi bằng địa chỉ email tên miền riêng (Tùy chọn)
             </h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Chỉ dùng được sau khi bạn gắn tên miền riêng cho sự kiện và nhờ IT thêm 3 dòng xác thực chống thư rác.
+            <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+              Chỉ dùng được sau khi bạn gắn tên miền riêng cho sự kiện và xác thực xong 3 dòng
+              SPF/DKIM/DMARC (3 dòng này chứng minh email gửi từ tên miền của bạn là thật, không
+              phải thư rác).
             </p>
           </div>
           <button
             type="button"
+            data-testid="toggle-custom-domain-email"
             aria-expanded={showLevel2}
             onClick={() => setShowLevel2(!showLevel2)}
             className="text-xs font-bold text-[#0A2969] hover:underline shrink-0 cursor-pointer"
@@ -373,9 +461,101 @@ export default function AdminEmailSettingsPage() {
         {showLevel2 && (
           <div className="pt-4 border-t border-slate-100 space-y-4">
             {(settings?.domainEmailConfigs || []).length === 0 ? (
-              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600">
-                Bạn chưa gắn tên miền riêng cho sự kiện nào. Vào{" "}
-                <span className="font-bold text-slate-900">Sự kiện → Tên miền riêng</span> để gắn tên miền trước, sau đó quay lại đây cấu hình địa chỉ email riêng.
+              <div className="space-y-4">
+                {/* M4: Exact path instruction + direct CTA button to M2 event-picker */}
+                <div
+                  data-testid="no-domain-email-notice"
+                  className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-700 space-y-3"
+                >
+                  <p className="leading-relaxed">
+                    Bạn chưa gắn tên miền riêng cho sự kiện nào. Vào{" "}
+                    <span className="font-bold text-slate-900">Cài đặt → Tên miền riêng</span>{" "}
+                    (hoặc mở tab <span className="font-bold text-slate-900">Tên miền riêng</span>{" "}
+                    trong trang chi tiết sự kiện) để gắn tên miền trước, sau đó quay lại đây cấu
+                    hình địa chỉ email riêng.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Link
+                      href="/admin/settings/domains"
+                      data-testid="goto-domains-from-email"
+                      className="inline-flex items-center px-4 py-2 rounded-xl text-xs font-bold text-white shadow-xs"
+                      style={{ backgroundColor: "#0A2969" }}
+                    >
+                      Đi tới trang Tên miền riêng →
+                    </Link>
+                    <span className="text-[11px] text-slate-500">
+                      Trong lúc chưa cấu hình tên miền riêng, email vẫn gửi bình thường ở Mức 1 từ
+                      địa chỉ mặc định.
+                    </span>
+                  </div>
+                </div>
+
+                {/* M6 + M10: Always list the 3 SPF/DKIM/DMARC lines clearly & distinguish from the 2 web domain lines */}
+                {previewDnsRecords.length > 0 && (
+                  <div className="rounded-xl bg-white border border-slate-200 p-4 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <p className="text-xs font-bold text-slate-900">
+                          Copy {previewDnsRecords.length} dòng này gửi cho IT / bên quản lý tên miền
+                          (sau khi gắn tên miền):
+                        </p>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          3 dòng này khác với 2 dòng trỏ tên miền web ở trang Tên miền riêng — cần
+                          làm đủ cả hai.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyLine("preview-email-bundle", previewItBundle)}
+                        className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-bold hover:bg-slate-200 cursor-pointer shrink-0"
+                      >
+                        {copiedKey === "preview-email-bundle"
+                          ? "Đã sao chép 3 dòng ✓"
+                          : "📋 Copy 3 dòng mẫu gửi IT"}
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {previewDnsRecords.map((rec: any, recIdx: number) => {
+                        const copyText = `${rec.key} (Loại ${rec.type}) | Tên/Host: ${rec.host} | Giá trị: ${rec.recommendedValue}`;
+                        return (
+                          <div
+                            key={rec.key}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-slate-900">
+                                  Dòng {recIdx + 1} · {rec.key}
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-white border border-slate-300 font-mono text-[10px] font-bold text-slate-700">
+                                  Loại: {rec.type}
+                                </span>
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900">
+                                  Chưa đạt
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-600">
+                                {getEmailDnsRecordExplanation(rec.key)}
+                              </div>
+                              <div className="font-mono text-[11px] text-slate-800 break-all">
+                                Tên/Host: <strong>{rec.host}</strong> → Giá trị:{" "}
+                                <strong>{rec.recommendedValue}</strong>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => copyLine(`preview-${rec.key}`, copyText)}
+                              className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-800 hover:bg-slate-100 shrink-0 cursor-pointer"
+                            >
+                              {copiedKey === `preview-${rec.key}` ? "Đã sao chép ✓" : "Sao chép"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -446,68 +626,97 @@ export default function AdminEmailSettingsPage() {
                         {domainDnsResult?.statusMessage || selectedDomainConfig.statusMessage}
                       </div>
                       {!(domainDnsResult?.level2Ready ?? selectedDomainConfig.level2Ready) && (
-                        <div className="mt-1 text-[11px] opacity-90">
+                        <div className="mt-1 text-[11px] opacity-90 leading-relaxed">
                           {selectedDomainConfig.domainStatus !== "ACTIVE"
-                            ? "Tên miền sự kiện chưa hoàn tất trỏ web & HTTPS nên hệ thống tạm gửi từ địa chỉ mặc định."
-                            : "Chưa đủ 3 bản ghi chống thư rác hoặc chưa bấm Kiểm tra. Trong lúc chờ, vé mời vẫn gửi đi bình thường từ địa chỉ mặc định để không bị rơi vào mục Spam."}
+                            ? "Tên miền web của sự kiện chưa hoàn tất trỏ web và kết nối an toàn (HTTPS) nên email vẫn đang gửi bình thường ở Mức 1 từ địa chỉ mặc định."
+                            : "Chưa đủ cả 3 dòng xác thực chống thư rác (SPF, DKIM, DMARC) hoặc chưa bấm Kiểm tra. Trong lúc chờ, email vẫn gửi bình thường ở Mức 1 từ địa chỉ mặc định để không bị gián đoạn hoặc rơi vào thư rác."}
                         </div>
                       )}
                     </div>
 
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs font-bold text-slate-800">
-                          3 dòng cấu hình gửi cho kỹ thuật / quản trị tên miền:
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setShowDnsTech(!showDnsTech)}
-                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
-                        >
-                          {showDnsTech ? "Ẩn chi tiết kỹ thuật" : "Chi tiết kỹ thuật"}
-                        </button>
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <p className="text-xs font-bold text-slate-900">
+                            Copy {activeDnsRecords.length} dòng này gửi cho IT / bên quản lý tên miền:
+                          </p>
+                          <p className="text-[11px] text-slate-600 leading-relaxed">
+                            3 dòng này khác với 2 dòng trỏ tên miền web ở trang{" "}
+                            <Link
+                              href="/admin/settings/domains"
+                              className="font-bold text-[#0A2969] underline"
+                            >
+                              Tên miền riêng
+                            </Link>{" "}
+                            — cần làm đủ cả hai.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => copyLine("active-email-bundle", activeItBundle)}
+                            className="px-3.5 py-2 rounded-xl text-[11px] font-bold text-white cursor-pointer"
+                            style={{ backgroundColor: "#0A2969" }}
+                          >
+                            {copiedKey === "active-email-bundle"
+                              ? "Đã sao chép 3 dòng ✓"
+                              : "📋 Copy 3 dòng gửi IT"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowDnsTech(!showDnsTech)}
+                            className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                          >
+                            {showDnsTech ? "Ẩn chi tiết kỹ thuật" : "Chi tiết kỹ thuật"}
+                          </button>
+                        </div>
                       </div>
 
                       <div className="space-y-2">
-                        {(domainDnsResult?.dnsRecords || selectedDomainConfig.dnsRecords || []).map(
-                          (rec: any, recIdx: number) => {
-                            const copyText = `Dòng ${recIdx + 1}: Tên/Host: ${rec.host} | Giá trị: ${rec.recommendedValue}`;
-                            return (
-                              <div
-                                key={rec.key}
-                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
-                              >
-                                <div className="min-w-0 space-y-0.5">
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-bold text-slate-900">
-                                      Xác thực tên miền gửi #{recIdx + 1}
-                                    </span>
-                                    <span
-                                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                        rec.verified
-                                          ? "bg-emerald-100 text-emerald-800"
-                                          : "bg-slate-200 text-slate-700"
-                                      }`}
-                                    >
-                                      {rec.verified ? "Đã xác thực" : "Đang chờ cập nhật"}
-                                    </span>
-                                  </div>
-                                  <div className="text-[11px] text-slate-600">{rec.label}</div>
-                                  <div className="font-mono text-[11px] text-slate-800 break-all">
-                                    {rec.host} → {rec.recommendedValue}
-                                  </div>
+                        {activeDnsRecords.map((rec: any, recIdx: number) => {
+                          const copyText = `${rec.key} (Loại ${rec.type}) | Tên/Host: ${rec.host} | Giá trị: ${rec.recommendedValue}`;
+                          return (
+                            <div
+                              key={rec.key}
+                              data-testid={`email-dns-record-${rec.key}`}
+                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
+                            >
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-slate-900">
+                                    Dòng {recIdx + 1} · {rec.key}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded bg-white border border-slate-300 font-mono text-[10px] font-bold text-slate-700">
+                                    Loại: {rec.type}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                      rec.verified
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : "bg-amber-100 text-amber-900"
+                                    }`}
+                                  >
+                                    {rec.verified ? "Đạt" : "Chưa đạt"}
+                                  </span>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => copyLine(rec.key, copyText)}
-                                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-800 hover:bg-slate-100 shrink-0 cursor-pointer"
-                                >
-                                  {copiedKey === rec.key ? "Đã sao chép ✓" : "Sao chép"}
-                                </button>
+                                <div className="text-[11px] text-slate-600">
+                                  {getEmailDnsRecordExplanation(rec.key)}
+                                </div>
+                                <div className="font-mono text-[11px] text-slate-800 break-all">
+                                  Tên/Host: <strong>{rec.host}</strong> → Giá trị:{" "}
+                                  <strong>{rec.recommendedValue}</strong>
+                                </div>
                               </div>
-                            );
-                          }
-                        )}
+                              <button
+                                type="button"
+                                onClick={() => copyLine(rec.key, copyText)}
+                                className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-800 hover:bg-slate-100 shrink-0 cursor-pointer"
+                              >
+                                {copiedKey === rec.key ? "Đã sao chép ✓" : "Sao chép"}
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
 
                       {showDnsTech && domainDnsResult && (
@@ -517,18 +726,18 @@ export default function AdminEmailSettingsPage() {
                             <span className="font-mono">{domainDnsResult.senderDomain}</span>
                           </div>
                           <div>
-                            Dòng 1 (cho phép máy chủ gửi):{" "}
-                            <strong>{domainDnsResult.spfOk ? "Đạt" : "Chưa đạt"}</strong> | Dòng 2
+                            SPF (cho phép máy chủ gửi):{" "}
+                            <strong>{domainDnsResult.spfOk ? "Đạt" : "Chưa đạt"}</strong> | DKIM
                             (chữ ký chống giả mạo):{" "}
-                            <strong>{domainDnsResult.dkimOk ? "Đạt" : "Chưa đạt"}</strong> | Dòng 3
+                            <strong>{domainDnsResult.dkimOk ? "Đạt" : "Chưa đạt"}</strong> | DMARC
                             (bảo vệ tên miền):{" "}
                             <strong>{domainDnsResult.dmarcOk ? "Đạt" : "Chưa đạt"}</strong>
                           </div>
                           <div>
                             Trạng thái tổng hợp:{" "}
                             {domainDnsResult.level2Ready
-                              ? "Đã sẵn sàng gửi từ tên miền riêng"
-                              : "Chưa hoàn tất — đang dùng địa chỉ mặc định của hệ thống"}
+                              ? "Đã sẵn sàng gửi từ tên miền riêng (Mức 2)"
+                              : "Chưa hoàn tất — đang dùng địa chỉ mặc định (Mức 1)"}
                           </div>
                         </div>
                       )}
@@ -563,6 +772,11 @@ export default function AdminEmailSettingsPage() {
                         </button>
                       )}
                     </div>
+                    <p className="text-[11px] text-slate-500">
+                      Thời gian mạng cập nhật thường mất 15 phút tới 24 giờ. Khi bạn mở mục này sau
+                      khi lưu địa chỉ gửi riêng, hệ thống tự kiểm tra lại mỗi 30 giây hoặc bạn có
+                      thể bấm &ldquo;Kiểm tra lại ngay&rdquo;.
+                    </p>
                   </>
                 )}
               </>
@@ -572,7 +786,7 @@ export default function AdminEmailSettingsPage() {
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">
-        {/* SECTION: 3 Ô RIÊNG BIỆT NGƯỜI GỬI (§10.5) */}
+        {/* SECTION: 3 Ô RIÊNG BIỆT NGƯỜI GỬI (§10.5, M3) */}
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
           <h2 className="text-sm font-bold text-slate-900">Thông tin người gửi thư</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -595,31 +809,31 @@ export default function AdminEmailSettingsPage() {
               </span>
             </div>
 
-            {/* 2. Địa chỉ gửi (fromEmail) - Chỉ đọc ở Mức 1 mặc định; mở sửa khi dùng ESP riêng */}
+            {/* 2. Địa chỉ gửi (fromEmail) — M3: 1 nhãn cố định theo mức gửi thực tế, KHÔNG đổi khi thu gọn/mở rộng mục kỹ thuật */}
             <div>
-              <label htmlFor="email-from-address" className="block text-xs font-bold text-slate-700 mb-1">
-                Địa chỉ gửi{" "}
-                {settings?.customEmailServerEnabled && showAdvanced
-                  ? "(theo máy chủ riêng)"
-                  : "(cố định theo hệ thống)"}
+              <label
+                htmlFor="email-from-address"
+                data-testid="email-from-address-label"
+                className="block text-xs font-bold text-slate-700 mb-1"
+              >
+                {fromEmailField.label}
               </label>
               <input
                 id="email-from-address"
+                data-testid="email-from-address-input"
                 type="email"
-                readOnly={!(settings?.customEmailServerEnabled && showAdvanced)}
-                disabled={!(settings?.customEmailServerEnabled && showAdvanced)}
+                readOnly={fromEmailField.readOnly}
+                disabled={fromEmailField.readOnly}
                 value={fromEmail}
                 onChange={(e) => setFromEmail(e.target.value)}
                 className={`w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono ${
-                  settings?.customEmailServerEnabled && showAdvanced
-                    ? "bg-white text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
-                    : "bg-slate-100 text-slate-600 cursor-not-allowed"
+                  fromEmailField.readOnly
+                    ? "bg-slate-100 text-slate-600 cursor-not-allowed"
+                    : "bg-white text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
                 }`}
               />
               <span className="block text-[10px] text-slate-400 mt-1">
-                {settings?.customEmailServerEnabled && showAdvanced
-                  ? "Nhập địa chỉ đã xác thực trên nhà cung cấp email riêng bên dưới"
-                  : "Mặc định do hệ thống cấp để tránh rơi vào thư rác"}
+                {fromEmailField.helperText}
               </span>
             </div>
 
@@ -639,7 +853,7 @@ export default function AdminEmailSettingsPage() {
                 className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900 font-mono"
               />
               <span className="block text-[10px] text-slate-400 mt-1">
-                Hộp thư nhận phản hồi khi khách bấm Reply
+                Hộp thư nhận phản hồi khi khách bấm Trả lời (Reply) trên email vé mời
               </span>
             </div>
           </div>
@@ -666,7 +880,7 @@ export default function AdminEmailSettingsPage() {
 
             <div>
               <label htmlFor="email-inv-body" className="block text-xs font-bold text-slate-700 mb-1">
-                Lời nhắn kèm theo trong email vé mời (HTML)
+                Lời nhắn kèm theo trong email vé mời (hỗ trợ định dạng chữ cơ bản HTML)
               </label>
               <textarea
                 id="email-inv-body"
@@ -676,7 +890,7 @@ export default function AdminEmailSettingsPage() {
                 className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
               />
               <span className="block text-[10px] text-slate-400 mt-1">
-                Khối bảng “Thông tin sự kiện”, ảnh thiệp xem trước và file thiệp PNG kèm mã QR luôn được tự động chèn vào email. Biến hệ thống cố định: {"{{fullName}}"}, {"{{eventName}}"}, {"{{eventDateTime}}"}, {"{{eventLocation}}"}, {"{{ticketCode}}"}, {"{{ticketUrl}}"}.
+                Khối bảng “Thông tin sự kiện” và file thiệp PNG kèm mã QR luôn được tự động đính kèm vào email. Các mã trong dấu ngoặc nhọn sẽ tự điền thông tin thật của từng khách: {"{{fullName}}"} (tên khách), {"{{eventName}}"} (tên sự kiện), {"{{eventDateTime}}"} (ngày giờ), {"{{eventLocation}}"} (địa điểm), {"{{ticketCode}}"} (mã vé), {"{{ticketUrl}}"} (link xem vé).
               </span>
             </div>
 
@@ -701,7 +915,10 @@ export default function AdminEmailSettingsPage() {
           <div className="bg-slate-50 rounded-2xl border border-slate-200 p-5 text-xs text-slate-600 space-y-1">
             <div className="font-bold text-slate-900">Máy chủ gửi Email riêng (SMTP / ESP) đang tắt</div>
             <p className="text-[11px] leading-relaxed">
-              Tổ chức đang sử dụng hạ tầng gửi Email mặc định của hệ thống. Nếu cần tự kết nối tài khoản Brevo / SMTP / Resend riêng, vui lòng liên hệ Quản trị hệ thống nền tảng để bật quyền.
+              SMTP / ESP là dịch vụ máy chủ gửi email riêng do tổ chức tự kết nối. Bạn không cần
+              cài đặt mục này vì hệ thống đã lo sẵn việc gửi thư mặc định. Nếu bộ phận kỹ thuật cần
+              tự kết nối tài khoản gửi thư riêng (Brevo / SMTP / Resend), vui lòng liên hệ Quản trị
+              hệ thống nền tảng để bật quyền.
             </p>
           </div>
         ) : (
@@ -715,6 +932,7 @@ export default function AdminEmailSettingsPage() {
             </div>
             <button
               type="button"
+              data-testid="toggle-email-advanced"
               aria-expanded={showAdvanced}
               onClick={() => setShowAdvanced(!showAdvanced)}
               className="text-xs font-bold text-blue-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900 rounded px-1.5 py-1 cursor-pointer"
@@ -725,6 +943,27 @@ export default function AdminEmailSettingsPage() {
 
           {showAdvanced && (
             <div className="pt-4 mt-4 border-t border-slate-100 space-y-4">
+              {settings?.systemFallbackActive && (
+                <div>
+                  <label
+                    htmlFor="email-custom-server-from"
+                    className="block text-xs font-bold text-slate-700 mb-1"
+                  >
+                    Địa chỉ gửi khi chuyển sang dùng máy chủ riêng (tùy chọn)
+                  </label>
+                  <input
+                    id="email-custom-server-from"
+                    type="email"
+                    placeholder="Ví dụ: sukien@congty.vn"
+                    value={customServerFromEmail}
+                    onChange={(e) => setCustomServerFromEmail(e.target.value)}
+                    className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"
+                  />
+                  <span className="block text-[10px] text-slate-400 mt-1">
+                    Chỉ áp dụng sau khi nhập đầy đủ thông tin kết nối máy chủ gửi thư riêng bên dưới.
+                  </span>
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="email-provider-type" className="block text-xs font-bold text-slate-700 mb-1">

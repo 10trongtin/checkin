@@ -187,11 +187,31 @@ export async function listAdminEvents(
     );
   }
 
-  const eventList = await db
-    .select()
-    .from(schema.events)
-    .where(and(...conditions))
-    .orderBy(desc(schema.events.createdAt));
+  const [eventList, domainCountRows] = await Promise.all([
+    db
+      .select()
+      .from(schema.events)
+      .where(and(...conditions))
+      .orderBy(desc(schema.events.createdAt)),
+    db
+      .select({
+        eventId: schema.eventDomains.eventId,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(schema.eventDomains)
+      .where(
+        and(
+          eq(schema.eventDomains.tenantId, tenantId),
+          ne(schema.eventDomains.status, "DISABLED")
+        )
+      )
+      .groupBy(schema.eventDomains.eventId),
+  ]);
+
+  const domainCountByEvent = new Map<string, number>();
+  for (const row of domainCountRows) {
+    domainCountByEvent.set(row.eventId, Number(row.count) || 0);
+  }
 
   // Augment each event with registration counts
   const results = [];
@@ -215,6 +235,7 @@ export async function listAdminEvents(
 
     results.push({
       ...ev,
+      customDomainCount: domainCountByEvent.get(ev.id) ?? 0,
       effectiveUrls: await getEffectiveEventDomainInfo(ev.id, ev.slug),
       stats: {
         total: Number(stats.total) || 0,
