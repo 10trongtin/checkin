@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./_load-env";
 import { db } from "../lib/db";
 import * as schema from "../db/schema";
 import { eq, and, sql, count, like } from "drizzle-orm";

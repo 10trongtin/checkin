@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./_load-env";
 import http from "http";
 import { chromium } from "playwright";
 import { eq, inArray } from "drizzle-orm";

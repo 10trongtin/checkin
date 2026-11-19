@@ -1,4 +1,4 @@
-import { loadLocalEnvFiles } from "../lib/load-local-env";
+import "./_load-env";
 import { db } from "@/lib/db";
 import {
   tenants,
@@ -16,7 +16,6 @@ import { SYSTEM_INVITATION_TEMPLATES } from "@/lib/templates";
 import { DEFAULT_ATTENDEE_TYPES, DEFAULT_CONSENT_TEXT_VERSION, EVENT_PRESETS } from "@/lib/presets";
 
 async function runSeed() {
-  loadLocalEnvFiles();
   console.log("============================================================");
   console.log("Picity Check-in Platform — Database Seeding (§22, §25)");
   console.log("============================================================");

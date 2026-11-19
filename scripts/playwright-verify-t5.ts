@@ -1,3 +1,4 @@
+import "./_load-env";
 import { chromium } from "playwright";
 import http from "http";
 import next from "next";

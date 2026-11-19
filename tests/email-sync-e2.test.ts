@@ -738,6 +738,8 @@ function seedCoreTenantEvent(opts?: {
 }
 
 describe("Gói E2: Dự phòng Email, Hạn mức Động, Suppression, Chống Giả mạo & Nhóm 6 Hợp nhất", () => {
+  const savedEnv = { ...process.env };
+
   beforeEach(() => {
     for (const [k, v] of Object.entries(mockState)) {
       if (Array.isArray(v)) (mockState as any)[k] = [];
@@ -752,15 +754,31 @@ describe("Gói E2: Dự phòng Email, Hạn mức Động, Suppression, Chống 
       name: "Admin One",
     };
 
+    delete process.env.EMAIL_FALLBACK_SMTP_HOST;
+    delete process.env.EMAIL_FALLBACK_SMTP_USER;
+    delete process.env.EMAIL_FALLBACK_SMTP_PASS;
+    delete process.env.EMAIL_FALLBACK_API_KEY;
+    delete process.env.EMAIL_EVENT_FALLBACK_PROVIDER;
+    delete process.env.EMAIL_EVENT_FALLBACK_SMTP_HOST;
+    delete process.env.EMAIL_EVENT_FALLBACK_SMTP_USER;
+    delete process.env.EMAIL_EVENT_FALLBACK_SMTP_PASS;
+    delete process.env.EMAIL_EVENT_FALLBACK_API_KEY;
     process.env.EMAIL_WEBHOOK_SECRET = TEST_WEBHOOK_SECRET;
     process.env.EMAIL_RUN_SMTP_IN_TESTS = "1";
+    process.env.EMAIL_FALLBACK_PROVIDER = "MOCK";
     process.env.EMAIL_PROVIDER = "MOCK";
+    process.env.EMAIL_FALLBACK_FROM_EMAIL = "system-critical@picity.vn";
+    process.env.EMAIL_FALLBACK_FROM_NAME = "Picity Hệ Thống";
     process.env.EMAIL_FROM_EMAIL = "system-critical@picity.vn";
     process.env.EMAIL_FROM_NAME = "Picity Hệ Thống";
     process.env.EMAIL_EVENT_FALLBACK_FROM_EMAIL = "events-default@picity.vn";
     process.env.EMAIL_EVENT_FALLBACK_FROM_NAME = "Picity Sự Kiện";
     process.env.EMAIL_EVENT_FALLBACK_REPLY_TO = "hotro@picity.vn";
     invalidateSystemSettingsCache();
+  });
+
+  afterEach(() => {
+    process.env = { ...savedEnv };
   });
 
   afterEach(() => {

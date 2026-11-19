@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./_load-env";
 import net from "net";
 import { eq, and, count, inArray, like, sql } from "drizzle-orm";
 import { db } from "../lib/db";

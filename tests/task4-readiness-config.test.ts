@@ -105,5 +105,16 @@ describe("Task 4 — Staging/Migration/Legal/Cron Readiness", () => {
     const setupEnv = readFile("tests/setup-env.ts");
     expect(vitestCfg).toContain("./tests/setup-env.ts");
     expect(setupEnv).toContain("loadLocalEnvFiles");
+
+    for (const scriptRel of [
+      "scripts/seed.ts",
+      "scripts/clean-db.ts",
+      "scripts/playwright-verify-t5.ts",
+      "scripts/playwright-verify-t8.ts",
+      "scripts/run-load-test.ts",
+      "scripts/run-load-test-http-t8.ts",
+    ]) {
+      expect(readFile(scriptRel)).toContain('import "./_load-env";');
+    }
   });
 });

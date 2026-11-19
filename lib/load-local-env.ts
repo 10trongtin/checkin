@@ -10,7 +10,7 @@ export function loadLocalEnvFiles(rootDir: string = process.cwd()): void {
   for (const filename of [".env.local", ".env"]) {
     const fullPath = path.resolve(rootDir, filename);
     if (fs.existsSync(fullPath)) {
-      dotenv.config({ path: fullPath });
+      dotenv.config({ path: fullPath, quiet: true });
     }
   }
 }
