@@ -449,7 +449,7 @@ describe("GÓI U2 — Thiệp mời luxury 9 mẫu + Email chi tiết trực qua
     expect(composed.html).toContain("1900 6868");
     expect(composed.html).toContain(ticketCode);
     expect(composed.html).toContain("mã QR");
-    expect(composed.html).toContain("Xem thiệp mời");
+    expect(composed.html).not.toContain("Xem thiệp mời");
     expect(composed.html).toContain("Rất hân hạnh được đón tiếp Quý khách!");
     expect(composed.html).not.toContain("cid:invitation-preview");
 

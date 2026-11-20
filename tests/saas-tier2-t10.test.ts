@@ -618,11 +618,14 @@ describe("SaaS Tier 2 Custom Domains, Email Level 2, T9 Sample Exclusion & QR De
     expect(checkFail.dmarcOk).toBe(false);
     expect(checkFail.statusMessage).toBe("Email đang gửi từ địa chỉ mặc định để tránh vào thư rác");
 
+    const level1Baseline = await resolveEmailSettings(tenantAId, null);
     const fallbackResolved = await resolveEmailSettings(tenantAId, activeDom.id, {
       dnsAdapter: incompleteDns,
     });
     expect(fallbackResolved.level).toBe("LEVEL_1");
-    expect(fallbackResolved.fromEmail).toBe("ve-moi@picity.vn");
+    expect(fallbackResolved.fromEmail).toBe(level1Baseline.fromEmail);
+    expect(fallbackResolved.fromEmail).not.toBe("ve-moi@chudautu.vn");
+    expect(fallbackResolved.replyTo).toBe("reply-t10@picity.vn");
 
     // Case B: All 3 SPF + DKIM + DMARC present -> LEVEL_2!
     const fullEmailDns: DnsLookupAdapter = {

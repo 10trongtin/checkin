@@ -40,6 +40,7 @@ describe("GÓI S2 — 22 BT fixes (21 BTs from Lenh_Sua_BT + BT-79)", () => {
   const tenantSlug = `s2-test-tenant-${Date.now()}`;
   let tenantId: string;
   let adminUserId: string;
+  let adminEmail: string;
   let eventId: string;
   let eventSlug: string;
   let agencyId: string;
@@ -70,6 +71,7 @@ describe("GÓI S2 — 22 BT fixes (21 BTs from Lenh_Sua_BT + BT-79)", () => {
       })
       .returning();
     adminUserId = admin.id;
+    adminEmail = admin.email;
 
     const startsAt = new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString();
     const endsAt = new Date(Date.now() + 2 * 24 * 3600 * 1000 + 3 * 3600 * 1000).toISOString();
@@ -368,7 +370,7 @@ describe("GÓI S2 — 22 BT fixes (21 BTs from Lenh_Sua_BT + BT-79)", () => {
       tenantId,
       {
         method: "POST",
-        body: JSON.stringify({ toEmail: "admin-s2@picity.vn" }),
+        body: JSON.stringify({ toEmail: adminEmail }),
       }
     );
     const res = await postEventTestEmailApi(req, { params: Promise.resolve({ id: eventId }) });
@@ -395,7 +397,7 @@ describe("GÓI S2 — 22 BT fixes (21 BTs from Lenh_Sua_BT + BT-79)", () => {
       tenantId,
       {
         method: "POST",
-        body: JSON.stringify({ toEmail: "admin-s2@picity.vn" }),
+        body: JSON.stringify({ toEmail: adminEmail }),
       }
     );
     const okRes = await postEventTestEmailApi(okReq, { params: Promise.resolve({ id: eventId }) });

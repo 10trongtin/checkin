@@ -832,7 +832,7 @@ export async function registerAttendee(
     cand2 = generateTicketCode(prefixSeed);
   }
 
-  return await withTenantContext(tenantId, async (tx) => {
+  const txResult: RegistrationSubmitResult = await withTenantContext(tenantId, async (tx) => {
     // 3A. Acquire row-level lock on event FIRST in its own statement so the subsequent
     // stats/duplicate CTE receives a fresh READ COMMITTED snapshot AFTER prior writers commit.
     const lockRes = await tx.execute(sql`
@@ -1088,9 +1088,6 @@ export async function registerAttendee(
 
     if (effectiveCap !== null && effectiveCap !== undefined) {
       if (stats.event_people + partySize > effectiveCap) {
-        if (!options?.isTest) {
-          await incrementEventRejectionCount(initialEvent.id);
-        }
         return {
           success: false,
           statusCode: 409,
@@ -1355,4 +1352,10 @@ export async function registerAttendee(
       status: "PENDING_APPROVAL",
     };
   });
+
+  if (!txResult.success && txResult.code === "EVENT_FULL" && !options?.isTest) {
+    await incrementEventRejectionCount(initialEvent.id);
+  }
+
+  return txResult;
 }

@@ -6,6 +6,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { invalidateHostCache } from "@/lib/saas/host";
+import { FEATURE_FLAG_DEFINITIONS } from "@/lib/super/feature-flags";
 import { recordLoginHistory, pruneOldLoginHistory } from "@/lib/super/compliance";
 
 import {
@@ -519,7 +520,7 @@ describe("SPEC v3 GÓI 2 — Super Admin Endpoints #41-#47, Ctrl+K Search, §11 
       })
     );
     const listJson = await listRes.json();
-    expect(listJson.tenants[0].flags).toHaveLength(6);
+    expect(listJson.tenants[0].flags).toHaveLength(FEATURE_FLAG_DEFINITIONS.length);
 
     const [audit] = await db
       .select()
