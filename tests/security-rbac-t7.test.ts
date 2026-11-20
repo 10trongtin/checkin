@@ -390,19 +390,19 @@ describe("Security, RBAC, and SaaS Limits — Task T7 (§11, §12, §15, §17.9)
     });
 
     it("calculates effective registration capacity = min(event.capacity, planLimit)", async () => {
-      // STANDARD plan max registrations per event is 2,000
+      // STANDARD plan max registrations per event is 500 (Phase 2 Spec v2 §2.2)
       await db
         .update(schema.tenants)
         .set({ plan: "STANDARD", planLimits: null })
         .where(eq(schema.tenants.id, tenantId));
 
-      // Event wants 5,000 capacity, but plan caps at 2,000
+      // Event wants 5,000 capacity, but plan caps at 500
       const cap1 = await getEffectiveEventCapacity(tenantId, 5000);
-      expect(cap1).toBe(2000);
+      expect(cap1).toBe(500);
 
-      // Event wants 1,000 capacity -> allowed 1,000
-      const cap2 = await getEffectiveEventCapacity(tenantId, 1000);
-      expect(cap2).toBe(1000);
+      // Event wants 300 capacity -> allowed 300
+      const cap2 = await getEffectiveEventCapacity(tenantId, 300);
+      expect(cap2).toBe(300);
 
       // Restore plan
       await db

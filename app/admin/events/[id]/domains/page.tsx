@@ -493,7 +493,7 @@ export default function EventDomainsPage() {
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1">
             <div className="font-bold text-[#0A2969]">Bước 2 · Gửi tin nhắn cho IT</div>
             <p className="text-[11px] text-slate-600 leading-relaxed">
-              Bấm <strong>Sao chép gửi IT</strong> để gửi 2 dòng cấu hình trỏ tên miền web (CNAME + mã xác minh TXT). Email gửi đi cần thêm 3 dòng xác thực riêng ở trang{" "}
+              Bấm <strong>Sao chép gửi IT</strong> để gửi 2 dòng cấu hình trỏ tên miền web (dòng trỏ địa chỉ và dòng mã xác minh). Email gửi đi cần thêm 3 dòng xác thực riêng ở trang{" "}
               <Link
                 href="/admin/settings/email#custom-domain-email"
                 className="font-semibold text-[#0A2969] underline"

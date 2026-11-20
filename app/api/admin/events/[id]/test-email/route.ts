@@ -31,6 +31,18 @@ export async function POST(
 
     const actorEmail = (ctx.email || "").trim().toLowerCase();
     const requestedTo = typeof body.toEmail === "string" ? body.toEmail.trim().toLowerCase() : "";
+    if (requestedTo && (!requestedTo.includes("@") || requestedTo.includes(" "))) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: {
+            code: "INVALID_EMAIL",
+            message: "Địa chỉ email kiểm tra không hợp lệ",
+          },
+        },
+        { status: 400 }
+      );
+    }
     if (requestedTo && requestedTo !== actorEmail) {
       return NextResponse.json(
         {

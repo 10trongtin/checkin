@@ -241,7 +241,7 @@ describe("GÓI U2 — Thiệp mời luxury 9 mẫu + Email chi tiết trực qua
 
     // Save short admin greeting to prove U2.2 preserves the structured event table & inline preview
     await updateTenantEmailSettings(tenantId, adminUserId, {
-      fromName: "BTC Picity Luxury",
+      fromName: "BTC Luxury Homes",
       replyTo: "btc@example.com",
       invitationSubject: "Thiệp mời: {{eventName}} — Mã vé {{ticketCode}}",
       invitationBodyHtml:

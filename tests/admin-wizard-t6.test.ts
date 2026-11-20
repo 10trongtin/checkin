@@ -598,12 +598,12 @@ describe("Task T6: Admin Wizard, Dashboard, Excel Import/Export, and Settings (�
 
       // Update with valid 3 separate fields
       const updated = await updateTenantEmailSettings(tenantId, adminUserId, {
-        fromName: "Ban Tổ Chức Picity Event",
+        fromName: "Ban Tổ Chức Skyline Event",
         replyTo: "support-event@picity.vn",
         invitationSubject: "Vé Mời Dự Án Mới",
       });
 
-      expect(updated.fromName).toBe("Ban Tổ Chức Picity Event");
+      expect(updated.fromName).toBe("Ban Tổ Chức Skyline Event");
       expect(updated.replyTo).toBe("support-event@picity.vn");
       expect(updated.invitationSubject).toBe("Vé Mời Dự Án Mới");
 

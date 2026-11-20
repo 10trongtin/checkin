@@ -75,6 +75,10 @@ describe("Task 4 — Staging/Migration/Legal/Cron Readiness", () => {
     const mig27 = readFile("supabase/migrations/0027_sync_plan_catalog_and_defaults.sql");
     expect(mig27).toContain('"maxRegistrationsPerEvent" = 500');
     expect(mig27).toContain('"maxRegistrationsPerEvent" = 5000');
+
+    const mig28 = readFile("supabase/migrations/0028_update_legal_version_defaults.sql");
+    expect(mig28).toContain("2026-11-v1");
+    expect(readFile("db/schema.ts")).not.toContain('"DRAFT-0.0"');
   });
 
   it(".env.example documents all required Phase 1 & Phase 2 Staging variables", () => {

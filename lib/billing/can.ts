@@ -295,7 +295,7 @@ export function can(
     if (!systemDataPushEnabled || !flags.integrationsEnabled) {
       return makeDecision(false, {
         code: "DATA_PUSH_DISABLED_BY_SUPER_ADMIN",
-        message: "Tính năng đẩy dữ liệu đang tắt bởi Super Admin.",
+        message: "Tính năng đẩy dữ liệu đang tắt bởi Super Admin",
         statusCode: 422,
       });
     }
@@ -319,7 +319,7 @@ export function can(
   if (action === "use_embed") {
     if (!flags.embedFormEnabled) {
       return makeDecision(false, {
-        code: "PLAN_FEATURE_LOCKED",
+        code: "FEATURE_DISABLED",
         message: "Tính năng nhúng form vào website hiện đang tắt cho tổ chức này.",
         statusCode: 403,
       });

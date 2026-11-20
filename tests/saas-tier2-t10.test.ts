@@ -594,7 +594,7 @@ describe("SaaS Tier 2 Custom Domains, Email Level 2, T9 Sample Exclusion & QR De
 
     // Update tenant Level-1 settings first
     await updateTenantEmailSettings(tenantAId, adminAId, {
-      fromName: "Picity T10 Test",
+      fromName: "Chủ Đầu Tư Skyline T10",
       replyTo: "reply-t10@picity.vn",
     });
 

@@ -5,7 +5,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/db/schema";
 import { hasCustomEmailCredentials, resolveEmailSettings } from "@/lib/email/service";
-import { getTenantEmailSettings, updateTenantEmailSettings } from "@/lib/admin/email-settings";
+import { getTenantEmailSettings, testSendEmail, updateTenantEmailSettings } from "@/lib/admin/email-settings";
 import { setFeatureFlag } from "@/lib/super/feature-flags";
 
 function readSource(...segments: string[]): string {
@@ -162,7 +162,7 @@ describe("Email Scope Policy — Org vs System Fallback & Super Admin Toggle", (
     expect(resolvedDefault.fromEmail).toBe("system-default@picity.vn");
     expect(resolvedDefault.fromName).toBe("Ban Tổ Chức Picity");
 
-    // 2. When flag is true, tenant configures its own BREVO server + custom fromEmail
+    // 2. When flag is true, tenant configures its own BREVO server + custom fromEmail (stays UNVERIFIED until test email passes — Gói E1 E-03)
     await updateTenantEmailSettings(tenantId, adminUserId, {
       providerType: "BREVO",
       fromName: "Custom Org Mailer",
@@ -170,8 +170,23 @@ describe("Email Scope Policy — Org vs System Fallback & Super Admin Toggle", (
       apiKey: "xkeysib-test-secret-key",
     });
 
+    const unverifiedView = await getTenantEmailSettings(tenantId);
+    expect(unverifiedView.hasTenantCredentials).toBe(true);
+    expect(unverifiedView.customEmailStatus).toBe("UNVERIFIED");
+    expect(unverifiedView.systemFallbackActive).toBe(true);
+
+    // Send verification test email to logged-in admin -> promotes customEmailStatus = ACTIVE
+    const verifyRes = await testSendEmail(tenantId, "email-policy-admin@picity.vn", null, {
+      actorUserId: adminUserId,
+      actorEmail: "email-policy-admin@picity.vn",
+      activateCustomOnSuccess: true,
+      skipRateLimit: true,
+    });
+    expect(verifyRes.success).toBe(true);
+
     const customView = await getTenantEmailSettings(tenantId);
     expect(customView.hasTenantCredentials).toBe(true);
+    expect(customView.customEmailStatus).toBe("ACTIVE");
     expect(customView.systemFallbackActive).toBe(false);
     expect(customView.effectiveFromEmail).toBe("events@custom-org.vn");
 

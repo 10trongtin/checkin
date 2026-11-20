@@ -55,9 +55,9 @@ describe("Gọn UI Quản lý khách thuê P0 (A1–A12, B2, B3)", () => {
     expect(consoleSrc).toContain("!hasAnyContact ?");
     expect(consoleSrc).toContain("Tổng {t.stats.registrationsTotal}");
 
-    // A7 & A9: gộp tiêu đề + đưa nút Tạo khách thuê vào thanh lọc
+    // A7 & A9: tiêu đề breadcrumb gọn + giữ tiêu đề section 2 theo BT-70 (§10.8) + đưa nút Tạo khách thuê vào thanh lọc
     expect(consoleSrc).toContain("Khách thuê — Danh sách tổ chức");
-    expect(consoleSrc).not.toContain("2. Quản lý khách thuê");
+    expect(consoleSrc).toContain("2. Quản lý khách thuê");
     expect(consoleSrc).toContain('activeTab !== "tenants"');
     expect(consoleSrc).toContain('placeholder="Tìm tên, slug, SĐT, email…"');
 

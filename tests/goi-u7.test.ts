@@ -398,7 +398,7 @@ describe("GÓI U7 — Sức khỏe Hệ thống, Thao tác hàng loạt, Securit
     expect(listDsrRes.status).toBe(200);
   });
 
-  it("U7-6: 7 quy tắc cảnh báo chủ động, đánh giá cảnh báo & acknowledge", async () => {
+  it("U7-6: 8 quy tắc cảnh báo chủ động (§28.12 gồm SPAM_COMPLAINT_DETECTED), đánh giá cảnh báo & acknowledge", async () => {
     const rulesRes = await getAlertRulesRoute(
       makeReq("http://localhost/api/super/alert-rules", {
         headers: { "x-user-id": superAdminId },
@@ -406,7 +406,8 @@ describe("GÓI U7 — Sức khỏe Hệ thống, Thao tác hàng loạt, Securit
     );
     expect(rulesRes.status).toBe(200);
     const rulesJson = await rulesRes.json();
-    expect(rulesJson.data.rules.length).toBe(7);
+    expect(rulesJson.data.rules.length).toBe(8);
+    expect(rulesJson.data.rules.some((r: any) => r.key === "SPAM_COMPLAINT_DETECTED")).toBe(true);
 
     const patchRes = await patchAlertRulesRoute(
       makeReq("http://localhost/api/super/alert-rules", {

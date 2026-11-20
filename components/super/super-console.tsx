@@ -1929,7 +1929,7 @@ export function SuperConsole({
                                   <Link
                                     href={`/super/tenants/${t.id}`}
                                     title={t.name}
-                                    className="font-semibold text-[#0A2969] hover:underline break-words max-w-[240px] block text-[13px] leading-snug"
+                                    className="font-semibold text-[#0A2969] hover:underline line-clamp-2 break-words max-w-[240px] text-[13px] leading-snug"
                                   >
                                     {t.name}
                                   </Link>

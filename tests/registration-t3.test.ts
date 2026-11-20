@@ -59,6 +59,17 @@ describe("Registration & Public Landing — Task T3 (§6, §15, §19.4, §25, §
   ];
 
   beforeAll(async () => {
+    // 0. Defensive cleanup in case an earlier test run timed out before afterAll
+    await db.delete(schema.registrationConsents).where(eq(schema.registrationConsents.tenantId, tenantId));
+    await db.delete(schema.registrations).where(eq(schema.registrations.tenantId, tenantId));
+    await db.delete(schema.inviteListEntries).where(eq(schema.inviteListEntries.tenantId, tenantId));
+    await db.delete(schema.inviteImports).where(eq(schema.inviteImports.tenantId, tenantId));
+    await db.delete(schema.eventTimeSlots).where(eq(schema.eventTimeSlots.tenantId, tenantId));
+    await db.delete(schema.attendeeTypes).where(eq(schema.attendeeTypes.tenantId, tenantId));
+    await db.delete(schema.agencies).where(eq(schema.agencies.tenantId, tenantId));
+    await db.delete(schema.emailLogs).where(eq(schema.emailLogs.tenantId, tenantId));
+    await db.delete(schema.events).where(eq(schema.events.tenantId, tenantId));
+
     // 1. Create test tenant and user
     await db
       .insert(schema.tenants)

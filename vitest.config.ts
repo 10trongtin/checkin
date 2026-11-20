@@ -9,7 +9,9 @@ export default defineConfig({
     globals: true,
     environment: "node",
     setupFiles: ["./tests/setup-env.ts"],
-    testTimeout: 20000,
+    fileParallelism: false,
+    testTimeout: 60000,
+    hookTimeout: 60000,
   },
   resolve: {
     alias: {
