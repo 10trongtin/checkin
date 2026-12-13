@@ -7,7 +7,7 @@ import { LogoutButton } from "@/components/admin/logout-button";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Điều phối hệ thống | Picity Check-in",
+  title: "Điều phối hệ thống | Check-in sự kiện",
   robots: { index: false, follow: false },
 };
 
@@ -42,7 +42,7 @@ export default async function SuperLayout({
                 className="font-bold text-base tracking-tight leading-none"
                 style={{ color: "#0A2969" }}
               >
-                PICITY SAAS
+                HỆ THỐNG SAAS
               </span>
               <span
                 className="text-[10px] uppercase font-bold tracking-widest leading-none mt-1"

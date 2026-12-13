@@ -13,7 +13,7 @@ import { CheckoutView } from "@/components/billing/checkout-view";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Chi tiết đơn thanh toán | Picity Check-in",
+  title: "Chi tiết đơn thanh toán | Check-in sự kiện",
   description: "Theo dõi trạng thái thanh toán và mã QR cho đơn hàng dịch vụ.",
 };
 

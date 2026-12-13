@@ -210,7 +210,7 @@ export function composeInvitationEmail(
   </p>
 
   <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
-  <p style="font-size: 12px; color: #94a3b8; text-align: center;">Email này được gửi tự động từ hệ thống quản lý sự kiện Picity Check-in.</p>
+  <p style="font-size: 12px; color: #94a3b8; text-align: center;">Email này được gửi tự động từ hệ thống Check-in sự kiện.</p>
 </div>
 `;
 

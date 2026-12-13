@@ -2641,7 +2641,7 @@ export function SuperConsole({
                   <input
                     type="text"
                     value={sysSettings.email?.eventDefault?.fromName || ""}
-                    placeholder="Picity Events"
+                    placeholder="Ban Tổ Chức Sự Kiện"
                     onChange={(e) =>
                       setSysSettings({
                         ...sysSettings,

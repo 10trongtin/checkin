@@ -132,11 +132,11 @@ async function sendTrialVerificationEmailDirect(params: {
   trialDays: number;
   idempotencyKey?: string;
 }): Promise<{ success: boolean; misconfiguredError?: string | null; errorMessage?: string }> {
-  const subject = `Xác thực đăng ký dùng thử ${params.trialDays} ngày — Picity Check-in`;
+  const subject = `Xác thực đăng ký dùng thử ${params.trialDays} ngày — Check-in sự kiện`;
   const html = `<div style="font-family:'Be Vietnam Pro',sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
     <h2 style="color:#0A2969;margin-top:0">Xác thực tài khoản dùng thử</h2>
     <p>Xin chào <strong>${escapeHtml(params.contactName)}</strong>,</p>
-    <p>Cảm ơn <strong>${escapeHtml(params.companyName)}</strong> đã đăng ký dùng thử miễn phí ${params.trialDays} ngày Picity Check-in.</p>
+    <p>Cảm ơn <strong>${escapeHtml(params.companyName)}</strong> đã đăng ký dùng thử miễn phí ${params.trialDays} ngày Check-in sự kiện.</p>
     <p>Vui lòng bấm nút bên dưới trong vòng 24 giờ để hoàn tất kích hoạt không gian làm việc và sự kiện mẫu của bạn:</p>
     <p style="margin:24px 0"><a href="${escapeHtml(params.verifyUrl)}" style="background:#0A2969;color:#fff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:700;display:inline-block">Xác thực email và bắt đầu</a></p>
     <p style="font-size:12px;color:#64748b">Nếu nút không bấm được, mở liên kết: ${escapeHtml(params.verifyUrl)}</p>

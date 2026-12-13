@@ -397,7 +397,7 @@ export async function getTenantEmailSettings(
         tenantId,
         scope: "TENANT",
         providerType: "SMTP",
-        fromName: "Ban Tổ Chức Picity",
+        fromName: "Ban Tổ Chức Sự Kiện",
         fromEmail: "ve-moi@picity.vn",
         replyTo: "hotro@picity.vn",
         customEmailStatus: "OFF",
@@ -1138,7 +1138,7 @@ export async function testSendEmail(
 
   let subject = options?.eventName
     ? `[Email kiểm tra] Thiệp mời: ${options.eventName}`
-    : `Email kiểm tra cấu hình gửi thư — Picity Check-in`;
+    : `Email kiểm tra cấu hình gửi thư — Check-in sự kiện`;
 
   try {
     resolvedRoute = await resolveEmailRoute("EVENT", tenantId, eventDomainId, {
@@ -1201,7 +1201,7 @@ export async function testSendEmail(
 
     const sampleTicketCode = `${eventRow?.ticketPrefix || "PCT"}-TEST01`;
     const sampleSig = signTicket(sampleTicketCode, eventRow?.id || tenantId);
-    const eventName = eventRow?.name || options?.eventName || "Sự kiện Picity Check-in";
+    const eventName = eventRow?.name || options?.eventName || "Sự kiện";
     const eventLocation = eventRow?.location || "Trung tâm Hội nghị Picity";
     const eventDateTime = new Date(eventRow?.startsAt || Date.now()).toLocaleString("vi-VN", {
       timeZone: "Asia/Ho_Chi_Minh",

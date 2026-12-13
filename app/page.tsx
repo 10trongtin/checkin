@@ -80,7 +80,7 @@ export default async function HomePage() {
         >
           P
         </div>
-        <h1 className="text-xl font-bold text-slate-900">Picity Check-in Platform</h1>
+        <h1 className="text-xl font-bold text-slate-900">Hệ thống quản lý đăng ký và check-in sự kiện</h1>
         <p className="text-sm text-slate-500">
           Nền tảng quản lý sự kiện, phát hành thiệp mời QR và check-in trực tuyến.
         </p>

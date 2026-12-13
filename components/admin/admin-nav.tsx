@@ -452,7 +452,7 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
                   className="font-bold text-sm tracking-tight leading-none"
                   style={{ color: "#0A2969" }}
                 >
-                  PICITY
+                  HỆ THỐNG
                 </span>
                 <span
                   className="text-[10px] uppercase font-bold tracking-wider leading-none mt-1"
@@ -586,7 +586,7 @@ export function AdminNav({ children }: { children?: React.ReactNode }) {
                 P
               </div>
               <span className="font-bold text-sm" style={{ color: "#0A2969" }}>
-                PICITY
+                HỆ THỐNG
               </span>
             </Link>
 

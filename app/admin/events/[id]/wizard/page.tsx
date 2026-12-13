@@ -7,7 +7,7 @@ interface PageProps {
 }
 
 export const metadata = {
-  title: "Cấu hình sự kiện | Picity Check-in",
+  title: "Cấu hình sự kiện | Check-in sự kiện",
 };
 
 export default async function EditEventWizardPage({ params, searchParams }: PageProps) {

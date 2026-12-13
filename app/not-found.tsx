@@ -37,7 +37,7 @@ export default function NotFound() {
         </div>
 
         <div className="text-xs text-slate-400">
-          Hệ thống quản lý check-in sự kiện Picity
+          Hệ thống quản lý check-in sự kiện
         </div>
       </div>
     </div>

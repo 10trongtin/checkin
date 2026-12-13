@@ -5,8 +5,8 @@ import { DEFAULT_TERMS_VERSION } from "@/lib/legal";
 // Điều khoản sử dụng dịch vụ SaaS (§4.3).
 
 export const metadata: Metadata = {
-  title: "Điều khoản sử dụng | Picity Check-in",
-  description: "Điều khoản sử dụng dịch vụ Picity Check-in dành cho đơn vị tổ chức sự kiện.",
+  title: "Điều khoản sử dụng | Check-in sự kiện",
+  description: "Điều khoản sử dụng dịch vụ Check-in sự kiện dành cho đơn vị tổ chức sự kiện.",
 };
 
 export default function TermsPage() {
@@ -28,14 +28,14 @@ export default function TermsPage() {
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
             Áp dụng cho tổ chức, doanh nghiệp đăng ký sử dụng nền tảng quản lý sự kiện và check-in
-            Picity Check-in.
+            Check-in sự kiện.
           </p>
         </div>
 
         <section className="space-y-2 text-sm leading-relaxed text-slate-700">
           <h2 className="text-base font-bold text-slate-900">1. Phạm vi cung cấp dịch vụ</h2>
           <p>
-            Picity Check-in cung cấp hạ tầng tạo trang đăng ký sự kiện, phát hành thiệp mời QR, quét
+            Check-in sự kiện cung cấp hạ tầng tạo trang đăng ký sự kiện, phát hành thiệp mời QR, quét
             vé tại cổng và thống kê tham dự theo hạn mức của từng bậc sử dụng.
           </p>
         </section>

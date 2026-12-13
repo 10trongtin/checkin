@@ -82,7 +82,7 @@ export async function resolveReceiptSellerInfo(): Promise<ReceiptSellerInfo> {
   const legalName =
     (typeof rawSeller.legalName === "string" && rawSeller.legalName.trim()) ||
     process.env.SELLER_LEGAL_NAME?.trim() ||
-    "Picity Check-in";
+    "Check-in sự kiện";
   const taxCode =
     (typeof rawSeller.taxCode === "string" && rawSeller.taxCode.trim()) ||
     process.env.SELLER_TAX_CODE?.trim() ||

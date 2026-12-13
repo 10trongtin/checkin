@@ -164,7 +164,7 @@ function renderEmbedDisabledResponse(): NextResponse {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Form đăng ký này chưa được mở nhúng | Picity</title>
+  <title>Form đăng ký này chưa được mở nhúng | Hệ thống</title>
   <style>
     body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#1e293b;font-family:'Be Vietnam Pro',system-ui,-apple-system,sans-serif;padding:24px}
     .card{max-width:448px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;text-align:center;box-shadow:0 1px 2px rgba(15,23,42,.05)}
@@ -277,7 +277,7 @@ function unknownHostResponse(pathname: string): NextResponse {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Không tìm thấy tên miền | Picity Check-in</title>
+  <title>Không tìm thấy tên miền | Check-in sự kiện</title>
   <style>
     body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,sans-serif;padding:24px}
     .card{max-width:420px;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:32px;text-align:center}

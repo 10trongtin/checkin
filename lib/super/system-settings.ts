@@ -281,7 +281,7 @@ const DEFAULT_SYSTEM_BRANDING: SystemBrandingDefaults = {
   secondaryColor: "#00D2D3",
   fontKey: "be-vietnam-pro",
   logoUrl: null,
-  poweredByText: "Check-in bởi Picity",
+  poweredByText: "Check-in bởi hệ thống",
 };
 
 const SETTINGS_CACHE_TTL_MS = 15_000;

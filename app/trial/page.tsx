@@ -7,9 +7,9 @@ import { TrialSignupForm } from "@/components/billing/trial-signup-form";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Đăng ký dùng thử | Picity Check-in",
+  title: "Đăng ký dùng thử | Check-in sự kiện",
   description:
-    "Tạo tài khoản dùng thử miễn phí Picity Check-in không cần thẻ thanh toán.",
+    "Tạo tài khoản dùng thử miễn phí Check-in sự kiện không cần thẻ thanh toán.",
 };
 
 /**

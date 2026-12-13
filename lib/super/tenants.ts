@@ -1423,7 +1423,7 @@ export async function createSuperAdmin(
     name: created.name,
     email: created.email,
     authUserId: created.authUserId,
-    tenantName: "Picity Check-in Platform (Super Admin)",
+    tenantName: "Hệ thống quản lý đăng ký và check-in sự kiện (Super Admin)",
     actorUserId,
   });
 
@@ -1466,7 +1466,7 @@ export async function updateSuperAdmin(
       name: target.name,
       email: target.email,
       authUserId: target.authUserId,
-      tenantName: "Picity Check-in Platform (Super Admin)",
+      tenantName: "Hệ thống quản lý đăng ký và check-in sự kiện (Super Admin)",
       actorUserId,
     });
     await logAudit({
@@ -1577,7 +1577,7 @@ export async function getSystemEmailSettingsView() {
         tenantId: null,
         scope: "SYSTEM",
         providerType: "SMTP",
-        fromName: process.env.EMAIL_FALLBACK_FROM_NAME || "Picity Check-in Platform",
+        fromName: process.env.EMAIL_FALLBACK_FROM_NAME || "Hệ thống quản lý đăng ký và check-in sự kiện",
         fromEmail: process.env.EMAIL_FALLBACK_FROM_EMAIL || "no-reply@picity.vn",
         replyTo: process.env.EMAIL_FALLBACK_REPLY_TO || "support@picity.vn",
         invitationSubject: "Thiệp mời: {{eventName}} — Mã vé {{ticketCode}}",

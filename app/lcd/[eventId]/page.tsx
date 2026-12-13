@@ -514,7 +514,7 @@ export default function LcdDisplayPage() {
           pointerEvents: "none",
         }}
       >
-        PICITY
+        HỆ THỐNG
       </div>
 
       <main

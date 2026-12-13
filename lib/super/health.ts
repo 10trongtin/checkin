@@ -479,7 +479,7 @@ export async function runDailySystemEmailHealthCheck(options?: {
           fromName: sysRoute.from.name,
           fromEmail: sysRoute.from.email,
           replyTo: sysRoute.from.replyTo || undefined,
-          subject: `[Kiểm tra hệ thống ${checkedDateVn}] Hạ tầng gửi email Picity Check-in`,
+          subject: `[Kiểm tra hệ thống ${checkedDateVn}] Hạ tầng gửi email Check-in sự kiện`,
           html: `<p>Kiểm tra sức khoẻ gửi email hệ thống hằng ngày lúc <strong>${checkedAt}</strong> — kết quả: Sẵn sàng.</p>`,
           text: `Kiem tra suc khoe email he thong ngay ${checkedDateVn} luc ${checkedAt}: San sang.`,
         },

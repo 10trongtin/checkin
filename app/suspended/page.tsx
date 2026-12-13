@@ -2,7 +2,7 @@ import React from "react";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Tạm dừng | Picity Check-in",
+  title: "Tạm dừng | Check-in sự kiện",
   robots: { index: false, follow: false },
 };
 

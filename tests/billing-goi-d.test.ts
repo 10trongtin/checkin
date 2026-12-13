@@ -806,7 +806,7 @@ describe("Phase 2 Batch 2 — Gói d (Quản lý + Super Admin Nhóm 11 + Cron +
     expect(json.planDisplayName).toBe("Miễn phí");
     expect(json.usage.pendingInvites).toBe(1);
     expect(json.poweredBy.visible).toBe(true);
-    expect(json.poweredBy.removalBenefitLabel).toContain("Check-in bởi Picity");
+    expect(json.poweredBy.removalBenefitLabel).toContain("Check-in bởi hệ thống");
     expect(json.upgradeSuggestion.show).toBe(true);
     expect(json.upgradeSuggestion.reason).toBe("MULTIPLE_EVENT_ORDERS");
     expect(json.orders[0].receiptUrl).toMatch(/^\/api\/billing\/receipts\//);

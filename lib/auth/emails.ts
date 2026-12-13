@@ -205,7 +205,7 @@ export async function sendUserInviteEmail(params: {
       ? templates.inviteIntro.trim()
       : null;
 
-  const orgLabel = params.tenantName?.trim() || "hệ thống Picity Check-in";
+  const orgLabel = params.tenantName?.trim() || "hệ thống Check-in sự kiện";
   const subject = customSubject
     ? customSubject.replace(/\{\{tenantName\}\}/g, orgLabel)
     : `Kích hoạt tài khoản — ${orgLabel}`;
@@ -303,7 +303,7 @@ export async function sendPasswordResetEmail(params: {
       ? templates.resetPasswordSubject.trim()
       : null;
 
-  const subject = customSubject || "Đặt lại mật khẩu tài khoản Picity Check-in";
+  const subject = customSubject || "Đặt lại mật khẩu tài khoản Check-in sự kiện";
   const html = `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
     <h2 style="color:#0A2969;margin-top:0">Đặt lại mật khẩu</h2>
     <p>Xin chào <strong>${escapeHtml(params.name)}</strong>,</p>
@@ -355,7 +355,7 @@ export async function sendEmailChangeVerification(params: {
   const adminBase = getPrimaryAdminBaseUrl();
   const actionUrl = `${adminBase}/verify-email?token=${encodeURIComponent(token.rawToken)}`;
 
-  const subject = "Xác minh địa chỉ email đăng nhập mới — Picity Check-in";
+  const subject = "Xác minh địa chỉ email đăng nhập mới — Check-in sự kiện";
   const html = `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
     <h2 style="color:#0A2969;margin-top:0">Xác minh email mới</h2>
     <p>Xin chào <strong>${escapeHtml(params.name)}</strong>,</p>

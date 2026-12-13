@@ -925,7 +925,7 @@ export async function getSuperBillingSettings() {
     trialDays: Number(sys.operational.trialDays) || 14,
     tierLimits: rawOps?.tierLimits || null,
     refundApprovalThreshold,
-    poweredByText: sys.systemBranding?.poweredByText || "Check-in bởi Picity",
+    poweredByText: sys.systemBranding?.poweredByText || "Check-in bởi hệ thống",
     sellerInfo: rawOps?.sellerInfo || {},
     disposableEmailDomains: Array.isArray(rawOps?.disposableEmailDomains)
       ? rawOps.disposableEmailDomains

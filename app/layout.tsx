@@ -20,7 +20,7 @@ const beVietnamPro = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Picity Check-in Platform",
+  title: "Hệ thống quản lý đăng ký và check-in sự kiện",
   description: "Phase 1 Website Check-in System",
 };
 

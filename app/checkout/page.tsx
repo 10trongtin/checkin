@@ -22,7 +22,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Thanh toán & Nâng cấp gói | Picity Check-in",
+  title: "Thanh toán & Nâng cấp gói | Check-in sự kiện",
   description: "Khởi tạo đơn hàng và thanh toán trực tuyến qua mã QR.",
 };
 

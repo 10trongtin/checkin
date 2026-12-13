@@ -20,7 +20,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const data = await getPublicEventData(eventSlug);
   if (!data) {
     return {
-      title: "Không tìm thấy sự kiện | Picity",
+      title: "Không tìm thấy sự kiện | Hệ thống",
       description: "Trang sự kiện không tồn tại hoặc đã bị gỡ.",
     };
   }
@@ -35,19 +35,19 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   );
   if (!hostCheck.allowed) {
     return {
-      title: "Không tìm thấy sự kiện | Picity",
+      title: "Không tìm thấy sự kiện | Hệ thống",
       description: "Trang sự kiện không tồn tại hoặc đã bị gỡ.",
     };
   }
   if (hostCheck.suspended || data.tenantStatus === "SUSPENDED") {
     return {
-      title: "Tạm dừng | Picity Check-in",
+      title: "Tạm dừng | Check-in sự kiện",
       description: "Trang sự kiện hiện đang tạm dừng.",
     };
   }
 
   const { event, landingConfig } = data;
-  const title = `${event.name} | Picity Check-in`;
+  const title = `${event.name} | Check-in sự kiện`;
   const description =
     sanitizePublicEventCopy(
       landingConfig.subtitle ||

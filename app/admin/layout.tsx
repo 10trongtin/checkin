@@ -9,7 +9,7 @@ import { isSaasEnabled } from "@/lib/saas/config";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Quản trị sự kiện | Picity Check-in",
+  title: "Quản trị sự kiện | Check-in sự kiện",
 };
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {

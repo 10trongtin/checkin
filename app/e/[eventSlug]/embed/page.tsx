@@ -20,7 +20,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
   if (!eventData || !eventData.embedConfig.enabled || eventData.embedConfig.allowedOrigins.length === 0) {
     return {
-      title: "Nhúng form đăng ký | Picity",
+      title: "Nhúng form đăng ký | Hệ thống",
     };
   }
 

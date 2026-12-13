@@ -48,7 +48,7 @@ export function generateTotpSecret(numBytes = 20): string {
 export function buildOtpAuthUri(
   email: string,
   secret: string,
-  issuer = "Picity Check-in"
+  issuer = "Check-in sự kiện"
 ): string {
   const label = encodeURIComponent(`${issuer}:${email}`);
   const iss = encodeURIComponent(issuer);

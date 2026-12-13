@@ -10,7 +10,7 @@ import { CookieConsentGtag } from "@/components/billing/cookie-consent-gtag";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Bảng giá & Dùng thử | Picity Check-in",
+  title: "Bảng giá & Dùng thử | Check-in sự kiện",
   description:
     "Nền tảng check-in sự kiện bằng vé QR và màn chào sự kiện. Dùng thử miễn phí, thanh toán VietQR, không tự động trừ tiền.",
 };

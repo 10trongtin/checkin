@@ -151,11 +151,11 @@ export function SalesLanding({
           <Link href="/pricing" className="flex items-center gap-2.5 shrink-0">
             <img
               src="/images/picity-logo.png"
-              alt="Picity Check-in"
+              alt="Check-in sự kiện"
               className="w-8 h-8 rounded-lg object-contain"
             />
             <span className="font-extrabold tracking-tight text-base" style={{ color: "#0A2969" }}>
-              Picity Check-in
+              Check-in sự kiện
             </span>
           </Link>
 
@@ -234,7 +234,7 @@ export function SalesLanding({
               <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 shadow-lg">
                 <img
                   src="/images/screenshots/welcome-screen.png"
-                  alt="Màn chào sự kiện Picity Check-in khi khách quét vé QR"
+                  alt="Màn chào Check-in sự kiện khi khách quét vé QR"
                   className="w-full h-auto block"
                 />
                 <div className="px-4 py-2.5 bg-white border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
@@ -364,7 +364,7 @@ export function SalesLanding({
                 <div className="relative aspect-video bg-slate-950 overflow-hidden">
                   <img
                     src="/images/screenshots/welcome-screen.png"
-                    alt="Khung xem trước video quy trình Picity Check-in"
+                    alt="Khung xem trước video quy trình Check-in sự kiện"
                     className="w-full h-full object-cover opacity-90"
                   />
                   <div className="absolute inset-0 bg-slate-950/35 flex items-center justify-center p-4">
@@ -442,7 +442,7 @@ export function SalesLanding({
                   <li>{pricing.trial.maxAccounts} tài khoản nội bộ</li>
                   <li>{pricing.trial.maxCustomDomains} tên miền riêng</li>
                   <li>Đẩy dữ liệu &amp; nhúng form vào website</li>
-                  <li>Hiện dòng Check-in bởi Picity</li>
+                  <li>Hiện dòng Check-in bởi hệ thống</li>
                 </ul>
               </div>
 
@@ -475,7 +475,7 @@ export function SalesLanding({
                   <li>{pricing.free.maxAccounts} tài khoản nội bộ</li>
                   <li>{pricing.free.maxCustomDomains} tên miền riêng</li>
                   <li>Vé QR, thiệp PNG, lễ tân, báo cáo cơ bản</li>
-                  <li>Hiện dòng Check-in bởi Picity</li>
+                  <li>Hiện dòng Check-in bởi hệ thống</li>
                 </ul>
               </div>
 
@@ -543,7 +543,7 @@ export function SalesLanding({
                           ? "Nhúng form vào website của bạn"
                           : "Trang đăng ký công khai chuẩn di động"}
                       </li>
-                      <li>Gỡ dòng Check-in bởi Picity</li>
+                      <li>Gỡ dòng Check-in bởi hệ thống</li>
                     </ul>
                   </div>
 
@@ -661,7 +661,7 @@ export function SalesLanding({
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-          <span>© 2026 Picity Check-in</span>
+          <span>© 2026 Check-in sự kiện</span>
           <div className="flex items-center gap-4">
             <Link href="/terms" className="hover:text-slate-800">
               Điều khoản sử dụng

@@ -95,7 +95,7 @@ export async function GET(
       event: event || {
         id: reg.eventId,
         tenantId: reg.tenantId,
-        name: "Picity Event",
+        name: "Sự kiện",
         slug: "",
         startsAt: new Date().toISOString(),
         location: "Trung tâm hội nghị",

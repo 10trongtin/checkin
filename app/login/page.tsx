@@ -100,7 +100,7 @@ function LoginForm() {
             Đăng nhập hệ thống
           </h1>
           <p className="text-xs text-slate-500">
-            Cổng quản trị sự kiện &amp; quầy lễ tân Picity Check-in
+            Cổng quản trị sự kiện &amp; quầy lễ tân Check-in sự kiện
           </p>
         </div>
 

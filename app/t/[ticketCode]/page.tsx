@@ -17,7 +17,7 @@ interface PageProps {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { ticketCode } = await params;
   return {
-    title: `Thiệp mời điện tử ${ticketCode.toUpperCase()} | Picity`,
+    title: `Thiệp mời điện tử ${ticketCode.toUpperCase()} | Hệ thống`,
     description: `Thiệp mời tham dự sự kiện và mã QR check-in - ${ticketCode.toUpperCase()}`,
     other: {
       "Content-Security-Policy": "frame-ancestors 'none';",
@@ -115,7 +115,7 @@ export default async function TicketPage({ params }: PageProps) {
     status: reg.status,
     checkedInAt: reg.checkedInAt,
     emailMasked: maskedEmail,
-    eventName: event?.name || "Sự kiện Picity",
+    eventName: event?.name || "Sự kiện",
     eventLocation: event?.location || "Trung tâm hội nghị",
     eventStartsAt: event?.startsAt || new Date().toISOString(),
     invitationImageUrl: `/api/public/tickets/${reg.ticketCode}/image`,

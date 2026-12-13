@@ -111,7 +111,7 @@ const TEMPLATE_VISUALS: Record<
     border: "#D4AF37",
     label: "Navy sang trọng",
     subtitle: "THIỆP MỜI THAM DỰ",
-    desc: "Nền Navy Picity sang trọng, viền vàng kim (Mặc định)",
+    desc: "Nền Navy sang trọng, viền vàng kim (Mặc định)",
     styleCategory: "Sang trọng",
   },
   "hien-dai-cyan": {

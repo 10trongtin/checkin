@@ -14,7 +14,7 @@ export interface PoweredByBrandingResult {
 export function formatPoweredByLabel(poweredByText?: string | null): string {
   const clean = typeof poweredByText === "string" && poweredByText.trim()
     ? poweredByText.trim()
-    : "Check-in bởi Picity";
+    : "Check-in bởi hệ thống";
   return clean;
 }
 

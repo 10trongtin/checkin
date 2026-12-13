@@ -119,7 +119,7 @@ export default function AdminBrandSettingsPage() {
           onClick={handleResetDefault}
           className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
         >
-          Khôi phục mặc định Picity
+          Khôi phục mặc định hệ thống
         </button>
       </div>
 
@@ -274,7 +274,7 @@ export default function AdminBrandSettingsPage() {
               </div>
             )}
             <div className="text-sm font-extrabold leading-snug">
-              Sự kiện mẫu của {tenantName || "Picity"}
+              Sự kiện mẫu của {tenantName || "ban tổ chức"}
             </div>
             <div className="text-[11px] opacity-85">09:00 • Trung tâm Hội nghị</div>
             <span

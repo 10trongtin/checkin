@@ -197,7 +197,7 @@ function buildEnvSystemFallback(options?: {
 
   const resolved: EmailSettingsResolved = {
     providerType,
-    fromName: process.env.EMAIL_FALLBACK_FROM_NAME?.trim() || "Picity Events",
+    fromName: process.env.EMAIL_FALLBACK_FROM_NAME?.trim() || "Ban Tổ Chức Sự Kiện",
     fromEmail: fallbackFromEmail,
     replyTo: process.env.EMAIL_FALLBACK_REPLY_TO?.trim() || "support@picity.vn",
     // Never default smtpHost to "localhost" (C.11 / §13)

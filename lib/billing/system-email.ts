@@ -84,7 +84,7 @@ function buildPaymentReceiptHtml(params: {
   const paidDateLabel = escapeHtml(formatVietnamDateTime(params.paidAt));
   const amountLabel = escapeHtml(formatVnd(params.paidAmount));
 
-  const subject = `[Picity Check-in] Xác nhận thanh toán đơn ${params.orderDisplayCode}`;
+  const subject = `[Check-in sự kiện] Xác nhận thanh toán đơn ${params.orderDisplayCode}`;
   const html = `
     <div style="font-family:'Be Vietnam Pro',Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a;line-height:1.6;">
       <div style="background:#0A2969;color:#ffffff;padding:20px 24px;border-radius:12px 12px 0 0;">
@@ -99,7 +99,7 @@ function buildPaymentReceiptHtml(params: {
           <li>Thời điểm ghi nhận: ${paidDateLabel}</li>
         </ul>
         <p>Biên nhận thanh toán bản PDF được đính kèm trong email này để Quý khách lưu trữ. (Đây là biên nhận xác nhận thanh toán dịch vụ — không phải hoá đơn giá trị gia tăng.)</p>
-        <p style="margin-top:20px;color:#475569;font-size:13px;">Trân trọng,<br/>Đội ngũ Picity Check-in</p>
+        <p style="margin-top:20px;color:#475569;font-size:13px;">Trân trọng,<br/>Đội ngũ Check-in sự kiện</p>
       </div>
     </div>
   `.trim();
@@ -122,8 +122,8 @@ function buildHeldOrLateFundsHtml(params: {
   const isLate = params.template === "LATE_PAYMENT_NOTICE";
 
   const subject = isLate
-    ? `[Picity Check-in] Đã nhận khoản chuyển khoản sau khi đơn ${params.orderDisplayCode} hết hạn`
-    : `[Picity Check-in] Thông báo tạm giữ khoản thanh toán một phần cho đơn ${params.orderDisplayCode}`;
+    ? `[Check-in sự kiện] Đã nhận khoản chuyển khoản sau khi đơn ${params.orderDisplayCode} hết hạn`
+    : `[Check-in sự kiện] Thông báo tạm giữ khoản thanh toán một phần cho đơn ${params.orderDisplayCode}`;
 
   const intro = isLate
     ? `Hệ thống ghi nhận khoản chuyển khoản <strong>${amountLabel}</strong> (mã tham chiếu: <strong>${refLabel}</strong>) gửi tới sau khi đơn <strong>${safeCode}</strong> đã hết hạn thanh toán 15 phút.`
@@ -139,7 +139,7 @@ function buildHeldOrLateFundsHtml(params: {
         <p>${intro}</p>
         <p>Số tiền này đã được ghi nhận an toàn vào danh sách chờ đối soát của hệ thống. Bộ phận quản trị sẽ kiểm tra và hỗ trợ áp dụng vào đơn mới hoặc hoàn trả theo yêu cầu của Quý khách trong thời gian sớm nhất.</p>
         <p>Quý khách vui lòng phản hồi email này hoặc liên hệ bộ phận hỗ trợ nếu cần xử lý gấp kèm mã đơn <strong>${safeCode}</strong>.</p>
-        <p style="margin-top:20px;color:#475569;font-size:13px;">Trân trọng,<br/>Đội ngũ Picity Check-in</p>
+        <p style="margin-top:20px;color:#475569;font-size:13px;">Trân trọng,<br/>Đội ngũ Check-in sự kiện</p>
       </div>
     </div>
   `.trim();
@@ -529,7 +529,7 @@ function wrapSystemEmailShell(title: string, bodyHtml: string): string {
       </div>
       <div style="border:1px solid #e2e8f0;border-top:none;padding:24px;border-radius:0 0 12px 12px;background:#ffffff;">
         ${bodyHtml}
-        <p style="margin-top:20px;color:#475569;font-size:13px;">Trân trọng,<br/>Đội ngũ Picity Check-in</p>
+        <p style="margin-top:20px;color:#475569;font-size:13px;">Trân trọng,<br/>Đội ngũ Check-in sự kiện</p>
       </div>
     </div>
   `.trim();
@@ -575,8 +575,8 @@ export async function sendSystemBillingNotification(
   const days = Math.max(0, Math.round(input.daysRemaining ?? 0));
   const expLabel = escapeHtml(formatVietnamDateTime(input.expiresAtIso));
 
-  let subject = "[Picity Check-in] Thông báo tài khoản";
-  let title = "Thông báo từ Picity Check-in";
+  let subject = "[Check-in sự kiện] Thông báo tài khoản";
+  let title = "Thông báo từ Check-in sự kiện";
   let bodyHtml = "";
   let text = "";
 
@@ -588,7 +588,7 @@ export async function sendSystemBillingNotification(
         input.template === "TRIAL_REMINDER_LAST"
           ? "hôm nay là ngày cuối cùng"
           : `còn ${days} ngày`;
-      subject = `[Picity Check-in] Gói dùng thử của bạn ${timeDesc}`;
+      subject = `[Check-in sự kiện] Gói dùng thử của bạn ${timeDesc}`;
       title = "Nhắc gia hạn dùng thử";
       bodyHtml = `
         <p>Kính gửi <strong>${safeTenant}</strong>,</p>
@@ -599,7 +599,7 @@ export async function sendSystemBillingNotification(
       break;
     }
     case "TRIAL_EXPIRED_FREE": {
-      subject = "[Picity Check-in] Tài khoản của bạn đã chuyển sang gói Miễn phí";
+      subject = "[Check-in sự kiện] Tài khoản của bạn đã chuyển sang gói Miễn phí";
       title = "Thông báo kết thúc thời gian dùng thử";
       bodyHtml = `
         <p>Kính gửi <strong>${safeTenant}</strong>,</p>
@@ -611,7 +611,7 @@ export async function sendSystemBillingNotification(
     }
     case "PLAN_EXPIRY_7D":
     case "PLAN_EXPIRY_1D": {
-      subject = `[Picity Check-in] ${input.planDisplayLabel || "Gói dịch vụ"} sắp hết hạn (còn ${days} ngày)`;
+      subject = `[Check-in sự kiện] ${input.planDisplayLabel || "Gói dịch vụ"} sắp hết hạn (còn ${days} ngày)`;
       title = "Nhắc gia hạn gói dịch vụ";
       bodyHtml = `
         <p>Kính gửi <strong>${safeTenant}</strong>,</p>
@@ -627,7 +627,7 @@ export async function sendSystemBillingNotification(
         input.template === "GRACE_DAY_5"
           ? "chỉ còn khoảng 2 ngày gia hạn thêm"
           : "đã bước vào thời gian ân hạn 7 ngày";
-      subject = `[Picity Check-in] Gói dịch vụ đã hết hạn — ${input.template === "GRACE_DAY_5" ? "sắp kết thúc ân hạn" : "đang trong thời gian ân hạn"}`;
+      subject = `[Check-in sự kiện] Gói dịch vụ đã hết hạn — ${input.template === "GRACE_DAY_5" ? "sắp kết thúc ân hạn" : "đang trong thời gian ân hạn"}`;
       title = "Thông báo gia hạn gói dịch vụ";
       bodyHtml = `
         <p>Kính gửi <strong>${safeTenant}</strong>,</p>
@@ -638,7 +638,7 @@ export async function sendSystemBillingNotification(
       break;
     }
     case "GRACE_DAY_7": {
-      subject = "[Picity Check-in] Tài khoản đã chuyển sang gói Miễn phí";
+      subject = "[Check-in sự kiện] Tài khoản đã chuyển sang gói Miễn phí";
       title = "Kết thúc thời gian ân hạn gói dịch vụ";
       bodyHtml = `
         <p>Kính gửi <strong>${safeTenant}</strong>,</p>
@@ -650,7 +650,7 @@ export async function sendSystemBillingNotification(
     }
     case "EVENT_REMINDER_3D": {
       const safeEv = escapeHtml(input.eventName || "Sự kiện");
-      subject = `[Picity Check-in] Gói lẻ sự kiện "${input.eventName || "Sự kiện"}" sắp hết hiệu lực`;
+      subject = `[Check-in sự kiện] Gói lẻ sự kiện "${input.eventName || "Sự kiện"}" sắp hết hiệu lực`;
       title = "Nhắc hiệu lực gói lẻ sự kiện";
       bodyHtml = `
         <p>Kính gửi <strong>${safeTenant}</strong>,</p>
@@ -665,7 +665,7 @@ export async function sendSystemBillingNotification(
       const reg = input.registeredCount ?? 0;
       const checked = input.checkedInCount ?? 0;
       const pct = input.attendanceRatePct != null ? `${input.attendanceRatePct}%` : "—";
-      subject = `[Picity Check-in] Tổng kết nhanh sự kiện "${input.eventName || "Sự kiện"}"`;
+      subject = `[Check-in sự kiện] Tổng kết nhanh sự kiện "${input.eventName || "Sự kiện"}"`;
       title = "Báo cáo tổng kết nhanh sau sự kiện";
       bodyHtml = `
         <p>Kính gửi <strong>${safeTenant}</strong>,</p>
@@ -685,7 +685,7 @@ export async function sendSystemBillingNotification(
       const safeAmt = escapeHtml(formatVnd(input.amountVnd || 0));
       const safeRef = escapeHtml(input.refundRef || "—");
       const doneAt = escapeHtml(formatVietnamDateTime(input.completedAtIso || nowIso()));
-      subject = `[Picity Check-in] Đã hoàn tất hoàn tiền cho ${input.orderDisplayCode || "giao dịch"}`;
+      subject = `[Check-in sự kiện] Đã hoàn tất hoàn tiền cho ${input.orderDisplayCode || "giao dịch"}`;
       title = "Xác nhận đã hoàn tiền";
       bodyHtml = `
         <p>Kính gửi <strong>${safeTenant}</strong>,</p>
@@ -702,7 +702,7 @@ export async function sendSystemBillingNotification(
     case "FEATURE_GRANT_REVOKED": {
       const safeFeat = escapeHtml(input.featureLabel || "Tính năng nâng cao");
       const safeWhy = escapeHtml(input.revokeReason || "Hết thời hạn cấp bổ sung");
-      subject = `[Picity Check-in] Thông báo thu hồi quyền dùng bổ sung: ${input.featureLabel || "Tính năng"}`;
+      subject = `[Check-in sự kiện] Thông báo thu hồi quyền dùng bổ sung: ${input.featureLabel || "Tính năng"}`;
       title = "Cập nhật quyền tính năng tài khoản";
       bodyHtml = `
         <p>Kính gửi <strong>${safeTenant}</strong>,</p>

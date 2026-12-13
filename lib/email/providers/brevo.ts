@@ -37,7 +37,7 @@ export async function sendViaBrevo(
 
     const payload: Record<string, unknown> = {
       sender: {
-        name: options.fromName.replace(/[<>"]/g, "").trim() || "Picity Events",
+        name: options.fromName.replace(/[<>"]/g, "").trim() || "Ban Tổ Chức Sự Kiện",
         email: options.fromEmail,
       },
       to: [{ email: options.to }],

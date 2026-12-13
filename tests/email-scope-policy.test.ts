@@ -160,7 +160,7 @@ describe("Email Scope Policy — Org vs System Fallback & Super Admin Toggle", (
     const resolvedDefault = await resolveEmailSettings(tenantId);
     expect(resolvedDefault.smtpHost).toBe("smtp.system.internal");
     expect(resolvedDefault.fromEmail).toBe("system-default@picity.vn");
-    expect(resolvedDefault.fromName).toBe("Ban Tổ Chức Picity");
+    expect(resolvedDefault.fromName).toBe("Ban Tổ Chức Sự Kiện");
 
     // 2. When flag is true, tenant configures its own BREVO server + custom fromEmail (stays UNVERIFIED until test email passes — Gói E1 E-03)
     await updateTenantEmailSettings(tenantId, adminUserId, {

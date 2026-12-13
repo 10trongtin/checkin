@@ -930,7 +930,7 @@ export default function AdminEmailSettingsPage() {
                 id="email-from-name"
                 type="text"
                 required
-                placeholder="Ví dụ: Picity Events"
+                placeholder="Ví dụ: Ban Tổ Chức Sự Kiện"
                 value={fromName}
                 onChange={(e) => setFromName(e.target.value)}
                 className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900"

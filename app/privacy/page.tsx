@@ -6,7 +6,7 @@ import { DEFAULT_PRIVACY_VERSION } from "@/lib/legal";
 // Không hiển thị chữ "bản nháp" hay "chờ pháp chế duyệt" ra giao diện công khai của khách tham dự.
 
 export const metadata: Metadata = {
-  title: "Chính sách quyền riêng tư | Picity Check-in",
+  title: "Chính sách quyền riêng tư | Check-in sự kiện",
   description:
     "Chính sách bảo vệ và xử lý dữ liệu cá nhân áp dụng cho người đăng ký và tham dự sự kiện theo Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP.",
 };

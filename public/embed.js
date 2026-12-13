@@ -1,5 +1,5 @@
 /**
- * Picity Check-in 1-Line Embed Script (§26.2, §26.6)
+ * Check-in sự kiện 1-Line Embed Script (§26.2, §26.6)
  * Automatically instantiates an iframe and dynamically manages iframe height and conversion events.
  */
 (function () {
@@ -29,7 +29,7 @@
   // 2. Create the container and iframe
   var iframe = document.createElement("iframe");
   iframe.src = iframeSrc;
-  iframe.title = "Form đăng ký sự kiện Picity";
+  iframe.title = "Form đăng ký sự kiện";
   iframe.style.width = "100%";
   iframe.style.height = "720px"; // Initial default height (§26.2 step 3)
   iframe.style.border = "0";

@@ -6,7 +6,7 @@ interface PageProps {
 }
 
 export const metadata = {
-  title: "Tạo sự kiện mới | Picity Check-in",
+  title: "Tạo sự kiện mới | Check-in sự kiện",
 };
 
 export default async function NewEventPage({ searchParams }: PageProps) {

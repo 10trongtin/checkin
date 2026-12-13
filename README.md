@@ -1,6 +1,6 @@
-# Picity Check-in Platform
+# Hệ thống quản lý đăng ký và check-in sự kiện
 
-Nền tảng web quản lý đăng ký và check-in sự kiện của Picity. Ban tổ chức tạo sự kiện, nhận đăng ký trực tuyến và phát hành vé QR; lễ tân xác thực vé tại sự kiện, trong khi quản trị viên theo dõi hoạt động từ trang quản trị.
+Nền tảng web quản lý đăng ký và check-in sự kiện của hệ thống. Ban tổ chức tạo sự kiện, nhận đăng ký trực tuyến và phát hành vé QR; lễ tân xác thực vé tại sự kiện, trong khi quản trị viên theo dõi hoạt động từ trang quản trị.
 
 ## Tổng quan
 
