@@ -6,6 +6,7 @@ import { isBillingEnabled } from "@/lib/billing/config";
 import { SuspendedView } from "@/components/suspended-view";
 import PublicEventLandingPage from "@/app/e/[eventSlug]/page";
 import PricingPage from "@/app/pricing/page";
+import { SystemLanding } from "@/components/system-landing";
 
 export default async function HomePage() {
   const reqHeaders = await headers();
@@ -68,23 +69,5 @@ export default async function HomePage() {
     );
   }
 
-  return (
-    <main
-      className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-slate-900"
-      style={{ fontFamily: "'Be Vietnam Pro', system-ui, -apple-system, sans-serif" }}
-    >
-      <div className="max-w-lg w-full bg-white rounded-3xl border border-slate-200 p-8 shadow-sm text-center space-y-3">
-        <div
-          className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center text-white font-bold text-lg"
-          style={{ backgroundColor: "#0A2969" }}
-        >
-          P
-        </div>
-        <h1 className="text-xl font-bold text-slate-900">Hệ thống quản lý đăng ký và check-in sự kiện</h1>
-        <p className="text-sm text-slate-500">
-          Nền tảng quản lý sự kiện, phát hành thiệp mời QR và check-in trực tuyến.
-        </p>
-      </div>
-    </main>
-  );
+  return <SystemLanding billingEnabled={isBillingEnabled()} />;
 }
