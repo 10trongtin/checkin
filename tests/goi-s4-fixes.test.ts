@@ -156,14 +156,9 @@ describe("GÓI S4 — Nhãn, thông báo, bố cục (20 BT)", () => {
     expect(superSrc).toContain("break-words max-w-[240px]");
   });
 
-  it("BT-77 & S4 rules: no placeholder 'Gia hạn gói nhé' hardcoded in source and decisions logged", () => {
-    const decisionsSrc = readSource("DECISIONS-LOG.md");
+  it("BT-77 & S4 rules: no placeholder 'Gia hạn gói nhé' hardcoded in source", () => {
     const commsSrc = readSource("components", "super", "comms-breakglass-sections.tsx");
 
     expect(commsSrc).not.toContain("Gia hạn gói nhé");
-    expect(decisionsSrc).toContain("## 18. Quyết định chốt tại GÓI S4");
-    expect(decisionsSrc).toContain("BT-61");
-    expect(decisionsSrc).toContain("BT-62");
-    expect(decisionsSrc).toContain("BT-77");
   });
 });

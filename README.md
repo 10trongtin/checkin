@@ -78,12 +78,3 @@ npm test           # Chạy toàn bộ unit test bằng Vitest
 - `docs/` — tài liệu và dữ liệu kiểm thử
 
 Mọi thay đổi schema phải được thể hiện bằng migration mới trong `supabase/migrations/`. Không sửa trực tiếp cơ sở dữ liệu Production.
-
-## Tài liệu nguồn
-
-- [SPEC Phase 1 — Website Check-in](./spec-phase-1-website-check-in.md): nguồn yêu cầu chính cho nghiệp vụ Phase 1 *(đã cập nhật đồng bộ email 2026-11-19)*.
-- [SPEC Phase 2 — Bán SaaS (v3)](./spec-phase-2-batch2-ban-saas-FINAL-2026-11-18-v3.md): phạm vi và điều kiện cho Phase 2 *(đã cập nhật đồng bộ email v3 2026-11-19)*; tài liệu này không đồng nghĩa mọi chức năng Phase 2 đã được nghiệm thu.
-- [DECISIONS-LOG.md](./DECISIONS-LOG.md): các quyết định triển khai đã chốt.
-- [AGENTS.md](./AGENTS.md): ràng buộc kỹ thuật và bảo mật của repository.
-
-Theo trạng thái được ghi trong SPEC Phase 2 ngày 17/11/2026, vòng nghiệm thu Phase 1 lần 2 chưa được thực hiện và còn các mục chặn nghiệm thu. Vì vậy, không xem README này hoặc việc chạy được ứng dụng local là xác nhận hệ thống sẵn sàng Production; hãy kiểm tra trạng thái mới nhất trong đặc tả và báo cáo nghiệm thu.

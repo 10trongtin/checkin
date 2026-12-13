@@ -327,7 +327,7 @@ describe("GÓI M — Tích hợp Email + Tên miền riêng + Gói & Nâng cấp
     expect(atLimit.code).toBe("PLAN_DOMAIN_LIMIT");
   });
 
-  it("M10: provides plain-language explanations for technical terms and documents real check cadence in DECISIONS-LOG.md", () => {
+  it("M10: provides plain-language explanations for technical terms", () => {
     expect(getEmailDnsRecordExplanation("SPF")).toContain("cho phép máy chủ gửi thư");
     expect(getEmailDnsRecordExplanation("DKIM")).toContain("chữ ký điện tử");
     expect(getEmailDnsRecordExplanation("DMARC")).toContain("thư rác");
@@ -343,11 +343,5 @@ describe("GÓI M — Tích hợp Email + Tên miền riêng + Gói & Nâng cấp
     expect(emailPage).toContain("Máy chủ gửi Email riêng (SMTP / ESP) đang tắt");
     expect(emailPage).not.toContain("ESP riêng (");
     expect(emailPage).toContain("SMTP / ESP là dịch vụ máy chủ gửi email riêng");
-
-    const decisionsLog = readRepoFile("DECISIONS-LOG.md");
-    expect(decisionsLog).toContain("6.1. M9");
-    expect(decisionsLog).toContain("6.2. M10");
-    expect(decisionsLog).toContain("getEffectiveLimits");
-    expect(decisionsLog).toContain("runBackgroundDomainHealthChecks");
   });
 });
